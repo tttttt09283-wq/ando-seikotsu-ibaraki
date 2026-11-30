@@ -143,3 +143,20 @@ export async function pushLine(token, to, messages) {
   if (r.ok) return { ok: true };
   return { ok: false, status: r.status, error: await r.text().catch(() => "") };
 }
+
+// データベースの関数（rpc）を呼ぶ。Vercel に SUPABASE_SERVICE_ROLE_KEY があればそれで（患者様の名前も受け取れる）、
+// なければ公開キーで（名前なし）。予約の表はログインなしでは直接読めないため、必ずこの関数を通す
+const SUPABASE_URL = "https://dctlirxcwitcupaewiyt.supabase.co";
+const SUPABASE_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjdGxpcnhjd2l0Y3VwYWV3aXl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzOTI1NTgsImV4cCI6MjA5Nzk2ODU1OH0.ym1WINmz3W7T2HWvtzWkQcKs96RB5JU1JZL7EiMz704";
+export async function dbRpc(fn, args) {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify(args || {}),
+  });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(`${fn}: HTTP ${r.status} ${JSON.stringify(data)}`);
+  return data;
+}

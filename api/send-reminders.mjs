@@ -8,26 +8,18 @@
 //
 // 事前準備: Vercelの環境変数に LINE_CHANNEL_ACCESS_TOKEN が必要（他のLINE送信機能と共通）
 // 手動で試す：ブラウザで https://（ドメイン）/api/send-reminders を開く（GET/POSTどちらでも動作）
-import { reminderCard, afterVisitCard, passCard, pushLine } from "./_line.mjs";
-
-const SUPABASE_URL = "https://dctlirxcwitcupaewiyt.supabase.co";
-const SUPABASE_ANON_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjdGxpcnhjd2l0Y3VwYWV3aXl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzOTI1NTgsImV4cCI6MjA5Nzk2ODU1OH0.ym1WINmz3W7T2HWvtzWkQcKs96RB5JU1JZL7EiMz704";
-const H = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, "Content-Type": "application/json" };
+import { reminderCard, afterVisitCard, passCard, pushLine, dbRpc } from "./_line.mjs";
 
 // 「今日（JST）」から offsetDays 日後の日付を YYYY-MM-DD で返す
 function jstDateStr(offsetDays) {
   const jst = new Date(Date.now() + 9 * 3600e3 + (offsetDays || 0) * 86400e3);
   return jst.toISOString().slice(0, 10);
 }
-const rpc = (fn, args) => fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: "POST", headers: H, body: JSON.stringify(args || {}) });
 
 async function sendReminders(token) {
   const tomorrowStr = jstDateStr(1);
-  const filter =
-    `?date=eq.${tomorrowStr}&reminded=eq.false&line_notify=eq.true&cancelled=eq.false&is_training=not.is.true&line_user_id=not.is.null` +
-    `&select=id,patient_name,date,time,menu,store_id,line_user_id&order=time.asc`;
-  const bookings = await (await fetch(`${SUPABASE_URL}/rest/v1/bookings${filter}`, { headers: H })).json();
+  // 明日の予約で、LINE とつながっていて、まだお知らせしていないもの（データベースの関数で受け取る）
+  const bookings = await dbRpc("line_reminder_targets", { p_date: tomorrowStr });
   if (!Array.isArray(bookings)) throw new Error("予約データの取得に失敗しました：" + JSON.stringify(bookings));
 
   // 同じ方が明日2枠（柔整＋鍼灸など）とっている時は1通にまとめる
@@ -45,8 +37,7 @@ async function sendReminders(token) {
       const r = await pushLine(token, uid, reminderCard({ patientName: first.patient_name, date: first.date, time: first.time, menu, storeId: first.store_id }));
       if (r.ok) {
         success++;
-        const ids = list.map((b) => b.id).join(",");
-        await fetch(`${SUPABASE_URL}/rest/v1/bookings?id=in.(${ids})`, { method: "PATCH", headers: H, body: JSON.stringify({ reminded: true }) });
+        await dbRpc("line_mark_reminded", { p_ids: list.map((b) => b.id) });
       } else {
         failed++;
         errors.push(`booking#${first.id}: HTTP ${r.status} ${r.error}`);
@@ -68,8 +59,7 @@ export function followupMessage(f) {
 }
 
 async function sendFollowups(token) {
-  const r = await rpc("line_followup_claim");
-  const list = await r.json().catch(() => null);
+  const list = await dbRpc("line_followup_claim").catch((e) => ({ error: e.message }));
   if (!Array.isArray(list)) return { error: "フォローの対象を読めませんでした", detail: list };
   const out = { total: list.length, sent: 0, failed: 0 };
   for (const f of list) {
@@ -83,7 +73,7 @@ async function sendFollowups(token) {
       } else err = "不明な種類";
     } catch (e) { err = e.message || String(e); }
     if (ok) out.sent++; else out.failed++;
-    await rpc("line_followup_result", { p_id: f.id, p_ok: ok, p_error: err }).catch(() => {});
+    await dbRpc("line_followup_result", { p_id: f.id, p_ok: ok, p_error: err }).catch(() => {});
   }
   return out;
 }

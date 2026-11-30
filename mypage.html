@@ -209,64 +209,19 @@ function showToast(msg){
 // ===== データ取得 =====
 async function loadData(){
   if(!lineUserId) return;
+  // ご本人（このLINE）の予約・回数券・施術計画書・姿勢の記録・紹介コードを、データベースの関数でまとめて受け取る
+  // （予約の表などは、ログインしていない人には直接読めないようにしてある）
   try{
-    const bk=await sbGet("bookings",`?line_user_id=eq.${encodeURIComponent(lineUserId)}&order=date.asc,time.asc`);
-    state.bookings=Array.isArray(bk)?bk:[];
-
-    // passesテーブルには line_user_id 列が無いため、連携済み予約の電話番号で照会する
-    const phone=state.bookings.length>0?state.bookings[0].phone:null;
-    if(phone){
-      const digits=phone.replace(/[^0-9]/g,"");
-      const [withDash,noDash]=await Promise.all([
-        sbGet("passes",`?phone=eq.${encodeURIComponent(phone)}&active=eq.true`),
-        sbGet("passes",`?phone=eq.${encodeURIComponent(digits)}&active=eq.true`),
-      ]);
-      const all=[...(Array.isArray(withDash)?withDash:[]),...(Array.isArray(noDash)?noDash:[])];
-      // id重複を除去
-      const seen=new Set();
-      state.passes=all.filter(p=>{if(seen.has(p.id))return false;seen.add(p.id);return true;});
-    }else{
-      state.passes=[];
-    }
-
-    // 施術計画書（最新の1件）を、連携済み予約の患者名で取得
-    const patientName=state.bookings.length>0?state.bookings[0].patient_name:null;
-    if(patientName){
-      const plans=await sbGet("treatment_plans",`?patient_name=eq.${encodeURIComponent(patientName)}&order=created_at.desc&limit=1`);
-      state.treatmentPlan=Array.isArray(plans)&&plans.length>0?plans[0]:null;
-    }else{
-      state.treatmentPlan=null;
-    }
-
-    // 姿勢の評価記録（最新の1件）を、連携済み予約の患者名で取得
-    if(patientName){
-      const records=await sbGet("posture_records",`?patient_name=eq.${encodeURIComponent(patientName)}&order=recorded_date.desc,created_at.desc&limit=1`);
-      state.postureRecord=Array.isArray(records)&&records.length>0?records[0]:null;
-    }else{
-      state.postureRecord=null;
-    }
-
-    // 紹介コード（無ければこの場で自動発行）と、紹介実績（キャンペーン対象・来院確認済みの件数）を取得
-    if(phone){
-      try{
-        const codeRows=await sbGet("patient_referral_codes",`?phone=eq.${encodeURIComponent(phone)}`);
-        let codeRow=Array.isArray(codeRows)&&codeRows.length>0?codeRows[0]:null;
-        if(!codeRow){
-          const newCode=generateReferralCode();
-          const inserted=await sbPost("patient_referral_codes",{phone,patient_name:patientName,code:newCode});
-          codeRow=Array.isArray(inserted)&&inserted.length>0?inserted[0]:{code:newCode};
-        }
-        state.referralCode=codeRow.code;
-      }catch(e){ state.referralCode=null; }
-
-      try{
-        const refRows=await sbGet("referrals",`?referrer_phone=eq.${encodeURIComponent(phone)}&is_event_campaign=eq.true`);
-        const visitedCount=Array.isArray(refRows)?refRows.filter(r=>r.visited_at).length:0;
-        let offAmount=0;
-        if(visitedCount>=3) offAmount=3000; else if(visitedCount===2) offAmount=2000; else if(visitedCount===1) offAmount=1000;
-        state.referralStats={count:visitedCount,offAmount};
-      }catch(e){ state.referralStats={count:0,offAmount:0}; }
-    }
+    const d=await sbRpc("mypage_data",{p_uid:lineUserId})||{};
+    state.bookings=Array.isArray(d.bookings)?d.bookings:[];
+    state.passes=Array.isArray(d.passes)?d.passes:[];
+    state.treatmentPlan=d.plan||null;
+    state.postureRecord=d.posture||null;
+    state.referralCode=d.referralCode||null;
+    const visitedCount=(Array.isArray(d.referrals)?d.referrals:[]).filter(r=>r.visited_at).length;
+    let offAmount=0;
+    if(visitedCount>=3) offAmount=3000; else if(visitedCount===2) offAmount=2000; else if(visitedCount===1) offAmount=1000;
+    state.referralStats={count:visitedCount,offAmount};
   }catch(e){console.error(e);}
   state.loading=false;
   render();
@@ -468,7 +423,8 @@ function submitLinkPhone(){
 async function changeBooking(){
   if(!state.selBooking||!state.changeForm.date||!state.changeForm.time) return;
   try{
-    await sbPatch("bookings",state.selBooking.id,{date:state.changeForm.date,time:state.changeForm.time,reminded:false});
+    const ok=await sbRpc("mypage_change_booking",{p_uid:lineUserId,p_id:state.selBooking.id,p_date:state.changeForm.date,p_time:state.changeForm.time});
+    if(ok!==true) throw new Error("変更できませんでした");
     state.bookings=state.bookings.map(b=>b.id===state.selBooking.id?{...b,...state.changeForm}:b);
     state.modal=null;state.selBooking=null;state.changeForm={date:"",time:""};
     showToast("✅ 予約を変更しました");
@@ -491,12 +447,9 @@ async function cancelBooking(){
     ? ("その他："+(state.cancelReasonOther.trim()||"未記入"))
     : state.cancelReason;
   try{
-    await sbPatch("bookings",state.selBooking.id,{
-      cancelled:true,
-      cancel_reason:finalReason,
-      cancelled_at:new Date().toISOString(),
-      cancelled_via_line:true, // マイページ（LINE）からのキャンセルであることの目印
-    });
+    // マイページ（LINE）からのキャンセル（cancelled_via_line の目印も関数の中で付ける）
+    const ok=await sbRpc("mypage_cancel_booking",{p_uid:lineUserId,p_id:state.selBooking.id,p_reason:finalReason});
+    if(ok!==true) throw new Error("キャンセルできませんでした");
     state.bookings=state.bookings.filter(b=>b.id!==state.selBooking.id);
     state.modal=null;state.selBooking=null;
     state.cancelReason="";state.cancelReasonOther="";
