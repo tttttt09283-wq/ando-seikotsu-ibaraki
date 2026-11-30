@@ -1,0 +1,510 @@
+// ATF Invoice Manager データベース設計
+// 金額はすべて「整数の円」で保存する（浮動小数点を使わない）。
+// 数量（人工など）は 1000倍した整数（quantityX1000）で保存する。0.5人工 = 500。
+// 日付は日本時間の「YYYY-MM-DD」文字列で保存する（タイムゾーンのずれを防ぐ）。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model CompanySettings {
+  id                   Int      @id @default(1)
+  companyName          String   @default("")
+  tradeName            String   @default("")
+  representative       String   @default("")
+  issuerName           String   @default("")
+  postalCode           String   @default("")
+  address              String   @default("")
+  phone                String   @default("")
+  fax                  String   @default("")
+  email                String   @default("")
+  invoiceRegNo         String   @default("") // 適格請求書発行事業者登録番号（未入力なら空。自動生成しない）
+  logoFileId           Int?
+  sealFileId           Int?
+  defaultTaxRate       Int      @default(10)
+  taxRounding          String   @default("ROUND") // ROUND | FLOOR | CEIL
+  defaultUnitPrice     Int      @default(18000)
+  defaultClosingDay    Int      @default(31) // 31 = 月末
+  defaultPayMonths     Int      @default(1)
+  defaultPayDay        Int      @default(31)
+  defaultHolidayAdjust String   @default("NONE") // NONE | BEFORE | AFTER
+  numberFormat         String   @default("YM") // YM | FY | SEQ
+  numberPrefix         String   @default("INV")
+  numberDigits         Int      @default(4)
+  pdfTemplate          String   @default("standard")
+  defaultNotes         String   @default("")
+  defaultSendMessage   String   @default("")
+  defaultPaymentText   String   @default("銀行振込")
+  pdfRootDir           String   @default("")
+  backupDir            String   @default("")
+  fiscalStartMonth     Int      @default(1)
+  aggregationMode      String   @default("SITE_PRICE") // PER_LOG | SITE | SITE_PRICE | SPLIT_EXPENSE
+  notifyDaysBefore     String   @default("7,3,0")
+  backupKeepDaily      Int      @default(7)
+  backupKeepWeekly     Int      @default(4)
+  backupKeepMonthly    Int      @default(12)
+  setupCompleted       Boolean  @default(false)
+  setupStep            Int      @default(1)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model BankAccount {
+  id            Int       @id @default(autoincrement())
+  bankName      String
+  branchName    String    @default("")
+  branchCode    String    @default("")
+  accountType   String    @default("普通")
+  accountNumber String
+  accountHolder String
+  isDefault     Boolean   @default(false)
+  sortOrder     Int       @default(0)
+  active        Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  invoices      Invoice[]
+}
+
+model Customer {
+  id                Int                    @id @default(autoincrement())
+  code              String                 @unique
+  name              String
+  nameKana          String                 @default("")
+  contactName       String                 @default("")
+  honorific         String                 @default("御中")
+  postalCode        String                 @default("")
+  address           String                 @default("")
+  phone             String                 @default("")
+  email             String                 @default("")
+  lineTarget        String                 @default("")
+  payerName         String                 @default("")
+  closingDay        Int                    @default(31)
+  payMonths         Int                    @default(1)
+  payDay            Int                    @default(31)
+  holidayAdjust     String                 @default("NONE")
+  defaultUnitPrice  Int?
+  defaultTaxRate    Int                    @default(10)
+  transferFeeBearer String                 @default("CUSTOMER") // CUSTOMER(先方負担) | US(当方負担)
+  sendMethod        String                 @default("LINE")
+  notes             String                 @default("")
+  status            String                 @default("ACTIVE") // ACTIVE | INACTIVE
+  deletedAt         DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  aliases           CustomerPayerAlias[]
+  sites             Site[]
+  workLogs          WorkLog[]
+  invoices          Invoice[]
+  payments          Payment[]
+
+  @@index([status])
+}
+
+model CustomerPayerAlias {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  alias      String
+  normalized String
+  createdAt  DateTime @default(now())
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, normalized])
+  @@index([normalized])
+}
+
+model Site {
+  id             Int       @id @default(autoincrement())
+  code           String    @unique
+  name           String
+  customerId     Int
+  address        String    @default("")
+  description    String    @default("")
+  startDate      String?
+  endPlannedDate String?
+  completedDate  String?
+  manager        String    @default("")
+  unitPrice      Int?
+  contractAmount Int?
+  status         String    @default("ACTIVE") // PLANNED | ACTIVE | PAUSED | DONE | BILLED
+  notes          String    @default("")
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  customer       Customer  @relation(fields: [customerId], references: [id])
+  workLogs       WorkLog[]
+
+  @@index([customerId])
+}
+
+model WorkLog {
+  id            Int              @id @default(autoincrement())
+  workDate      String
+  customerId    Int
+  siteId        Int?
+  description   String           @default("")
+  manDaysX1000  Int              @default(0)
+  unitPrice     Int              @default(0)
+  workMinutes   Int?
+  taxCategory   String           @default("T10") // T10 | T8 | EXEMPT | NONTAX
+  notes         String           @default("")
+  billingStatus String           @default("UNBILLED") // UNBILLED | IN_DRAFT | BILLED
+  revision      Int              @default(0)
+  deletedAt     DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  customer      Customer         @relation(fields: [customerId], references: [id])
+  site          Site?            @relation(fields: [siteId], references: [id])
+  expenses      WorkLogExpense[]
+  invoiceLinks  InvoiceWorkLog[]
+
+  @@index([workDate])
+  @@index([customerId, billingStatus])
+  @@index([siteId])
+}
+
+model WorkLogExpense {
+  id        Int     @id @default(autoincrement())
+  workLogId Int
+  kind      String // TRANSPORT | HIGHWAY | PARKING | MATERIAL | OTHER
+  label     String  @default("")
+  amount    Int
+  workLog   WorkLog @relation(fields: [workLogId], references: [id], onDelete: Cascade)
+
+  @@index([workLogId])
+}
+
+model ItemMaster {
+  id          Int      @id @default(autoincrement())
+  name        String
+  unit        String   @default("式")
+  unitPrice   Int      @default(0)
+  taxCategory String   @default("T10")
+  kind        String   @default("OTHER")
+  sortOrder   Int      @default(0)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Invoice {
+  id                Int                 @id @default(autoincrement())
+  status            String              @default("DRAFT") // DRAFT | ISSUING | ISSUED | CANCELLED
+  sendStatus        String              @default("UNSENT") // UNSENT | SENT
+  invoiceNumber     String?             @unique
+  version           Int                 @default(0) // 発行済みの版番号（下書きは0）
+  customerId        Int
+  billToName        String              @default("")
+  honorific         String              @default("御中")
+  contactName       String              @default("")
+  issueDate         String
+  subject           String              @default("")
+  periodStart       String?
+  periodEnd         String?
+  dueDate           String?
+  paymentMethodText String              @default("銀行振込")
+  issuerName        String              @default("")
+  bankAccountId     Int?
+  notes             String              @default("")
+  priceMode         String              @default("EXCLUSIVE") // EXCLUSIVE(税抜入力) | INCLUSIVE(税込入力)
+  taxRounding       String              @default("ROUND")
+  subtotal          Int                 @default(0) // 税抜小計（値引き前）
+  discountTotal     Int                 @default(0) // 値引き（税抜・正の数）
+  taxTotal          Int                 @default(0)
+  total             Int                 @default(0) // 税込合計（請求額）
+  breakdownJson     String              @default("[]")
+  companySnapshot   String?
+  customerSnapshot  String?
+  bankSnapshot      String?
+  sealSnapshotPath  String?
+  sourceType        String              @default("MANUAL") // MANUAL | WORKLOG | COPY | IMPORTED
+  copiedFromId      Int?
+  issueError        String?
+  issuedAt          DateTime?
+  cancelledAt       DateTime?
+  cancelReason      String?
+  deletedAt         DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  customer          Customer            @relation(fields: [customerId], references: [id])
+  bankAccount       BankAccount?        @relation(fields: [bankAccountId], references: [id])
+  items             InvoiceItem[]
+  workLogLinks      InvoiceWorkLog[]
+  versions          InvoiceVersion[]
+  allocations       PaymentAllocation[]
+  adjustments       PaymentAdjustment[]
+  deliveries        DeliveryLog[]
+  files             FileRecord[]
+
+  @@index([status, issueDate])
+  @@index([customerId])
+  @@index([dueDate])
+}
+
+model InvoiceItem {
+  id            Int     @id @default(autoincrement())
+  invoiceId     Int
+  sortOrder     Int     @default(0)
+  siteName      String  @default("")
+  workDateText  String  @default("")
+  description   String
+  quantityX1000 Int     @default(1000)
+  unit          String  @default("式")
+  unitPrice     Int     @default(0)
+  taxCategory   String  @default("T10")
+  amount        Int     @default(0) // 数量×単価（値引きは負の数）
+  isDiscount    Boolean @default(false)
+  invoice       Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+}
+
+// 日報と請求書の紐付け。billedWorkLogId は発行済み（発行処理中を含む）のときだけ workLogId を入れる。
+// UNIQUE 制約により、同じ日報が2つの有効な請求書で請求されることをデータベースでも防ぐ。
+model InvoiceWorkLog {
+  id              Int      @id @default(autoincrement())
+  invoiceId       Int
+  workLogId       Int
+  billedWorkLogId Int?     @unique
+  createdAt       DateTime @default(now())
+  invoice         Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  workLog         WorkLog  @relation(fields: [workLogId], references: [id])
+
+  @@unique([invoiceId, workLogId])
+  @@index([workLogId])
+}
+
+model InvoiceVersion {
+  id         Int         @id @default(autoincrement())
+  invoiceId  Int
+  version    Int
+  snapshot   String
+  reason     String      @default("")
+  pdfFileId  Int?
+  createdAt  DateTime    @default(now())
+  invoice    Invoice     @relation(fields: [invoiceId], references: [id])
+
+  @@unique([invoiceId, version])
+}
+
+model InvoiceNumberSequence {
+  id         Int      @id @default(autoincrement())
+  scopeKey   String   @unique
+  lastNumber Int      @default(0)
+  updatedAt  DateTime @updatedAt
+}
+
+model Payment {
+  id                Int                 @id @default(autoincrement())
+  customerId        Int?
+  paymentDate       String
+  amount            Int // 実際に受け取った金額（返金は kind=REFUND で正の数）
+  kind              String              @default("RECEIPT") // RECEIPT | REFUND
+  method            String              @default("BANK") // BANK | CASH | OTHER
+  notes             String              @default("")
+  bankTransactionId Int?
+  refundOfId        Int? // 返金の場合、元の入金
+  status            String              @default("ACTIVE") // ACTIVE | CANCELLED
+  cancelledAt       DateTime?
+  cancelReason      String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  customer          Customer?           @relation(fields: [customerId], references: [id])
+  bankTransaction   BankTransaction?    @relation(fields: [bankTransactionId], references: [id])
+  allocations       PaymentAllocation[]
+
+  @@index([paymentDate])
+  @@index([customerId])
+}
+
+model PaymentAllocation {
+  id          Int       @id @default(autoincrement())
+  paymentId   Int
+  invoiceId   Int
+  amount      Int
+  status      String    @default("ACTIVE") // ACTIVE | CANCELLED
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+  payment     Payment   @relation(fields: [paymentId], references: [id])
+  invoice     Invoice   @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId, status])
+  @@index([paymentId])
+}
+
+model PaymentAdjustment {
+  id         Int       @id @default(autoincrement())
+  invoiceId  Int
+  type       String // TRANSFER_FEE | DISCOUNT | WRITE_OFF | OTHER
+  amount     Int
+  status     String    @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED
+  notes      String    @default("")
+  decidedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  invoice    Invoice   @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId, status])
+}
+
+model BankCsvTemplate {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  mappingJson String
+  hasHeader   Boolean  @default(true)
+  encoding    String   @default("AUTO")
+  accountKey  String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model BankImportBatch {
+  id             Int               @id @default(autoincrement())
+  fileName       String
+  fileHash       String
+  encoding       String
+  accountKey     String            @default("")
+  rowCount       Int               @default(0)
+  importedCount  Int               @default(0)
+  skippedCount   Int               @default(0)
+  originalFileId Int?
+  createdAt      DateTime          @default(now())
+  transactions   BankTransaction[]
+
+  @@index([fileHash])
+}
+
+model BankTransaction {
+  id              Int                  @id @default(autoincrement())
+  batchId         Int
+  accountKey      String               @default("")
+  txDate          String
+  valueDate       String?
+  payerName       String               @default("")
+  payerNormalized String               @default("")
+  description     String               @default("")
+  deposit         Int                  @default(0)
+  withdrawal      Int                  @default(0)
+  balance         Int?
+  bankTxId        String?
+  dedupeKey       String
+  status          String               @default("UNMATCHED") // UNMATCHED | PARTIAL | MATCHED | IGNORED
+  createdAt       DateTime             @default(now())
+  batch           BankImportBatch      @relation(fields: [batchId], references: [id])
+  payments        Payment[]
+  reconciliations BankReconciliation[]
+
+  @@index([dedupeKey])
+  @@index([txDate])
+  @@index([status])
+}
+
+model BankReconciliation {
+  id                Int             @id @default(autoincrement())
+  bankTransactionId Int
+  paymentId         Int?
+  action            String // MATCH | UNMATCH | IGNORE | UNIGNORE
+  detailJson        String          @default("{}")
+  createdAt         DateTime        @default(now())
+  bankTransaction   BankTransaction @relation(fields: [bankTransactionId], references: [id])
+}
+
+model DeliveryLog {
+  id          Int       @id @default(autoincrement())
+  invoiceId   Int
+  version     Int
+  sentDate    String
+  method      String // LINE | EMAIL | POST | HAND | OTHER
+  recipient   String    @default("")
+  sender      String    @default("")
+  message     String    @default("")
+  notes       String    @default("")
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+  invoice     Invoice   @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+}
+
+// 画面内通知は毎回計算して出す。ここには「既読・非表示」にした通知のキーだけを保存する。
+model Notification {
+  id          Int      @id @default(autoincrement())
+  key         String   @unique
+  dismissedAt DateTime @default(now())
+}
+
+model SalesTarget {
+  id     Int @id @default(autoincrement())
+  year   Int
+  month  Int // 1..12。0 は年間目標
+  amount Int
+
+  @@unique([year, month])
+}
+
+model FileRecord {
+  id         Int       @id @default(autoincrement())
+  kind       String // INVOICE_PDF | BANK_CSV | SEAL | LOGO | REPORT | IMPORTED_PDF | SNAPSHOT_SEAL
+  absPath    String    @unique
+  fileName   String
+  sha256     String
+  size       Int
+  mime       String
+  invoiceId  Int?
+  version    Int?
+  customerId Int?
+  docDate    String?
+  createdAt  DateTime  @default(now())
+  invoice    Invoice?  @relation(fields: [invoiceId], references: [id])
+
+  @@index([kind, docDate])
+  @@index([invoiceId])
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  action    String
+  entity    String
+  entityId  String   @default("")
+  before    String?
+  after     String?
+  reason    String   @default("")
+  actor     String   @default("local")
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+model BackupLog {
+  id        Int      @id @default(autoincrement())
+  kind      String // MANUAL | AUTO | PRE_RESTORE | RESTORE
+  path      String   @default("")
+  size      Int      @default(0)
+  sha256    String   @default("")
+  status    String   @default("OK") // OK | FAILED | PRUNED
+  error     String?
+  createdAt DateTime @default(now())
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model TextTemplate {
+  id        Int      @id @default(autoincrement())
+  kind      String // NOTES | SEND | REMIND_LINE | REMIND_MAIL | SEND_MAIL
+  name      String
+  body      String
+  createdAt DateTime @default(now())
+}
+
+model PlannedWorkDay {
+  date String @id
+  note String @default("")
+}
