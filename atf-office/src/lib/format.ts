@@ -1,0 +1,11 @@
+export const yen = (n: number | string | null | undefined) => (n === null || n === undefined || n === "" ? "-" : `${Number(n) < 0 ? "-" : ""}¥${Math.abs(Number(n)).toLocaleString("ja-JP")}`);
+export const num = (n: number | string | null | undefined, d = 2) => (n === null || n === undefined ? "-" : Number(n).toLocaleString("ja-JP", { maximumFractionDigits: d }));
+export const dstr = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d ?? "").slice(0, 10));
+export const dt = (d: unknown) => (d ? new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "short" }).format(new Date(d as string)) : "-");
+export const EMP_TYPE: Record<string, string> = { monthly: "固定給（月給）", daily: "日当", manday: "人工単価", outsource: "外注" };
+export const CONTRACT: Record<string, string> = { manday: "人工契約", lump: "請負契約" };
+export const PROJECT_STATUS: Record<string, string> = { planned: "予定", active: "稼働中", paused: "一時停止", done: "完了", billed: "請求済" };
+export const REPORT_STATUS: Record<string, string> = { pending: "未確認", approved: "承認済", returned: "差し戻し" };
+export const PAY_METHOD: Record<string, string> = { company_cash: "会社現金", company_card: "会社カード", bank_transfer: "銀行振込", staff_advance: "スタッフ立替", other: "その他" };
+export const REVENUE_KIND: Record<string, string> = { manday: "人工", overtime: "残業", lump_full: "一括", lump_progress: "出来高", lump_installment: "分割", additional: "追加工事", reduction: "減額調整" };
+export const COST_TYPE: Record<string, string> = { material: "材料費", outsource: "外注費", highway: "高速代", parking: "駐車場代", transport: "現場交通費", tools: "現場専用工具費", other_direct: "その他直接経費" };
