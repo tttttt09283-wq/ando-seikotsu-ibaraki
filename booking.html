@@ -289,6 +289,8 @@ function App(){
   }
 
   // リピーター判定・過去予約情報
+  // 満枠の「TEL」を押したときの案内（LINEの中では「外部アプリを開く」確認が出るので、先に説明する）
+  var telGuideState = useState(false); var telGuide = telGuideState[0]; var setTelGuide = telGuideState[1];
   var isRepeatState = useState(false);
   var isRepeat = isRepeatState[0]; var setIsRepeat = isRepeatState[1];
   var pastBookingState = useState(null);
@@ -1364,6 +1366,15 @@ function App(){
 
   // ===== 予約フォーム（ステップ0〜3）=====
   return React.createElement("div",{style:{minHeight:"100vh",background:"#f0f4f8"}},
+    telGuide?React.createElement("div",{role:"dialog","aria-label":"お電話でのご相談",onClick:function(){setTelGuide(false);},style:{position:"fixed",inset:0,background:"rgba(15,23,42,.5)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}},
+      React.createElement("div",{onClick:function(e){e.stopPropagation();},style:{background:"white",borderRadius:16,padding:"20px 18px",width:"100%",maxWidth:360,textAlign:"center",boxShadow:"0 10px 40px rgba(0,0,0,.25)"}},
+        React.createElement("div",{style:{fontSize:16,fontWeight:900,color:"#1e293b",marginBottom:6}},"📞 お電話でのご相談になります"),
+        React.createElement("div",{style:{fontSize:13,color:"#475569",lineHeight:1.7,marginBottom:12}},"この時間はネット予約が満枠です。お電話でご相談ください。",React.createElement("br"),"LINEで開いているときは、下のボタンのあとに出る確認で",React.createElement("b",null,"「許可する」"),"を押すと電話がかかります。"),
+        React.createElement("div",{style:{fontSize:24,fontWeight:900,color:"#b45309",letterSpacing:1,marginBottom:12}},CLINIC_TEL),
+        React.createElement("a",{href:"tel:"+CLINIC_TEL.replace(/[^\d]/g,""),onClick:function(){setTimeout(function(){setTelGuide(false);},500);},style:{display:"block",background:"#06C755",color:"white",borderRadius:12,padding:"14px",fontSize:16,fontWeight:900,textDecoration:"none",marginBottom:8}},"電話をかける"),
+        React.createElement("button",{type:"button",onClick:function(){setTelGuide(false);},style:{width:"100%",padding:"10px",borderRadius:10,border:"1.5px solid #e2e8f0",background:"white",fontSize:14,fontWeight:700,color:"#475569",cursor:"pointer",fontFamily:"inherit"}},"とじる")
+      )
+    ):null,
     React.createElement("div",{style:{background:"linear-gradient(135deg,#1e3a5f,#2d6a9f)",color:"white",padding:"18px 16px",textAlign:"center"}},
       React.createElement("div",{style:{fontSize:20,fontWeight:800,letterSpacing:2}},CLINIC_NAME),
       React.createElement("div",{style:{fontSize:12,opacity:0.75,marginTop:2}},"オンライン予約")
@@ -1505,6 +1516,11 @@ function App(){
           },"次の週へ ›")
         ),
 
+        // ===== 満枠の時間の電話番号（表の上にいつも出す） =====
+        React.createElement("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",background:"#fffbeb",border:"1.5px solid #fde68a",borderRadius:10,padding:"8px 12px",marginBottom:8,fontSize:12.5,color:"#92400e",fontWeight:700}},
+          React.createElement("span",null,"「TEL」の時間はお電話でご相談ください"),
+          React.createElement("a",{href:"tel:"+CLINIC_TEL.replace(/[^\d]/g,""),style:{color:"#b45309",fontSize:15,fontWeight:900,textDecoration:"none",whiteSpace:"nowrap"}},"📞 "+CLINIC_TEL)
+        ),
         // ===== 週間予約表 =====
         React.createElement("div",{style:{overflowX:"auto",border:"1px solid #e5e7eb",borderRadius:10,marginBottom:10}},
           React.createElement("table",{style:{borderCollapse:"collapse",width:"100%",minWidth:560}},
@@ -1545,9 +1561,9 @@ function App(){
                     }
                     var remaining=getRemainingCount(d,t);
                     if(remaining<=0){
-                      // 満枠：押すと電話をかける画面になる
+                      // 満枠：押すと電話の案内（番号と「電話する」ボタン）を出す
                       return React.createElement("td",{key:di,style:Object.assign({},cellStyle,{padding:0})},
-                        React.createElement("a",{href:"tel:"+CLINIC_TEL.replace(/[^\d]/g,""),"aria-label":"満枠のため電話で相談（"+CLINIC_TEL+"）",style:{display:"block",padding:"6px 2px",color:"#f59e0b",fontSize:10,fontWeight:800,textDecoration:"underline"}},"TEL"));
+                        React.createElement("button",{type:"button",onClick:function(){setTelGuide(true);},"aria-label":"満枠のため電話で相談（"+CLINIC_TEL+"）",style:{display:"block",width:"100%",padding:"6px 2px",border:"none",background:"none",color:"#f59e0b",fontSize:10,fontWeight:800,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}},"TEL"));
                     }
                     // 空き枠が「4枠以下」なら△、「5枠以上」なら◎
                     var symbol=remaining<5?"△":"◎";
@@ -1578,7 +1594,7 @@ function App(){
         ),
 
         React.createElement("div",{style:{fontSize:11,color:"#94a3b8",marginBottom:20,lineHeight:1.7}},
-          "TEL … 満枠のためお電話でご相談ください（押すと電話がかかります）",React.createElement("br"),
+          "TEL … 満枠のためお電話でご相談ください（押すと電話番号が出ます）",React.createElement("br"),
           selDate&&selTime?"選択中："+fmtDateJP(selDate)+" "+selTime:"日時を選択してください"
         ),
 
