@@ -289,6 +289,8 @@ function App(){
   }
 
   // リピーター判定・過去予約情報
+  // 満枠の「TEL」を押したときの案内（LINEの中では「外部アプリを開く」確認が出るので、先に説明する）
+  var telGuideState = useState(false); var telGuide = telGuideState[0]; var setTelGuide = telGuideState[1];
   var isRepeatState = useState(false);
   var isRepeat = isRepeatState[0]; var setIsRepeat = isRepeatState[1];
   var pastBookingState = useState(null);
@@ -365,6 +367,18 @@ function App(){
   var weeklyShiftsState = useState([]);
   var weeklyShifts = weeklyShiftsState[0]; var setWeeklyShifts = weeklyShiftsState[1];
   // 管理画面の「シフト」（日付ごとの出勤・休み）。public_booking_config から読み込む
+  // ネット予約の担当ルール（管理画面の「ネット予約の担当ルール」）
+  // onlineCap：同じ時間に受けられる人数（スタッフID→人数。書いていない人は1）。例：岩永は2人まで重ねて受ける
+  // excludedStaff：この患者様の予約を入れないスタッフ（名前を送ると、データベースが該当するスタッフIDだけを返す）
+  var onlineCapState = useState({}); var onlineCap = onlineCapState[0]; var setOnlineCap = onlineCapState[1];
+  var excludedState = useState([]); var excludedStaff = excludedState[0]; var setExcludedStaff = excludedState[1];
+  function capOf(staffId){ var n=Number(onlineCap&&onlineCap[staffId]); return n>=1?Math.floor(n):1; }
+  function fetchExcludedStaff(name){
+    var n=String(name||"").replace(/[\s　]/g,"");
+    if(!n) return Promise.resolve([]);
+    return fetch(SUPABASE_URL+"/rest/v1/rpc/public_booking_excluded_staff",{method:"POST",headers:{"apikey":SUPABASE_ANON_KEY,"Authorization":"Bearer "+SUPABASE_ANON_KEY,"Content-Type":"application/json"},body:JSON.stringify({p_name:n})})
+      .then(function(r){ return r.ok?r.json():[]; }).then(function(v){ return Array.isArray(v)?v.map(Number):[]; }).catch(function(){ return []; });
+  }
   var shiftDaysState = useState({overrides:[], monthly:[], halfTimes:null});
   var shiftDays = shiftDaysState[0]; var setShiftDays = shiftDaysState[1];
 
@@ -385,7 +399,11 @@ function App(){
   var pageSettings = pageSettingsState[0]; var setPageSettings = pageSettingsState[1];
 
   function getSlotCapacity(dateStr){
-    return DATE_CAPACITY_OVERRIDES[dateStr] || pageSettings.slotCapacity || DEFAULT_SLOT_CAPACITY;
+    var base = DATE_CAPACITY_OVERRIDES[dateStr] || pageSettings.slotCapacity || DEFAULT_SLOT_CAPACITY;
+    // 重ねて受けられるスタッフ（岩永など）の分だけ、1枠あたりの上限も増やす
+    var extra = 0;
+    Object.keys(onlineCap||{}).forEach(function(id){ if(STAFF.some(function(s){ return String(s.id)===String(id); })) extra += Math.max(0, capOf(Number(id))-1); });
+    return base + extra;
   }
   function isEventDate(d){
     var ds = fmtDate(d);
@@ -484,6 +502,7 @@ function App(){
       setBusinessHours((businessHoursResult.status==="fulfilled"&&Array.isArray(businessHoursResult.value))?businessHoursResult.value:[]);
       setClosures((closuresResult.status==="fulfilled"&&Array.isArray(closuresResult.value))?closuresResult.value:[]);
       var shiftConfig=(results[4].status==="fulfilled"&&results[4].value&&typeof results[4].value==="object")?results[4].value:null;
+      if(shiftConfig&&shiftConfig.online_capacity&&typeof shiftConfig.online_capacity==="object") setOnlineCap(shiftConfig.online_capacity);
       if(shiftConfig&&Array.isArray(shiftConfig.weekly_shifts)){
         setWeeklyShifts(shiftConfig.weekly_shifts);
         setShiftDays({
@@ -746,6 +765,12 @@ function App(){
     }
     return true;
   }
+  // お名前が入る（LINEのリピーターは最初から分かる）と、その方を入れないスタッフを確かめる
+  useEffect(function(){
+    var alive=true;
+    var t=setTimeout(function(){ fetchExcludedStaff(form.name).then(function(ids){ if(alive) setExcludedStaff(ids); }); },400);
+    return function(){ alive=false; clearTimeout(t); };
+  }, [form.name]);
   // 指定した日に既に入っている予約数（キャンセル除く・その枠で実際に必要な対応時間ぶんの重なりも考慮）
   function getBookedCountAt(d,t){
     var ds = fmtDate(d);
@@ -760,24 +785,34 @@ function App(){
     var ss=toMin(t), se=ss+(durationMinutes||20);
     return bs<se && ss<be;
   }
+  // 担当を選ぶ共通の処理：重なっている予約の数がそのスタッフの受けられる人数（capOf）より少なく、休憩がなく、出勤していて、
+  // この患者様を入れないスタッフでない人。空いている（重なりの少ない）人を先にする
+  function pickFreeStaff(dayBookings,dayBreaks,dateObj,t,duration,excluded){
+    var load = {}, onBreak = {};
+    var seen = {};
+    dayBookings.forEach(function(b){ if(!b.cancelled&&overlapsSlot(b,t,duration)){ var k=b.staff_id+"|"+b.id; if(!seen[k]){ seen[k]=true; load[b.staff_id]=(load[b.staff_id]||0)+1; } } });
+    dayBreaks.forEach(function(b){ if(breakOverlaps(b,t,duration)) onBreak[b.staff_id]=true; }); // 施術時間のあいだに休憩が重なるスタッフも対象外
+    var ex = {}; (excluded||[]).forEach(function(id){ ex[id]=true; });
+    var isEvent=isEventDate(dateObj);
+    return STAFF.filter(function(s){
+      if(s.event_only&&!isEvent) return false; // 応援スタッフはイベント期間以外は対象外
+      if(ex[s.id]) return false;
+      return !onBreak[s.id] && (load[s.id]||0)<capOf(s.id) && isStaffWorkingOnDate(s.id,dateObj,t,duration);
+    }).map(function(s,i){ return {staff:s,load:load[s.id]||0,left:capOf(s.id)-(load[s.id]||0),order:i}; })
+      .sort(function(a,b){ return a.load-b.load||a.order-b.order; });
+  }
   function getFreeStaffListFor(d,t){
     var ds = fmtDate(d);
     var duration = getCurrentDuration(d);
-    var unavail = {};
-    weekData.booked.forEach(function(b){if(b.date===ds&&overlapsSlot(b,t,duration)) unavail[b.staff_id]=true;});
-    weekData.breaks.forEach(function(b){if(b.date===ds&&breakOverlaps(b,t,duration)) unavail[b.staff_id]=true;}); // 施術時間のあいだに休憩が重なるスタッフも対象外
-    var isEvent=isEventDate(d);
-    return STAFF.filter(function(s){
-      if(s.event_only&&!isEvent) return false; // 応援スタッフはイベント期間以外は対象外
-      return !unavail[s.id] && isStaffWorkingOnDate(s.id,d,t,duration);
-    });
+    return pickFreeStaff(weekData.booked.filter(function(b){return b.date===ds;}),weekData.breaks.filter(function(b){return b.date===ds;}),d,t,duration,excludedStaff).map(function(x){ return x.staff; });
   }
-  // 指定した日時の残り受付可能数（「1枠あたりの上限」と「対応できるスタッフの人数」のうち小さい方）
+  // 指定した日時の残り受付可能数（「1枠あたりの上限」と「対応できるスタッフの残りの人数（重ねて受けられる人はその分も）」のうち小さい方）
   function getRemainingCount(d,t){
     var capacity = getSlotCapacity(fmtDate(d));
     var capacityLeft = capacity - getBookedCountAt(d,t);
-    var freeStaffCount = getFreeStaffListFor(d,t).length;
-    return Math.max(0, Math.min(capacityLeft, freeStaffCount));
+    var ds = fmtDate(d), duration = getCurrentDuration(d);
+    var freeLeft = pickFreeStaff(weekData.booked.filter(function(b){return b.date===ds;}),weekData.breaks.filter(function(b){return b.date===ds;}),d,t,duration,excludedStaff).reduce(function(n,x){ return n+x.left; },0);
+    return Math.max(0, Math.min(capacityLeft, freeLeft));
   }
   function getAvailableStaffIdFor(d,t){
     if(getRemainingCount(d,t)<=0) return null;
@@ -797,8 +832,10 @@ function App(){
   function checkStaffAvailabilityNow(dateStr,time){
     return Promise.all([
       sb.select("bookings","?date=eq."+dateStr),
-      sb.select("staff_breaks","?date=eq."+dateStr)
+      sb.select("staff_breaks","?date=eq."+dateStr),
+      fetchExcludedStaff(form.name)
     ]).then(function(results){
+      var excludedNow = Array.isArray(results[2]) ? results[2] : [];
       var dayBookings = segs(Array.isArray(results[0]) ? results[0] : []);
       var dayBreaks = Array.isArray(results[1]) ? results[1] : [];
       var dateObj = new Date(dateStr+"T00:00:00");
@@ -809,15 +846,8 @@ function App(){
       var capacity = getSlotCapacity(dateStr);
       if(uniqCount(activeOverlapping) >= capacity) return null;
 
-      var unavail = {};
-      activeOverlapping.forEach(function(b){ unavail[b.staff_id]=true; });
-      dayBreaks.forEach(function(b){ if(breakOverlaps(b,time,duration)) unavail[b.staff_id]=true; });
-      var isEvent = isEventDate(dateObj);
-      var found = STAFF.find(function(s){
-        if(s.event_only&&!isEvent) return false;
-        return !unavail[s.id] && isStaffWorkingOnDate(s.id,dateObj,time,duration);
-      });
-      return found ? found.id : null;
+      var free = pickFreeStaff(dayBookings,dayBreaks,dateObj,time,duration,excludedNow);
+      return free.length>0 ? free[0].staff.id : null;
     }).catch(function(){
       return undefined; // 通信エラー時は判定不能。呼び出し側でフォールバックする
     });
@@ -979,9 +1009,10 @@ function App(){
       if(!Array.isArray(rows)) return true; // 判定不能時は成立扱い（フェイルセーフ）
       var dayBookings = segs(rows).filter(function(b){ return b.staff_id===staffId; });
       var conflicting = dayBookings.filter(function(b){ return !b.cancelled && overlapsSlot(b,time); });
-      if(conflicting.length<=1) return true;
-      var winnerId = conflicting.reduce(function(min,b){ return b.id<min?b.id:min; }, conflicting[0].id);
-      if(winnerId===newBookingId) return true; // 自分が正（先勝ち）の予約
+      var cap = capOf(staffId); // 重ねて受けられる人（岩永など）は、その人数まで成立
+      if(conflicting.length<=cap) return true;
+      var ids = conflicting.map(function(b){ return b.id; }).sort(function(a,b){ return a-b; });
+      if(ids.slice(0,cap).indexOf(newBookingId)>=0) return true; // 自分が先に入った（先勝ち）予約
       // 自分はちょうど同時に埋まってしまった側の予約なので取り消す
       return sb.update("bookings",newBookingId,{cancelled:true}).catch(function(){}).then(function(){ return false; });
     }).catch(function(){ return true; });
@@ -1319,7 +1350,7 @@ function App(){
       // キャンセル案内
       React.createElement("div",{style:{background:"#fef9ec",border:"1px solid #fde68a",borderRadius:10,padding:"12px 16px",marginBottom:20,fontSize:13,color:"#92400e"}},
         "⚠️ キャンセル・変更は前日18時までに",React.createElement("br"),
-        React.createElement("strong",null,CLINIC_TEL),"までご連絡ください。"
+        React.createElement("a",{href:"tel:"+CLINIC_TEL.replace(/[^\d]/g,""),style:{fontWeight:800,color:"inherit"}},CLINIC_TEL),"までご連絡ください。"
       ),
 
       React.createElement("div",{style:{display:"flex",flexDirection:"column",gap:10}},
@@ -1335,6 +1366,15 @@ function App(){
 
   // ===== 予約フォーム（ステップ0〜3）=====
   return React.createElement("div",{style:{minHeight:"100vh",background:"#f0f4f8"}},
+    telGuide?React.createElement("div",{role:"dialog","aria-label":"お電話でのご相談",onClick:function(){setTelGuide(false);},style:{position:"fixed",inset:0,background:"rgba(15,23,42,.5)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}},
+      React.createElement("div",{onClick:function(e){e.stopPropagation();},style:{background:"white",borderRadius:16,padding:"20px 18px",width:"100%",maxWidth:360,textAlign:"center",boxShadow:"0 10px 40px rgba(0,0,0,.25)"}},
+        React.createElement("div",{style:{fontSize:16,fontWeight:900,color:"#1e293b",marginBottom:6}},"📞 お電話でのご相談になります"),
+        React.createElement("div",{style:{fontSize:13,color:"#475569",lineHeight:1.7,marginBottom:12}},"この時間はネット予約が満枠です。お電話でご相談ください。",React.createElement("br"),"LINEで開いているときは、下のボタンのあとに出る確認で",React.createElement("b",null,"「許可する」"),"を押すと電話がかかります。"),
+        React.createElement("div",{style:{fontSize:24,fontWeight:900,color:"#b45309",letterSpacing:1,marginBottom:12}},CLINIC_TEL),
+        React.createElement("a",{href:"tel:"+CLINIC_TEL.replace(/[^\d]/g,""),onClick:function(){setTimeout(function(){setTelGuide(false);},500);},style:{display:"block",background:"#06C755",color:"white",borderRadius:12,padding:"14px",fontSize:16,fontWeight:900,textDecoration:"none",marginBottom:8}},"電話をかける"),
+        React.createElement("button",{type:"button",onClick:function(){setTelGuide(false);},style:{width:"100%",padding:"10px",borderRadius:10,border:"1.5px solid #e2e8f0",background:"white",fontSize:14,fontWeight:700,color:"#475569",cursor:"pointer",fontFamily:"inherit"}},"とじる")
+      )
+    ):null,
     React.createElement("div",{style:{background:"linear-gradient(135deg,#1e3a5f,#2d6a9f)",color:"white",padding:"18px 16px",textAlign:"center"}},
       React.createElement("div",{style:{fontSize:20,fontWeight:800,letterSpacing:2}},CLINIC_NAME),
       React.createElement("div",{style:{fontSize:12,opacity:0.75,marginTop:2}},"オンライン予約")
@@ -1476,6 +1516,11 @@ function App(){
           },"次の週へ ›")
         ),
 
+        // ===== 満枠の時間の電話番号（表の上にいつも出す） =====
+        React.createElement("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",background:"#fffbeb",border:"1.5px solid #fde68a",borderRadius:10,padding:"8px 12px",marginBottom:8,fontSize:12.5,color:"#92400e",fontWeight:700}},
+          React.createElement("span",null,"「TEL」の時間はお電話でご相談ください"),
+          React.createElement("a",{href:"tel:"+CLINIC_TEL.replace(/[^\d]/g,""),style:{color:"#b45309",fontSize:15,fontWeight:900,textDecoration:"none",whiteSpace:"nowrap"}},"📞 "+CLINIC_TEL)
+        ),
         // ===== 週間予約表 =====
         React.createElement("div",{style:{overflowX:"auto",border:"1px solid #e5e7eb",borderRadius:10,marginBottom:10}},
           React.createElement("table",{style:{borderCollapse:"collapse",width:"100%",minWidth:560}},
@@ -1516,7 +1561,9 @@ function App(){
                     }
                     var remaining=getRemainingCount(d,t);
                     if(remaining<=0){
-                      return React.createElement("td",{key:di,style:Object.assign({},cellStyle,{color:"#f59e0b",fontSize:10,cursor:"default"})},"TEL");
+                      // 満枠：押すと電話の案内（番号と「電話する」ボタン）を出す
+                      return React.createElement("td",{key:di,style:Object.assign({},cellStyle,{padding:0})},
+                        React.createElement("button",{type:"button",onClick:function(){setTelGuide(true);},"aria-label":"満枠のため電話で相談（"+CLINIC_TEL+"）",style:{display:"block",width:"100%",padding:"6px 2px",border:"none",background:"none",color:"#f59e0b",fontSize:10,fontWeight:800,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}},"TEL"));
                     }
                     // 空き枠が「4枠以下」なら△、「5枠以上」なら◎
                     var symbol=remaining<5?"△":"◎";
@@ -1547,7 +1594,7 @@ function App(){
         ),
 
         React.createElement("div",{style:{fontSize:11,color:"#94a3b8",marginBottom:20,lineHeight:1.7}},
-          "TEL … 満枠のためお電話でご相談ください",React.createElement("br"),
+          "TEL … 満枠のためお電話でご相談ください（押すと電話番号が出ます）",React.createElement("br"),
           selDate&&selTime?"選択中："+fmtDateJP(selDate)+" "+selTime:"日時を選択してください"
         ),
 
@@ -1936,7 +1983,7 @@ function App(){
         ),
         React.createElement("div",{style:{background:"#fef9ec",border:"1px solid #fde68a",borderRadius:10,padding:"12px 14px",marginBottom:16,fontSize:13,color:"#92400e"}},
           "⚠️ キャンセル・変更は前日18時までに",React.createElement("br"),
-          React.createElement("strong",null,CLINIC_TEL),"までご連絡ください。"
+          React.createElement("a",{href:"tel:"+CLINIC_TEL.replace(/[^\d]/g,""),style:{fontWeight:800,color:"inherit"}},CLINIC_TEL),"までご連絡ください。"
         ),
         React.createElement("div",{style:{display:"flex",gap:10}},
           React.createElement("button",{onClick:function(){setStep(2);},style:H.btnB},"← 戻る"),

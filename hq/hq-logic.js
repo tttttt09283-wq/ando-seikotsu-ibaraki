@@ -14,11 +14,21 @@
   // 部門（サイドメニューの順）
   const SECTIONS = [
     { id: "dashboard", label: "ダッシュボード", icon: "📊" },
-    { id: "performance", label: "業績", icon: "📈" },
+    { id: "ehms_dash", label: "全社経営ダッシュボード", icon: "🏛" },
+    { id: "ehms_store", label: "院別ダッシュボード", icon: "🏥" },
+    { id: "ehms_pl", label: "月次PL", icon: "📒" },
+    { id: "ehms_year", label: "年間PL・推移・着地", icon: "📊" },
+    { id: "ehms_staff", label: "スタッフ・生産性", icon: "👤" },
+    { id: "ehms_required", label: "必要売上シミュレーター", icon: "🎯" },
+    { id: "ehms_pool", label: "人件費枠・賞与原資", icon: "💰" },
+    { id: "fit", label: "適正人員配置", icon: "⚖️" },
+    { id: "ehms_io", label: "データ入出力", icon: "🔁" },
+    { id: "ehms_master", label: "マスター設定", icon: "⚙" },
+    { id: "ehms_admin", label: "権限・締め・履歴", icon: "🔐" },
+    { id: "performance", label: "売上・患者KPI", icon: "📈" },
     { id: "marketing", label: "集客", icon: "📣" },
     { id: "people", label: "人材", icon: "👥" },
     { id: "daily", label: "デイリー稼働", icon: "🗓" },
-    { id: "fit", label: "人員の適正判断", icon: "⚖️" },
     { id: "accounting", label: "経理・事務", icon: "🧾" },
     { id: "education", label: "教育", icon: "🎓" },
     { id: "org", label: "組織図", icon: "🏢" },
@@ -606,65 +616,6 @@
     return { fy, months, clinics };
   }
 
-  // ===== 人件費 × 倍率 の売上設定 =====
-  // people: [{ name, clinic, avg }]（avg＝月の平均人件費。本部が hq_docs の labor に保存）
-  // 院ごとに 人件費 × 倍率（初期値3）＝売上設定 を出し、その月の予算と比べる。
-  // 予算 ÷ 売上設定 が幅の中なら「適正」、上なら「予算が高め」（人件費率が低い）、下なら「予算が低め」（人件費率が高い）
-  const LABOR_DEFAULT_MULT = 3;
-  function laborVerdict(budget, target, tol) {
-    const t = tol === null || tol === undefined || !isFinite(tol) ? FIT_DEFAULT_TOL : tol;
-    if (budget === null || budget === undefined) return { id: "nobudget", label: "予算なし" };
-    if (!target) return { id: "nostaff", label: "人件費なし" };
-    const r = budget / target;
-    if (r > 1 + t) return { id: "high", label: "予算が高め" };
-    if (r < 1 - t) return { id: "low", label: "予算が低め" };
-    return { id: "ok", label: "適正" };
-  }
-  function laborPlan({ people, multiplier, budget, month, tol, clinicNames }) {
-    const mult = Number(multiplier) > 0 ? Number(multiplier) : LABOR_DEFAULT_MULT;
-    const bClinics = ((budget && budget.clinics) || []).filter((c) => c.key !== "全社");
-    const order = [];
-    const nameOf = {};
-    (clinicNames || []).forEach((n) => { const k = fitClinicKey(n); if (!order.includes(k)) { order.push(k); nameOf[k] = n; } });
-    const byKey = {};
-    let unassigned = 0, unassignedCount = 0;
-    for (const p of people || []) {
-      const avg = Number(p.avg) || 0;
-      const k = p.clinic ? fitClinicKey(p.clinic) : "";
-      if (!k) { unassigned += avg; unassignedCount++; continue; }
-      if (!order.includes(k)) { order.push(k); nameOf[k] = p.clinic; }
-      (byKey[k] = byKey[k] || []).push(p);
-    }
-    const rows = order.map((key) => {
-      const ms = byKey[key] || [];
-      const labor = sum(ms.map((p) => p.avg));
-      const target = labor * mult;
-      const bc = bClinics.find((c) => c.key === key);
-      const m = (bc && bc.months[month]) || { budget: null, actual: null };
-      return {
-        key, name: nameOf[key], count: ms.length, estimated: ms.filter((p) => p.est).length,
-        labor, target, budget: m.budget, actual: m.actual,
-        ratio: m.budget !== null && target ? m.budget / target : null,
-        laborRate: m.budget ? labor / m.budget : null,
-        actualLaborRate: m.actual ? labor / m.actual : null,
-        verdict: laborVerdict(m.budget, target, tol),
-      };
-    }).filter((r) => r.count || r.budget !== null);
-    const clinicLabor = sum(rows.map((r) => r.labor));
-    const budgetSum = sum(rows.map((r) => r.budget));
-    const hasActual = rows.some((r) => r.actual !== null);
-    const actualSum = hasActual ? sum(rows.map((r) => r.actual)) : null;
-    const total = {
-      labor: clinicLabor, target: clinicLabor * mult, budget: budgetSum, actual: actualSum,
-      ratio: clinicLabor ? budgetSum / (clinicLabor * mult) : null,
-      laborRate: budgetSum ? clinicLabor / budgetSum : null,
-      unassigned, unassignedCount,
-      companyLabor: clinicLabor + unassigned, companyTarget: (clinicLabor + unassigned) * mult,
-    };
-    total.verdict = laborVerdict(budgetSum || null, total.target, tol);
-    return { mult, rows, total };
-  }
-
   // ===== データ取り込み（院の日計表 → 部門へ自動で振り分け） =====
   // 日計表は月ごとのファイル（例「EnejoyHand様日計表R8.11」）。院ごとのタブに
   //   ・「院名：」の下に「売上管理／母数管理／運営管理／マーケティング管理」の区分の行 → その下が列の見出し → 日別の行と「合計」の行
@@ -699,9 +650,9 @@
   // ファイル名 → 月（「R8.11」→ 2026-11、「2026.6」→ 2026-06）。原本などは null
   function intakeFileMonth(name) {
     const s = toHalf(name);
-    let m = s.match(/R(\d{1,2})[.\-年](\d{1,2})(?!\d)/);
+    let m = s.match(/R(\d{1,2})[.\-/年](\d{1,2})(?!\d)/);
     if (m) return `${2018 + Number(m[1])}-${pad(Number(m[2]))}`;
-    m = s.match(/(20\d{2})[.\-年](\d{1,2})(?!\d)/);
+    m = s.match(/(20\d{2})[.\-/年](\d{1,2})(?!\d)/);
     if (m) return `${m[1]}-${pad(Number(m[2]))}`;
     return null;
   }
@@ -954,7 +905,13 @@
       for (const s of staff) {
         const v = String(row[s.c] ?? "").trim();
         if (!v) continue;
-        if (/アルバイト|ヘルプ/.test(s.name)) { if (!/^(休|0$)/.test(v)) extra.push(`${s.name}:${v}`); continue; }
+        if (/アルバイト|ヘルプ/.test(s.name)) {
+          // 名前（例「山﨑」）なら応援として人数に入れる。「有給」「研修」「振休」など予定のメモは人数に入れない
+          if (/^(休|0$)/.test(v)) continue;
+          if (/休|有給|有休|研修|欠|振|予定|メモ|[0-9０-９\/／(（]/.test(v)) extra.push(`${v}`);
+          else on.push(`${v}（${s.name === "ヘルプ" ? "ヘルプ" : "アルバイト"}）`);
+          continue;
+        }
         if (/出/.test(v) && !/休/.test(v)) on.push(s.name);
       }
       (days[date] = days[date] || {})[label === "午前" ? "am" : "pm"] = { open, on, extra, count: intakeNum(row[fc]) };
@@ -963,7 +920,50 @@
     return { tab: title, name: title, key: fitClinicKey(title), staff: names, days };
   }
   function parseShiftBook(tabs) {
-    return (tabs || []).filter((t) => !/原本|サマリー|シート\d/.test(t.title)).map((t) => parseShiftTab(t.title, t.values || [])).filter((x) => x && Object.keys(x.days).length);
+    return (tabs || []).filter((t) => !/原本|サマリー|シート\d|スケジュール/.test(t.title)).map((t) => parseShiftTab(t.title, t.values || [])).filter((x) => x && Object.keys(x.days).length);
+  }
+  // 月ごとのシフト表（複数ファイル）を院ごとにまとめる
+  function mergeShiftBooks(books) {
+    const out = [];
+    for (const b of books || []) for (const c of b || []) {
+      const hit = out.find((x) => x.key === c.key);
+      if (!hit) { out.push({ ...c, staff: [...c.staff], days: { ...c.days } }); continue; }
+      c.staff.forEach((n) => { if (!hit.staff.includes(n)) hit.staff.push(n); });
+      Object.assign(hit.days, c.days);
+    }
+    return out;
+  }
+  const sameClinic = (a, b) => !!a && !!b && (a === b || a.startsWith(b) || b.startsWith(a));
+  // 見込み来院：その院の同じ曜日の直近（最大4回）の来院数の平均（日計表）。予約システムの予約があればそれを使う
+  function expectedVisits({ clinicKey, date, dayRecords, bookings }) {
+    if (bookings && bookings[clinicKey] !== undefined && bookings[clinicKey] !== null) return { value: bookings[clinicKey], source: "予約" };
+    const wd = new Date(`${date}T00:00:00Z`).getUTCDay();
+    const past = (dayRecords || []).filter((d) => sameClinic(d.key, clinicKey) && d.date < date && d.visits && new Date(`${d.date}T00:00:00Z`).getUTCDay() === wd)
+      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
+    if (!past.length) return { value: null, source: null };
+    return { value: Math.round(sum(past.map((d) => d.visits)) / past.length * 10) / 10, source: `同じ曜日の平均（${past.length}回）` };
+  }
+  // 当日・翌日などの配置：シフトの出勤人数（午前・午後の平均）と、見込み来院から出した適正人数を比べる
+  const STAFFING_DEFAULTS = { perStaff: 12, margin: 1 };
+  // isReception(院名, スタッフ名) が true の人（受付）は施術の人数に入れない
+  function staffingPlan({ shifts, date, dayRecords, bookings, opt, isReception }) {
+    const o = { ...STAFFING_DEFAULTS, ...(opt || {}) };
+    const rec = (sh, n) => !!(isReception && isReception(sh.name, String(n).replace(/（(ヘルプ|アルバイト)）$/, "")));
+    return (shifts || []).map((sh) => {
+      const sd = sh.days[date] || null;
+      if (!sd) return { key: sh.key, name: sh.name, hasShift: false, verdict: { id: "noshift", label: "シフト表なし" } };
+      const halves = [sd.am, sd.pm].filter((h) => h && h.open);
+      const open = halves.length > 0;
+      const treat = (h) => h.on.filter((n) => !rec(sh, n));
+      const staff = open ? Math.round(sum(halves.map((h) => treat(h).length)) / halves.length * 10) / 10 : 0;
+      const reception = open ? [...new Set(halves.flatMap((h) => h.on.filter((n) => rec(sh, n))))] : [];
+      const exp = open ? expectedVisits({ clinicKey: sh.key, date, dayRecords, bookings }) : { value: 0, source: null };
+      const need = !open ? 0 : exp.value === null ? null : Math.max(1, Math.ceil(exp.value / o.perStaff));
+      const diff = need === null ? null : Math.round((staff - need) * 10) / 10;
+      const verdict = !open ? { id: "closed", label: "休診" } : need === null ? { id: "nodata", label: "見込みなし" }
+        : diff < 0 ? { id: "short", label: `不足（${Math.abs(diff)}人）` } : diff > o.margin ? { id: "surplus", label: `余剰（+${diff}人）` } : { id: "ok", label: "適正" };
+      return { key: sh.key, name: sh.name, hasShift: true, open, am: sd.am || null, pm: sd.pm || null, staff, reception, expected: exp.value, expectedSource: exp.source, need, diff, verdict };
+    });
   }
   // 「○○稼働率」タブの下の日別の表（スタッフごとに 対応人数・実稼働・稼働枠・稼働率 の4列）
   function parseStaffRateDaily(rows) {
@@ -1046,21 +1046,7 @@
       days: Object.fromEntries((s.daily || []).filter((d) => d.date.startsWith(month)).map((d) => [d.date, d.total && d.total.slots ? (d.total.actual ?? 0) / d.total.slots : null])),
     }));
   }
-  // 生産性と給与：個人売上（月平均）÷ 人件費（月平均）
-  function payVsProductivity({ people, labor, multiplier, months }) {
-    const mult = Number(multiplier) > 0 ? Number(multiplier) : LABOR_DEFAULT_MULT;
-    const norm = (s) => String(s || "").replace(/[\s　]/g, "").replace(/﨑/g, "崎");
-    return (labor || []).map((l) => {
-      const p = (people || []).find((x) => norm(x.name) === norm(l.name) || (norm(l.name).length >= 2 && norm(x.name).startsWith(norm(l.name))));
-      const ms = p ? (p.monthlySales || []).filter((m) => m.total !== null && m.total !== undefined && (!months || months.includes(m.month))) : [];
-      const recent = ms.slice(-3).filter((m) => m.total > 0);
-      const sales = recent.length ? sum(recent.map((m) => m.total)) / recent.length : null;
-      const pay = Number(l.avg) || 0;
-      const ratio = sales !== null && pay ? sales / pay : null;
-      const verdict = ratio === null ? { id: "nodata", label: "売上データなし" } : ratio >= mult ? { id: "ok", label: "見合っている" } : ratio >= mult * 0.75 ? { id: "warn", label: "やや不足" } : { id: "ng", label: "見合っていない" };
-      return { name: l.name, clinic: l.clinic || (p && (p.clinics || [])[0]) || "", grade: p ? p.grade : "", pay, sales, months: recent.length, ratio, target: pay * mult, gap: sales !== null ? sales - pay * mult : null, verdict, est: !!l.est };
-    }).sort((a, b) => (a.ratio ?? 99) - (b.ratio ?? 99));
-  }
+
 
   function uid(prefix) {
     return `${prefix || "x"}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -1076,8 +1062,8 @@
     roleCounts, capacityOf, fitVerdict, fitMonth, fitAdvice, fitYear,
     INTAKE_DEPTS, intakeDefaultDepts, intakeAdditive, intakeFileMonth, intakeDate, parseDailyClinicTab, parseStaffRateTab, parseDailyBook,
     intakeColumnId, intakeDeptsOf, intakeDeptTable,
-    parseShiftTab, parseShiftBook, parseStaffRateDaily, DAILY_DEFAULTS, dailyOverview, monthlyRates, payVsProductivity,
+    parseShiftTab, parseShiftBook, mergeShiftBooks, expectedVisits, STAFFING_DEFAULTS, staffingPlan, parseStaffRateDaily, DAILY_DEFAULTS, dailyOverview, monthlyRates,
     parseWageTab, clinicOfPerson, parseKpiTab, kpiIsRate, kpiSeries, kpiAdditive, kpiYearTotals,
-    LABOR_DEFAULT_MULT, laborVerdict, laborPlan, parseOrgIssues, issueClinics, issueId, ISSUE_STATUSES, mergeIssues,
+    parseOrgIssues, issueClinics, issueId, ISSUE_STATUSES, mergeIssues,
   };
 })(typeof window !== "undefined" ? window : globalThis);
