@@ -365,6 +365,18 @@ function App(){
   var weeklyShiftsState = useState([]);
   var weeklyShifts = weeklyShiftsState[0]; var setWeeklyShifts = weeklyShiftsState[1];
   // 管理画面の「シフト」（日付ごとの出勤・休み）。public_booking_config から読み込む
+  // ネット予約の担当ルール（管理画面の「ネット予約の担当ルール」）
+  // onlineCap：同じ時間に受けられる人数（スタッフID→人数。書いていない人は1）。例：岩永は2人まで重ねて受ける
+  // excludedStaff：この患者様の予約を入れないスタッフ（名前を送ると、データベースが該当するスタッフIDだけを返す）
+  var onlineCapState = useState({}); var onlineCap = onlineCapState[0]; var setOnlineCap = onlineCapState[1];
+  var excludedState = useState([]); var excludedStaff = excludedState[0]; var setExcludedStaff = excludedState[1];
+  function capOf(staffId){ var n=Number(onlineCap&&onlineCap[staffId]); return n>=1?Math.floor(n):1; }
+  function fetchExcludedStaff(name){
+    var n=String(name||"").replace(/[\s　]/g,"");
+    if(!n) return Promise.resolve([]);
+    return fetch(SUPABASE_URL+"/rest/v1/rpc/public_booking_excluded_staff",{method:"POST",headers:{"apikey":SUPABASE_ANON_KEY,"Authorization":"Bearer "+SUPABASE_ANON_KEY,"Content-Type":"application/json"},body:JSON.stringify({p_name:n})})
+      .then(function(r){ return r.ok?r.json():[]; }).then(function(v){ return Array.isArray(v)?v.map(Number):[]; }).catch(function(){ return []; });
+  }
   var shiftDaysState = useState({overrides:[], monthly:[], halfTimes:null});
   var shiftDays = shiftDaysState[0]; var setShiftDays = shiftDaysState[1];
 
@@ -385,7 +397,11 @@ function App(){
   var pageSettings = pageSettingsState[0]; var setPageSettings = pageSettingsState[1];
 
   function getSlotCapacity(dateStr){
-    return DATE_CAPACITY_OVERRIDES[dateStr] || pageSettings.slotCapacity || DEFAULT_SLOT_CAPACITY;
+    var base = DATE_CAPACITY_OVERRIDES[dateStr] || pageSettings.slotCapacity || DEFAULT_SLOT_CAPACITY;
+    // 重ねて受けられるスタッフ（岩永など）の分だけ、1枠あたりの上限も増やす
+    var extra = 0;
+    Object.keys(onlineCap||{}).forEach(function(id){ if(STAFF.some(function(s){ return String(s.id)===String(id); })) extra += Math.max(0, capOf(Number(id))-1); });
+    return base + extra;
   }
   function isEventDate(d){
     var ds = fmtDate(d);
@@ -484,6 +500,7 @@ function App(){
       setBusinessHours((businessHoursResult.status==="fulfilled"&&Array.isArray(businessHoursResult.value))?businessHoursResult.value:[]);
       setClosures((closuresResult.status==="fulfilled"&&Array.isArray(closuresResult.value))?closuresResult.value:[]);
       var shiftConfig=(results[4].status==="fulfilled"&&results[4].value&&typeof results[4].value==="object")?results[4].value:null;
+      if(shiftConfig&&shiftConfig.online_capacity&&typeof shiftConfig.online_capacity==="object") setOnlineCap(shiftConfig.online_capacity);
       if(shiftConfig&&Array.isArray(shiftConfig.weekly_shifts)){
         setWeeklyShifts(shiftConfig.weekly_shifts);
         setShiftDays({
@@ -746,6 +763,12 @@ function App(){
     }
     return true;
   }
+  // お名前が入る（LINEのリピーターは最初から分かる）と、その方を入れないスタッフを確かめる
+  useEffect(function(){
+    var alive=true;
+    var t=setTimeout(function(){ fetchExcludedStaff(form.name).then(function(ids){ if(alive) setExcludedStaff(ids); }); },400);
+    return function(){ alive=false; clearTimeout(t); };
+  }, [form.name]);
   // 指定した日に既に入っている予約数（キャンセル除く・その枠で実際に必要な対応時間ぶんの重なりも考慮）
   function getBookedCountAt(d,t){
     var ds = fmtDate(d);
@@ -760,24 +783,34 @@ function App(){
     var ss=toMin(t), se=ss+(durationMinutes||20);
     return bs<se && ss<be;
   }
+  // 担当を選ぶ共通の処理：重なっている予約の数がそのスタッフの受けられる人数（capOf）より少なく、休憩がなく、出勤していて、
+  // この患者様を入れないスタッフでない人。空いている（重なりの少ない）人を先にする
+  function pickFreeStaff(dayBookings,dayBreaks,dateObj,t,duration,excluded){
+    var load = {}, onBreak = {};
+    var seen = {};
+    dayBookings.forEach(function(b){ if(!b.cancelled&&overlapsSlot(b,t,duration)){ var k=b.staff_id+"|"+b.id; if(!seen[k]){ seen[k]=true; load[b.staff_id]=(load[b.staff_id]||0)+1; } } });
+    dayBreaks.forEach(function(b){ if(breakOverlaps(b,t,duration)) onBreak[b.staff_id]=true; }); // 施術時間のあいだに休憩が重なるスタッフも対象外
+    var ex = {}; (excluded||[]).forEach(function(id){ ex[id]=true; });
+    var isEvent=isEventDate(dateObj);
+    return STAFF.filter(function(s){
+      if(s.event_only&&!isEvent) return false; // 応援スタッフはイベント期間以外は対象外
+      if(ex[s.id]) return false;
+      return !onBreak[s.id] && (load[s.id]||0)<capOf(s.id) && isStaffWorkingOnDate(s.id,dateObj,t,duration);
+    }).map(function(s,i){ return {staff:s,load:load[s.id]||0,left:capOf(s.id)-(load[s.id]||0),order:i}; })
+      .sort(function(a,b){ return a.load-b.load||a.order-b.order; });
+  }
   function getFreeStaffListFor(d,t){
     var ds = fmtDate(d);
     var duration = getCurrentDuration(d);
-    var unavail = {};
-    weekData.booked.forEach(function(b){if(b.date===ds&&overlapsSlot(b,t,duration)) unavail[b.staff_id]=true;});
-    weekData.breaks.forEach(function(b){if(b.date===ds&&breakOverlaps(b,t,duration)) unavail[b.staff_id]=true;}); // 施術時間のあいだに休憩が重なるスタッフも対象外
-    var isEvent=isEventDate(d);
-    return STAFF.filter(function(s){
-      if(s.event_only&&!isEvent) return false; // 応援スタッフはイベント期間以外は対象外
-      return !unavail[s.id] && isStaffWorkingOnDate(s.id,d,t,duration);
-    });
+    return pickFreeStaff(weekData.booked.filter(function(b){return b.date===ds;}),weekData.breaks.filter(function(b){return b.date===ds;}),d,t,duration,excludedStaff).map(function(x){ return x.staff; });
   }
-  // 指定した日時の残り受付可能数（「1枠あたりの上限」と「対応できるスタッフの人数」のうち小さい方）
+  // 指定した日時の残り受付可能数（「1枠あたりの上限」と「対応できるスタッフの残りの人数（重ねて受けられる人はその分も）」のうち小さい方）
   function getRemainingCount(d,t){
     var capacity = getSlotCapacity(fmtDate(d));
     var capacityLeft = capacity - getBookedCountAt(d,t);
-    var freeStaffCount = getFreeStaffListFor(d,t).length;
-    return Math.max(0, Math.min(capacityLeft, freeStaffCount));
+    var ds = fmtDate(d), duration = getCurrentDuration(d);
+    var freeLeft = pickFreeStaff(weekData.booked.filter(function(b){return b.date===ds;}),weekData.breaks.filter(function(b){return b.date===ds;}),d,t,duration,excludedStaff).reduce(function(n,x){ return n+x.left; },0);
+    return Math.max(0, Math.min(capacityLeft, freeLeft));
   }
   function getAvailableStaffIdFor(d,t){
     if(getRemainingCount(d,t)<=0) return null;
@@ -797,8 +830,10 @@ function App(){
   function checkStaffAvailabilityNow(dateStr,time){
     return Promise.all([
       sb.select("bookings","?date=eq."+dateStr),
-      sb.select("staff_breaks","?date=eq."+dateStr)
+      sb.select("staff_breaks","?date=eq."+dateStr),
+      fetchExcludedStaff(form.name)
     ]).then(function(results){
+      var excludedNow = Array.isArray(results[2]) ? results[2] : [];
       var dayBookings = segs(Array.isArray(results[0]) ? results[0] : []);
       var dayBreaks = Array.isArray(results[1]) ? results[1] : [];
       var dateObj = new Date(dateStr+"T00:00:00");
@@ -809,15 +844,8 @@ function App(){
       var capacity = getSlotCapacity(dateStr);
       if(uniqCount(activeOverlapping) >= capacity) return null;
 
-      var unavail = {};
-      activeOverlapping.forEach(function(b){ unavail[b.staff_id]=true; });
-      dayBreaks.forEach(function(b){ if(breakOverlaps(b,time,duration)) unavail[b.staff_id]=true; });
-      var isEvent = isEventDate(dateObj);
-      var found = STAFF.find(function(s){
-        if(s.event_only&&!isEvent) return false;
-        return !unavail[s.id] && isStaffWorkingOnDate(s.id,dateObj,time,duration);
-      });
-      return found ? found.id : null;
+      var free = pickFreeStaff(dayBookings,dayBreaks,dateObj,time,duration,excludedNow);
+      return free.length>0 ? free[0].staff.id : null;
     }).catch(function(){
       return undefined; // 通信エラー時は判定不能。呼び出し側でフォールバックする
     });
@@ -979,9 +1007,10 @@ function App(){
       if(!Array.isArray(rows)) return true; // 判定不能時は成立扱い（フェイルセーフ）
       var dayBookings = segs(rows).filter(function(b){ return b.staff_id===staffId; });
       var conflicting = dayBookings.filter(function(b){ return !b.cancelled && overlapsSlot(b,time); });
-      if(conflicting.length<=1) return true;
-      var winnerId = conflicting.reduce(function(min,b){ return b.id<min?b.id:min; }, conflicting[0].id);
-      if(winnerId===newBookingId) return true; // 自分が正（先勝ち）の予約
+      var cap = capOf(staffId); // 重ねて受けられる人（岩永など）は、その人数まで成立
+      if(conflicting.length<=cap) return true;
+      var ids = conflicting.map(function(b){ return b.id; }).sort(function(a,b){ return a-b; });
+      if(ids.slice(0,cap).indexOf(newBookingId)>=0) return true; // 自分が先に入った（先勝ち）予約
       // 自分はちょうど同時に埋まってしまった側の予約なので取り消す
       return sb.update("bookings",newBookingId,{cancelled:true}).catch(function(){}).then(function(){ return false; });
     }).catch(function(){ return true; });

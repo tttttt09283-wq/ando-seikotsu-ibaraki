@@ -597,7 +597,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -7210,6 +7210,53 @@ function FormPanel({form,setForm,editId,conflict,setConflict,isAdmin,bookings,sa
   );
 }
 
+// ===== ネット予約（LINE・WEB）の担当ルール =====
+// app_settings「online_booking_rules」：{capacity:{スタッフID:同時に受ける人数}, exclude:{スタッフID:[名前...]}}
+// 予約ページは capacity を public_booking_config で受け取り、exclude は名前を渡して public_booking_excluded_staff で確かめる（名前の一覧は外に出さない）
+function OnlineBookingRulesCard(){
+  const ver=useSharedSettingsVersion();
+  const read=()=>{ try{ const v=JSON.parse(localStorage.getItem("online_booking_rules")||"null"); return v&&typeof v==="object"?v:{}; }catch(e){ return {}; } };
+  const [rules,setRules]=React.useState(read());
+  const [names,setNames]=React.useState(()=>Object.fromEntries(Object.entries(read().exclude||{}).map(([k,v])=>[k,(v||[]).join("、")])));
+  const [dirty,setDirty]=React.useState(false);
+  const [msg,setMsg]=React.useState("");
+  React.useEffect(()=>{ if(dirty) return; const r=read(); setRules(r); setNames(Object.fromEntries(Object.entries(r.exclude||{}).map(([k,v])=>[k,(v||[]).join("、")]))); },[ver]);
+  const staff=STAFF_ACCOUNTS.filter(s=>s.id<100&&!s.eventOnly);
+  const cap=id=>Number((rules.capacity||{})[id])||1;
+  function setCap(id,n){ setRules(r=>({...r,capacity:{...(r.capacity||{}),[id]:n}})); setDirty(true); setMsg(""); }
+  async function save(){
+    const capacity={}; staff.forEach(s=>{ const n=cap(s.id); if(n>1) capacity[s.id]=n; });
+    const exclude={}; Object.entries(names).forEach(([id,t])=>{ const list=String(t||"").split(/[、,，\n]/).map(x=>x.replace(/[\s　]/g,"")).filter(Boolean); if(list.length) exclude[id]=list; });
+    const v={capacity,exclude};
+    const ok=await sharedSettings.saveNow({online_booking_rules:JSON.stringify(v)});
+    if(ok){ setDirty(false); setRules(v); setMsg("✓ 保存しました。ネット予約（LINE・WEB）にすぐ反映されます"); }
+    else setMsg("⚠ 保存できませんでした（ログインし直して、もう一度保存してください）");
+  }
+  return(
+    <div style={{background:"white",borderRadius:12,marginBottom:14,boxShadow:"0 1px 4px rgba(0,0,0,.06)",border:"1px solid #f1f5f9",overflow:"hidden"}}>
+      <div style={{padding:"14px 16px",borderBottom:"1px solid #f1f5f9",fontWeight:800,fontSize:14,color:"#1e3a5f"}}>📱 ネット予約（LINE・WEB）の担当ルール</div>
+      <div style={{padding:16}}>
+        <div style={{fontSize:12,color:"#64748b",marginBottom:10,lineHeight:1.6}}>
+          ・<b>同時に受ける人数</b>：2にすると、ネット予約でその人に同じ時間の予約を2人まで重ねて入れます（ほかの人が空いていれば、空いている人が先）。<br/>
+          ・<b>このスタッフに入れない患者様</b>：名前を「、」で区切って入れます。名前の前から一致すれば対象です（例：「市川」と入れると市川さん全員）。その方のネット予約は別のスタッフに入り、空きがなければ予約できません。<br/>
+          ・院のカレンダーから入れる予約には関係しません。
+        </div>
+        <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13,minWidth:560}}>
+          <thead><tr style={{color:"#64748b",fontSize:12}}><th style={{textAlign:"left",padding:6}}>スタッフ</th><th style={{textAlign:"left",padding:6}}>同時に受ける人数</th><th style={{textAlign:"left",padding:6}}>このスタッフに入れない患者様（名前）</th></tr></thead>
+          <tbody>{staff.map(s=><tr key={s.id} style={{borderTop:"1px solid #f1f5f9"}}>
+            <td style={{padding:6,fontWeight:800,whiteSpace:"nowrap"}}>{s.name}</td>
+            <td style={{padding:6}}><select value={cap(s.id)} onChange={e=>setCap(s.id,Number(e.target.value))} aria-label={`${s.name}の同時に受ける人数`} style={{padding:"6px 8px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:14}}>{[1,2,3].map(n=><option key={n} value={n}>{n}人</option>)}</select></td>
+            <td style={{padding:6}}><input value={names[s.id]||""} onChange={e=>{ const v=e.target.value; setNames(x=>({...x,[s.id]:v})); setDirty(true); setMsg(""); }} placeholder="例：伊勢あゆみ、市川、竹下" aria-label={`${s.name}に入れない患者様`} style={{width:"100%",padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:14,fontFamily:"inherit",boxSizing:"border-box"}}/></td>
+          </tr>)}</tbody>
+        </table></div>
+        <div style={{display:"flex",alignItems:"center",gap:10,marginTop:10,flexWrap:"wrap"}}>
+          <button type="button" onClick={save} disabled={!dirty} style={{padding:"9px 18px",borderRadius:8,border:"none",background:dirty?"#059669":"#cbd5e1",color:"white",fontWeight:800,cursor:dirty?"pointer":"default",fontFamily:"inherit"}}>{dirty?"💾 保存する":"保存済み"}</button>
+          {msg&&<span style={{fontSize:12.5,fontWeight:700,color:msg.startsWith("⚠")?"#b91c1c":"#047857"}}>{msg}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
 function SettingsPanel(){
   const [stores,setStores]=React.useState([]);
   const [selStoreId,setSelStoreId]=React.useState(1);
@@ -7324,6 +7371,7 @@ function SettingsPanel(){
       {toast&&<div style={{background:"#f0fdf4",border:"1px solid #86efac",borderRadius:8,padding:"10px 14px",marginBottom:12,color:"#15803d",fontWeight:700,fontSize:13}}>{toast}</div>}
 
 
+      <OnlineBookingRulesCard/>
       {/* 店舗選択 */}
       {stores.length>0&&(
         <div style={{...cardStyle,marginBottom:14}}>
