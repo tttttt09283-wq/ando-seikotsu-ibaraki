@@ -598,7 +598,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -1000,7 +1000,8 @@ function PatientHistoryModal({patientName,bookings,onClose}){
             <div style={{fontWeight:800,fontSize:17,color:"white"}}>{patientName} 様</div>
             <div style={{fontSize:12,color:"rgba(255,255,255,.7)",marginTop:2}}>
               {firstBooking&&<span>{firstBooking.phone}</span>}
-              {firstBooking?.line_user_id&&<span style={{marginLeft:8,background:"rgba(6,199,85,.3)",borderRadius:4,padding:"1px 6px",fontSize:10,fontWeight:700}}>LINE連携</span>}
+              {firstBooking?.line_user_id?<span style={{marginLeft:8,background:"rgba(6,199,85,.3)",borderRadius:4,padding:"1px 6px",fontSize:10,fontWeight:700}}>LINE連携</span>
+                :<span style={{marginLeft:8}}><LineLinkQrButton small name={patientName} phone={firstBooking?.phone} storeId={firstBooking?.store_id} label="LINE未連携 → QRを出す"/></span>}
             </div>
           </div>
           <button className="modal-close" onClick={onClose}>✕</button>
@@ -7488,6 +7489,109 @@ function FormPanel({form,setForm,editId,conflict,setConflict,isAdmin,bookings,sa
   );
 }
 
+// ===== LINEでつながるQR（患者様がLINEで読むだけで、予約とLINEがつながる） =====
+// line_link_tokens に合言葉を作り、マイページ（LIFF）の ?link=合言葉 を QR にする。30日有効・1回だけ使える
+// 患者様が読むと mypage.html が claim_line_link でつなぐ（同じお名前・電話番号の予約に LINE を付ける）
+const MYPAGE_LIFF_URL="https://liff.line.me/2010529910-xlDqckoY";
+function makeLinkToken(){
+  const c="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const a=new Uint32Array(24); (window.crypto||window.msCrypto).getRandomValues(a);
+  return Array.from(a,x=>c[x%c.length]).join("");
+}
+function LineLinkQrButton({name,phone,storeId,small,label}){
+  const [open,setOpen]=React.useState(false);
+  const [url,setUrl]=React.useState("");
+  const [err,setErr]=React.useState("");
+  async function make(){
+    setOpen(true);setErr("");setUrl("");
+    try{
+      const token=makeLinkToken();
+      let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+      const r=await sb.insert("line_link_tokens",{token,patient_name:name,phone:phone||null,store_id:storeId||null,created_by:u&&Number.isInteger(Number(u.id))?Number(u.id):null});
+      if(!Array.isArray(r)||!r[0]) throw new Error((r&&r.message)||"作れませんでした");
+      setUrl(`${MYPAGE_LIFF_URL}?link=${token}`);
+    }catch(e){setErr("QRを作れませんでした："+e.message);}
+  }
+  return(<>
+    <button type="button" onClick={e=>{e.stopPropagation();make();}} title="患者様のLINEで読み取ると、予約とLINEがつながります"
+      style={{padding:small?"3px 8px":"6px 12px",borderRadius:6,border:"none",background:"#06C755",color:"white",fontWeight:800,fontSize:small?11:12,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{label||"📱 LINEでつながるQR"}</button>
+    {open&&ReactDOM.createPortal(<div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,background:"rgba(15,23,42,.6)",zIndex:3000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div onClick={e=>e.stopPropagation()} style={{background:"white",borderRadius:16,padding:20,maxWidth:360,width:"100%",textAlign:"center"}}>
+        <div style={{fontWeight:800,fontSize:16,color:"#1e3a5f"}}>{name} 様</div>
+        <div style={{fontSize:13,color:"#475569",margin:"6px 0 12px",lineHeight:1.7}}>患者様のスマホの<b>LINEアプリ</b>で読み取ってもらってください<br/>（LINEのトーク画面右上の「QRコード」から）</div>
+        {err?<div style={{color:"#b91c1c",fontSize:13}}>{err}</div>:url?<img src={`/api/qr?url=${encodeURIComponent(url)}`} alt="LINEでつながるQRコード" style={{width:240,height:240}}/>:<div style={{padding:60,color:"#94a3b8"}}>作成中…</div>}
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:10,lineHeight:1.7,textAlign:"left",background:"#f8fafc",borderRadius:8,padding:"8px 10px"}}>
+          ① 読み取ると「あんど整骨院 マイページ」が開きます<br/>② 「はい、つなぐ」を押すと完了です<br/>③ 以後、予約確認・前日のお知らせがLINEに届き、変更・キャンセルもLINEからできます<br/>※ このQRは30日間・1回だけ使えます。公式LINEを友だち追加していない方は、先に友だち追加をお願いします
+        </div>
+        <button type="button" onClick={()=>setOpen(false)} style={{marginTop:12,padding:"8px 24px",borderRadius:8,border:"none",background:"#e2e8f0",color:"#334155",fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>閉じる</button>
+      </div>
+    </div>,document.body)}
+  </>);
+}
+
+// ===== 患者様のLINE（設定） =====
+// app_settings「line_followup」：{staffConfirm, afterVisit, passLow, passRemain, passExpiry, expiryDays}
+// staffConfirm 以外は毎日18時の自動送信（/api/send-reminders → line_followup_claim）で使う。最初は OFF
+const LINE_FOLLOWUP_DEFAULT={staffConfirm:true,afterVisit:false,passLow:false,passRemain:2,passExpiry:false,expiryDays:7};
+function readLineFollowup(){ try{ return {...LINE_FOLLOWUP_DEFAULT,...(JSON.parse(localStorage.getItem("line_followup")||"null")||{})}; }catch(e){ return {...LINE_FOLLOWUP_DEFAULT}; } }
+function LineFollowupCard(){
+  const ver=useSharedSettingsVersion();
+  const [v,setV]=React.useState(readLineFollowup());
+  const [dirty,setDirty]=React.useState(false);
+  const [msg,setMsg]=React.useState("");
+  const [log,setLog]=React.useState(null);
+  React.useEffect(()=>{ if(!dirty) setV(readLineFollowup()); },[ver]);
+  React.useEffect(()=>{ sb.select("line_followups","?order=created_at.desc&limit=30").then(r=>setLog(Array.isArray(r)?r:[])).catch(()=>setLog([])); },[]);
+  const set=(k,x)=>{ setV(o=>({...o,[k]:x})); setDirty(true); setMsg(""); };
+  async function save(){
+    const ok=await sharedSettings.saveNow({line_followup:JSON.stringify(v)});
+    if(ok){ setDirty(false); setMsg("✓ 保存しました"); } else setMsg("⚠ 保存できませんでした（ログインし直して、もう一度保存してください）");
+  }
+  const KIND={after_visit:"来院翌日のお声かけ",pass_low:"回数券の残り",pass_expiry:"フリーパスの期限"};
+  const ST={sent:"送信済み",failed:"送れなかった",claimed:"送信中"};
+  const row=(k,title,desc,extra)=><label style={{display:"flex",gap:10,alignItems:"flex-start",padding:"10px 0",borderTop:"1px solid #f1f5f9",cursor:"pointer"}}>
+    <input type="checkbox" checked={!!v[k]} onChange={e=>set(k,e.target.checked)} style={{width:18,height:18,marginTop:2,accentColor:"#06C755"}}/>
+    <div style={{flex:1}}><div style={{fontWeight:800,fontSize:13.5,color:"#1e293b"}}>{title}</div><div style={{fontSize:12,color:"#64748b",lineHeight:1.6}}>{desc}</div>{extra}</div>
+  </label>;
+  const num=(k,min,max,unit)=><span onClick={e=>e.preventDefault()} style={{display:"inline-flex",alignItems:"center",gap:4,marginTop:4,fontSize:12}}>
+    <input type="number" min={min} max={max} value={v[k]} onChange={e=>set(k,Math.max(min,Math.min(max,parseInt(e.target.value)||min)))} style={{width:56,padding:"4px 6px",border:"1.5px solid #e2e8f0",borderRadius:6,fontSize:13}}/>{unit}</span>;
+  return(
+    <div style={{background:"white",borderRadius:12,marginBottom:14,boxShadow:"0 1px 4px rgba(0,0,0,.06)",border:"1px solid #f1f5f9",overflow:"hidden"}}>
+      <div style={{padding:"14px 16px",borderBottom:"1px solid #f1f5f9",fontWeight:800,fontSize:14,color:"#1e3a5f"}}>💬 患者様のLINE（お知らせ・来院後のフォロー）</div>
+      <div style={{padding:"6px 16px 16px"}}>
+        <div style={{fontSize:12,color:"#64748b",margin:"6px 0 4px",lineHeight:1.6}}>
+          LINEとつながっている患者様だけに送ります。ネット予約の予約確認と、前日18時の「明日のご予約」は今までどおり自動で送ります（ボタンから変更・キャンセルできます）。<br/>
+          ⚠ LINE公式アカウントは、プランごとに1か月に送れる数に上限があります。フォローを ON にすると送る数が増えるので、上限に気をつけてください。
+        </div>
+        {row("staffConfirm","スタッフが入れた予約にも予約確認を送る","カレンダー（窓口・電話）で予約を入れた・日時を変えたときも、LINEに予約確認が届きます。")}
+        {row("afterVisit","来院の翌日にお声かけ","「その後いかがですか」と「次の予約をとる」ボタン。次の予約がまだ無い方だけ、同じ方には14日に1回まで（毎日18時）。")}
+        {row("passLow","回数券の残りが少なくなったらお知らせ","残りがこの回数以下になったら1回だけ送ります。",num("passRemain",1,5,"回以下"))}
+        {row("passExpiry","フリーパスの期限が近づいたらお知らせ","期限のこの日数前から1回だけ送ります。",num("expiryDays",1,30,"日前"))}
+        <div style={{display:"flex",alignItems:"center",gap:10,marginTop:10,flexWrap:"wrap"}}>
+          <button type="button" onClick={save} disabled={!dirty} style={{padding:"9px 18px",borderRadius:8,border:"none",background:dirty?"#059669":"#cbd5e1",color:"white",fontWeight:800,cursor:dirty?"pointer":"default",fontFamily:"inherit"}}>{dirty?"💾 保存する":"保存済み"}</button>
+          {msg&&<span style={{fontSize:12.5,fontWeight:700,color:msg.startsWith("⚠")?"#b91c1c":"#047857"}}>{msg}</span>}
+        </div>
+        <div style={{marginTop:14,fontWeight:800,fontSize:13,color:"#1e3a5f"}}>最近送ったフォロー</div>
+        {log===null?<div style={{fontSize:12,color:"#94a3b8"}}>読み込み中…</div>:log.length===0?<div style={{fontSize:12,color:"#94a3b8"}}>まだありません</div>:
+          <div style={{fontSize:12,maxHeight:200,overflowY:"auto"}}>{log.map(f=><div key={f.id} style={{display:"flex",gap:8,padding:"4px 0",borderBottom:"1px solid #f8fafc"}}>
+            <span style={{color:"#64748b",whiteSpace:"nowrap"}}>{String(f.created_at).slice(0,10)}</span><span>{KIND[f.kind]||f.kind}</span>
+            <span style={{marginLeft:"auto",color:f.status==="failed"?"#b91c1c":"#047857"}}>{ST[f.status]||f.status}</span></div>)}</div>}
+      </div>
+    </div>
+  );
+}
+
+// スタッフが予約を入れた・変えたとき、LINEとつながっている患者様へ予約確認を送る（設定で OFF にできる）
+function sendStaffBookingConfirm(b,kind){
+  try{
+    if(!b||!b.line_user_id||b.cancelled||b.is_training) return;
+    if(!readLineFollowup().staffConfirm) return;
+    const t=new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
+    if(String(b.date)<t) return;
+    fetch("/api/send-confirmation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingId:b.id,kind})}).catch(()=>{});
+  }catch(e){}
+}
+
 // ===== ネット予約（LINE・WEB）の担当ルール =====
 // app_settings「online_booking_rules」：{capacity:{スタッフID:同時に受ける人数}, exclude:{スタッフID:[名前...]}}
 // 予約ページは capacity を public_booking_config で受け取り、exclude は名前を渡して public_booking_excluded_staff で確かめる（名前の一覧は外に出さない）
@@ -7649,6 +7753,7 @@ function SettingsPanel(){
       {toast&&<div style={{background:"#f0fdf4",border:"1px solid #86efac",borderRadius:8,padding:"10px 14px",marginBottom:12,color:"#15803d",fontWeight:700,fontSize:13}}>{toast}</div>}
 
 
+      <LineFollowupCard/>
       <OnlineBookingRulesCard/>
       {/* 店舗選択 */}
       {stores.length>0&&(
@@ -9988,7 +10093,8 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
                     {patientInfo?.karte_no&&<span>🗂 カルテNo.{patientInfo.karte_no}</span>}
                     {patientInfo?.phone&&<span style={{marginLeft:patientInfo?.karte_no?10:0}}>📞 {patientInfo.phone}</span>}
                     {patientInfo?.address&&<span style={{marginLeft:10}}>📍 {patientInfo.address}</span>}
-                    {firstBk?.line_user_id&&<span style={{marginLeft:8,background:"rgba(6,199,85,.3)",borderRadius:4,padding:"1px 6px",fontSize:10,fontWeight:700}}>LINE連携</span>}
+                    {firstBk?.line_user_id?<span style={{marginLeft:8,background:"rgba(6,199,85,.3)",borderRadius:4,padding:"1px 6px",fontSize:10,fontWeight:700}}>LINE連携</span>
+                      :<span style={{marginLeft:8}}><LineLinkQrButton small name={selPatient} phone={patientInfo?.phone||firstBk?.phone} storeId={firstBk?.store_id} label="LINE未連携 → QRを出す"/></span>}
                   </div>
                   <ReceiptFrequencyEditor key={selPatient} name={selPatient} phone={patientInfo?.phone||firstBk?.phone}/>
                 </div>
@@ -12495,7 +12601,7 @@ function LineLinkCheckPanel({bookings}){
     const byPatient={};
     bookings.filter(b=>!b.cancelled&&b.patient_name).forEach(b=>{
       const key=b.patient_name;
-      if(!byPatient[key]) byPatient[key]={name:b.patient_name,phone:b.phone||"",visits:[],linked:false};
+      if(!byPatient[key]) byPatient[key]={name:b.patient_name,phone:b.phone||"",storeId:b.store_id,visits:[],linked:false};
       byPatient[key].visits.push(b.date);
       if(b.line_user_id) byPatient[key].linked=true;
     });
@@ -12514,7 +12620,7 @@ function LineLinkCheckPanel({bookings}){
         </div>
         <div style={{padding:"14px 16px",background:"#fef9ec",fontSize:12,color:"#92400e",lineHeight:1.8}}>
           ⚠️ LINEの「友だち登録」だけでは、この一覧から外れません。予約システムがLINEアカウントを認識するのは、患者様が実際にLINE経由で予約ページ・マイページを一度でも開いた時だけです。<br/>
-          お電話やSMSなどで、LINEから予約・マイページを開いていただくようご案内ください。
+          ご来院のときに「QRを出す」を押して、患者様のLINEで読み取ってもらうのがいちばん簡単です（入力なしでつながります）。
         </div>
       </div>
 
@@ -12529,9 +12635,12 @@ function LineLinkCheckPanel({bookings}){
                 <div style={{fontWeight:700,fontSize:14,color:"#1e293b"}}>{p.name}</div>
                 <div style={{fontSize:11,color:"#94a3b8"}}>{p.phone||"電話番号未登録"}</div>
               </div>
-              <div style={{textAlign:"right"}}>
-                <div style={{fontSize:12,color:"#374151"}}>最終来院：{p.lastVisit||"—"}</div>
-                <div style={{fontSize:11,color:"#94a3b8"}}>累計{p.visitCount}件の予約</div>
+              <div style={{display:"flex",alignItems:"center",gap:12}}>
+                <div style={{textAlign:"right"}}>
+                  <div style={{fontSize:12,color:"#374151"}}>最終来院：{p.lastVisit||"—"}</div>
+                  <div style={{fontSize:11,color:"#94a3b8"}}>累計{p.visitCount}件の予約</div>
+                </div>
+                <LineLinkQrButton small name={p.name} phone={p.phone} storeId={p.storeId} label="QRを出す"/>
               </div>
             </div>
           ))}
@@ -19306,7 +19415,10 @@ function Dashboard({user,onLogout}){
         if(!Array.isArray(result)||result.length===0){
           throw new Error((result&&result.message)||"更新に失敗しました（対象の予約が見つかりませんでした）");
         }
+        const before=allBookings.find(b=>b.id===editId);
         setAllBookings(prev=>prev.map(b=>b.id===editId?result[0]:b));
+        // 日時が変わったら、LINEとつながっている患者様へ「予約を変更しました」を送る
+        if(!trainingMode&&before&&(before.date!==result[0].date||String(before.time).slice(0,5)!==String(result[0].time).slice(0,5))) sendStaffBookingConfirm(result[0],"change");
         // トレーニングモード中の練習予約はスタッフLINEグループへ通知しない（本番の予約情報と混ざらないように）
         if(!trainingMode){
           const staffNm=(STAFF_ACCOUNTS.find(s=>s.id===result[0].staff_id)||{}).name||"担当未定";
@@ -19327,6 +19439,7 @@ function Dashboard({user,onLogout}){
           throw new Error((result&&result.message)||"登録に失敗しました");
         }
         setAllBookings(prev=>[...prev,result[0]]);
+        if(!trainingMode) sendStaffBookingConfirm(result[0],"new"); // LINEとつながっている方には予約確認（データベースで LINE を自動で付ける）
         // 新患の仮枠から「予約に変更」した場合は、本予約ができたので仮枠を消す
         if(convertingHoldId!=null){
           const hid=convertingHoldId; setConvertingHoldId(null);
