@@ -1,0 +1,94 @@
+<title>ATF請求書管理 体験版</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work
+   IDEA 本番アプリそのままの業務画面（左にネイビーのメニュー、右に作業領域）
+   PICTURE 請求書のA4プレビューと入金状況が主役
+   COLOUR 白地・墨・ネイビー #1e3a5f、入金済み緑・未入金オレンジ・期限超過赤
+   TYPE Noto Sans JP
+   LAYOUT PCはサイドメニュー＋本文、スマホは上部の横スクロールメニュー */
+:root{color-scheme:light;--bg:#f4f6f9;--ink:#1f2937;--navy:#1e3a5f;--line:#dde3ea;--sub:#5b6676}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--bg);color:var(--ink)}
+body{margin:0;font:16px/1.55 "Noto Sans JP","Hiragino Sans",sans-serif;overflow-x:clip}
+.shell{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
+aside{background:var(--navy);color:#fff;padding:16px 10px;position:sticky;top:0;height:100vh}
+.brand{font-weight:700;font-size:17px;padding:0 6px}.brand small{display:block;font-weight:400;font-size:12px;color:#c9d6e6}
+.demo{margin:10px 6px;background:#fde68a;color:#713f12;border-radius:6px;font-size:12px;font-weight:700;padding:4px 8px}
+nav{display:flex;flex-direction:column;gap:2px}
+nav a{color:#eaf0f7;text-decoration:none;font-weight:700;padding:9px 10px;border-radius:8px;font-size:15px}
+nav a:hover{background:#172e4c}nav a.on{background:#fff;color:var(--navy)}
+.reset{margin-top:14px;background:none;border:1px solid #8fa7c4;color:#dbe6f3;border-radius:8px;padding:8px;font:inherit;font-size:13px;cursor:pointer}
+main{padding:20px max(3vw,16px) 60px}
+h1{font-size:28px;line-height:1.2;color:var(--navy);margin:0 0 4px}
+h2{font-size:16px;color:var(--navy);margin:0 0 10px}
+.lead{color:var(--sub);margin:0 0 14px;font-size:15px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.qa{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0 16px;border-radius:9px;border:1px solid var(--navy);background:var(--navy);color:#fff;font:inherit;font-weight:700;text-decoration:none;cursor:pointer;white-space:nowrap}
+.btn.sec{background:#fff;color:var(--navy);border-color:#b3c4dc}.btn.ok{background:#0f7a5a;border-color:#0f7a5a}.btn.warn{background:#ea7a12;border-color:#ea7a12}
+.btn.big{height:54px;font-size:17px;padding:0 20px}.btn.sm{height:36px;padding:0 12px;font-size:14px}
+.btn:hover{filter:brightness(1.08)}.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #60a5fa;outline-offset:2px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:10px;margin-bottom:14px}
+.st{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.sl{font-size:13px;font-weight:700;color:var(--sub)}.sv{font-size:22px;font-weight:700;color:var(--navy);white-space:nowrap}.ss{font-size:13px;color:var(--sub)}
+.green{color:#0f7a5a}.orange{color:#c2560c}.red{color:#c81e1e}.muted{color:var(--sub)}.small{font-size:13px}
+.sv.green{color:#0f7a5a}.sv.orange{color:#c2560c}.sv.red{color:#c81e1e}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.nl{list-style:none;margin:0;padding:0}.nl li{padding:7px 0;border-bottom:1px solid #eef1f4;font-size:15px}
+.bars{display:grid;gap:8px}.br{display:grid;grid-template-columns:3em minmax(0,1fr) 7.5em;gap:8px;align-items:center;font-size:14px}
+.bt{display:grid;gap:3px}.bt i,.bt b,.legend i,.legend b{display:block;height:10px;border-radius:3px;background:var(--navy)}.bt b,.legend b{background:#2f9d7a}
+.bv{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.bv small{color:#0f7a5a}
+.legend{font-size:13px;color:var(--sub);margin:8px 0 0}.legend i,.legend b{display:inline-block;width:14px;margin-right:4px;vertical-align:middle}
+.bd{display:inline-block;border:1px solid;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;white-space:nowrap}
+.bd.green{background:#ecfdf5;color:#065f46;border-color:#6ee7b7}.bd.orange{background:#fff7ed;color:#9a3412;border-color:#fdba74}.bd.yellow{background:#fefce8;color:#854d0e;border-color:#fde047}.bd.red{background:#fef2f2;color:#991b1b;border-color:#fca5a5}.bd.gray{background:#f1f5f9;color:#334155;border-color:#cbd5e1}.bd.blue{background:#eff6ff;color:#1e40af;border-color:#93c5fd}
+.tw{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{background:#eef2f7;color:var(--navy);text-align:left;padding:9px 10px;white-space:nowrap}
+td{padding:9px 10px;border-top:1px solid #eef1f4;white-space:nowrap}
+td a{color:var(--navy)}.n{text-align:right;font-variant-numeric:tabular-nums}
+.r-red td{background:#fef2f2}.r-green td{background:#f0fdf6}.r-yellow td{background:#fefce8}.r-orange td{background:#fff9f2}
+.chk{width:30px;height:30px;border:2px solid #94a3b8;border-radius:6px;background:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.chk:hover{border-color:#0f7a5a;background:#ecfdf5}.chk.on{background:#0f7a5a;border-color:#0f7a5a;color:#fff;font-weight:700}
+.ag{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(12em,1fr));gap:6px 20px}.ag li{display:flex;justify-content:space-between;font-size:15px}
+label,.fld{display:block;font-size:14px;font-weight:700;color:#334155}
+input,select,textarea{display:block;width:100%;margin-top:4px;font:inherit;font-size:16px;height:44px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;background:#fff;color:var(--ink)}
+textarea{height:auto;padding:10px;font-size:14px;line-height:1.6}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(14em,1fr));gap:14px;align-items:end}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.row.end{justify-content:flex-end;margin-top:14px}.w5{width:5em!important;margin:0}
+.sum{grid-column:1/-1;background:#eef2f7;border-radius:10px;padding:10px 12px;font-size:15px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ed{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,0.9fr);gap:16px;align-items:start}
+.it{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px}
+.ith{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;color:var(--navy)}
+.ic{width:34px;height:34px;border:none;background:none;font-size:16px;cursor:pointer;border-radius:6px}.ic:hover{background:#eef2f7}
+.itg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.itg .w2{grid-column:span 2}
+.amt{display:flex;align-items:flex-end;justify-content:flex-end;font-size:19px;font-weight:700;color:var(--navy);grid-column:span 4}
+.tl{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0;font-variant-numeric:tabular-nums}.tl dd{margin:0;text-align:right}
+.tl .gt{font-size:20px;font-weight:700;color:var(--navy)}
+.bar{position:sticky;bottom:8px;background:#fffffff2;border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;gap:8px;flex-wrap:wrap;box-shadow:0 6px 20px #0f1f3522}
+.pv{background:#fff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;position:sticky;top:12px}
+.pvh{font-size:13px;font-weight:700;color:var(--sub);padding:6px 10px;border-bottom:1px solid var(--line)}
+.tabs{display:none;gap:8px;margin-bottom:10px}
+.pend{background:#fff7ed;border:1px solid #fdba74;border-radius:10px;padding:10px 12px;font-size:15px}
+.rd{display:flex;gap:8px;align-items:center;font-weight:400;margin-top:6px}.rd input{width:20px;height:20px;margin:0}
+#dlg{position:fixed;inset:0;background:#0008;display:flex;align-items:center;justify-content:center;padding:16px;z-index:50}
+#dlg[hidden]{display:none!important}
+.dlg{background:#fff;border-radius:16px;max-width:560px;width:100%;max-height:90vh;overflow:auto;padding:20px}
+#toast{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;font-weight:700;border-radius:12px;padding:12px 16px;box-shadow:0 6px 20px #0003;z-index:60;max-width:min(420px,calc(100vw - 32px))}
+.note{font-size:13px;color:var(--sub);margin-top:24px}
+@media(max-width:900px){.shell{grid-template-columns:minmax(0,1fr)}aside{position:sticky;height:auto;padding:10px max(3vw,12px);z-index:20}.brand small,.demo{display:inline-block;margin:0 0 0 8px}nav{flex-direction:row;overflow-x:auto;margin-top:8px;padding-bottom:4px}nav a{white-space:nowrap;font-size:14px;padding:7px 10px;flex:0 0 auto}.reset{margin:0 0 0 6px;white-space:nowrap;flex:0 0 auto}
+.ed,.cols{grid-template-columns:minmax(0,1fr)}.tabs{display:flex}.pv{display:none;position:static}.pv.show,#pvw.show{display:block}.edf.hid{display:none}.ed>div .pv{display:block}}
+@media(max-width:600px){.g2{grid-template-columns:minmax(0,1fr)}.itg{grid-template-columns:repeat(2,minmax(0,1fr))}.amt{grid-column:span 2}h1{font-size:24px}table{font-size:13px}th,td{padding:7px 6px}}
+</style>
+<div class="shell">
+  <aside><div class="brand">ATF Invoice Manager<small>業務・請求書管理</small></div><div class="demo">体験版（デモデータ）</div><nav id="nav"></nav></aside>
+  <main><div id="app"></div><p class="note">体験版です。本番アプリと同じ計算・請求書レイアウトのプログラムで動いています。入力した内容はこのブラウザの中だけに保存され、どこにも送信されません。PDF保存・銀行CSV照合・バックアップは本番アプリ（パソコンで起動）で使えます。</p></main>
+</div>
+<div id="dlg" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script>
+/*BUNDLE*/
+</script>
