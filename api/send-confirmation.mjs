@@ -5,19 +5,12 @@
 // bookingId があれば、日時・院・送り先はデータベースの予約から読む（画面から送られた値より優先）。
 //
 // 事前準備: Vercelの環境変数に LINE_CHANNEL_ACCESS_TOKEN が必要（ほかの LINE 送信と共通）
-import { bookingCard, pushLine } from "./_line.mjs";
+import { bookingCard, pushLine, dbRpc } from "./_line.mjs";
 
-const SUPABASE_URL = "https://dctlirxcwitcupaewiyt.supabase.co";
-const SUPABASE_ANON_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjdGxpcnhjd2l0Y3VwYWV3aXl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzOTI1NTgsImV4cCI6MjA5Nzk2ODU1OH0.ym1WINmz3W7T2HWvtzWkQcKs96RB5JU1JZL7EiMz704";
-
+// 予約の内容と送り先は、データベースの関数 line_booking_info で受け取る（予約の表は直接読めない）
 async function loadBooking(id) {
   if (!/^\d+$/.test(String(id || ""))) return null;
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/bookings?id=eq.${id}&select=id,patient_name,date,time,menu,store_id,line_user_id,cancelled,is_training`, {
-    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
-  });
-  const rows = await r.json().catch(() => null);
-  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+  return await dbRpc("line_booking_info", { p_id: Number(id) });
 }
 
 export default async function handler(req, res) {

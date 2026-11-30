@@ -7588,7 +7588,7 @@ function sendStaffBookingConfirm(b,kind){
     if(!readLineFollowup().staffConfirm) return;
     const t=new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
     if(String(b.date)<t) return;
-    fetch("/api/send-confirmation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingId:b.id,kind})}).catch(()=>{});
+    fetch("/api/send-confirmation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingId:b.id,kind,patientName:b.patient_name||""})}).catch(()=>{});
   }catch(e){}
 }
 
@@ -12004,7 +12004,7 @@ function BeautyManagerPanel({bookings,payments,todayStr,onOpenPatient,storeStaff
         <div style={{display:"flex",gap:8}}>
           <a href="/beauty-menu" target="_blank" rel="noreferrer" style={{background:"rgba(255,255,255,.2)",color:"white",borderRadius:8,padding:"7px 12px",fontSize:12.5,fontWeight:800,textDecoration:"none"}}>メニュー紹介ページ ↗</a>
           <a href="/beauty" target="_blank" rel="noreferrer" style={{background:"rgba(255,255,255,.2)",color:"white",borderRadius:8,padding:"7px 12px",fontSize:12.5,fontWeight:800,textDecoration:"none"}}>予約ページを見る ↗</a>
-          <a href="/body-check.html?check=face" target="_blank" rel="noreferrer" style={{background:"rgba(255,255,255,.2)",color:"white",borderRadius:8,padding:"7px 12px",fontSize:12.5,fontWeight:800,textDecoration:"none"}}>💄 顔タイプチェック ↗</a>
+          <a href="/body-check.html?check=face" onClick={e=>{e.preventDefault();window.open("/body-check.html?check=face","_blank");}} style={{background:"rgba(255,255,255,.2)",color:"white",borderRadius:8,padding:"7px 12px",fontSize:12.5,fontWeight:800,textDecoration:"none"}}>💄 顔タイプチェック ↗</a>
         </div>
       </div>
       <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:14}}>{TABS.map(([k,l])=>(<button key={k} onClick={()=>setTab(k)} style={{padding:"9px 16px",borderRadius:10,border:"none",background:tab===k?"#831843":"white",color:tab===k?"white":"#831843",fontWeight:800,fontSize:13,cursor:"pointer",boxShadow:"0 1px 4px rgba(0,0,0,.06)",fontFamily:"inherit"}}>{l}{k==="settings"&&dirty?" ●":""}</button>))}</div>
@@ -16829,7 +16829,7 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
       if(st.key==="next"||st.key==="wait") row.active++;
       if(st.key==="follow") row.follow++;
       if(st.key==="lost") row.lost++;
-      row.list.push({name,first,last,visits:hist.length,next,daysSince,st});
+      row.list.push({name:last.patient_name||first.patient_name||key,key,first,last,visits:hist.length,next,daysSince,st});
     });
     return Object.values(byStaff);
   },[historyByPatient,scopedBookings,followScope,rangeStart,rangeEnd,storeStaff,todayStr]);
@@ -16866,7 +16866,7 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
                   <table style={{borderCollapse:"collapse",fontSize:12,background:"white",border:"1px solid #e2e8f0"}}>
                     <thead><tr style={{background:"#f1f5f9"}}>{["患者様","初回","来院回数","最終来院","次回予約","状態"].map(h=><th key={h} style={{padding:"6px 10px",textAlign:"left",fontWeight:800,color:"#64748b",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
                     <tbody>{[...r.list].sort((a,b)=>({lost:0,follow:1,wait:2,next:3})[a.st.key]-({lost:0,follow:1,wait:2,next:3})[b.st.key]||b.daysSince-a.daysSince).map(x=>(
-                      <tr key={x.name} style={{borderTop:"1px solid #f1f5f9"}}>
+                      <tr key={x.key} style={{borderTop:"1px solid #f1f5f9"}}>
                         <td style={{padding:"5px 10px",fontWeight:700,whiteSpace:"nowrap"}}>{onOpenPatient?<button onClick={e=>{e.stopPropagation();onOpenPatient(x.name);}} style={{border:"none",background:"none",padding:0,color:"#2563eb",fontWeight:700,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{x.name}</button>:x.name}</td>
                         <td style={{padding:"5px 10px",whiteSpace:"nowrap"}}>{String(x.first.date).slice(5).replace("-","/")}</td>
                         <td style={{padding:"5px 10px",whiteSpace:"nowrap",fontWeight:700}}>{x.visits}回</td>
