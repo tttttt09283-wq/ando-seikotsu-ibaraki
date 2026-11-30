@@ -7,7 +7,9 @@
 //   （任意）SALES_SHEET_ID / CAREER_SHEET_ID
 
 import { resolveViewer, filterModelForViewer } from "../../lib/incentive-calc.js";
-import { loadModel, authenticate, viewerNotFound } from "../../lib/incentive-data.js";
+import { loadModel, authenticate, viewerNotFound, CAREER_SHEET_ID } from "../../lib/incentive-data.js";
+import { batchGet, getSheetTitles } from "../../lib/google-sheets.js";
+import { TRACK_SHEET, parseTracks } from "../../lib/career-track.js";
 import { requireHq } from "./_hq-auth.js";
 
 export default async function handler(req, res) {
@@ -24,5 +26,16 @@ export default async function handler(req, res) {
   }
   const viewer = resolveViewer(model, staff);
   if (!viewer) return viewerNotFound(res, staff);
-  res.status(200).json({ ...filterModelForViewer(model, viewer), isAdmin: true });
+  res.status(200).json({ ...filterModelForViewer(model, viewer), isAdmin: true, tracks: await loadTracks() });
+}
+
+// キャリアコース（氏名key → "special" | "management"）。スペシャリストの個人生産性・売上連動給与に使う。読めなければ空
+async function loadTracks() {
+  try {
+    if (!(await getSheetTitles(CAREER_SHEET_ID)).includes(TRACK_SHEET)) return {};
+    const [rows] = await batchGet(CAREER_SHEET_ID, [`'${TRACK_SHEET}'!A1:E1000`]);
+    return Object.fromEntries([...parseTracks(rows)].map(([k, v]) => [k, v.track]));
+  } catch {
+    return {};
+  }
 }
