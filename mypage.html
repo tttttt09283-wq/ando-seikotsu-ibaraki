@@ -135,6 +135,16 @@ const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYm
 const LIFF_ID="2010529910-xlDqckoY";
 const LINE_OFFICIAL_URL="https://lin.ee/UmNuuyy";
 const BOOKING_URL="/booking.html";
+// 受付で出した「LINEでつながるQR」（?link=xxxx）。LIFF を通ると liff.state の中に入ってくるので両方見る
+const LINK_TOKEN=(()=>{
+  try{
+    const q=new URLSearchParams(location.search);
+    let t=q.get("link");
+    const st=q.get("liff.state");
+    if(!t&&st){ const d=decodeURIComponent(st); t=new URLSearchParams(d.slice(d.indexOf("?")+1)).get("link"); }
+    return t&&/^[A-Za-z0-9]{16,64}$/.test(t)?t:null;
+  }catch(e){ return null; }
+})();
 const DAYS_JP=["日","月","火","水","木","金","土"];
 
 let lineUserId=null;
@@ -324,6 +334,56 @@ function cancelPhoneLinkConfirm(){
   state.linkStep="input";state.linkMaskedName="";render();
 }
 
+// ===== QR で連携（受付で出したQRを読むだけ） =====
+async function checkQrLink(){
+  try{
+    const r=await sbRpc("claim_line_link",{p_token:LINK_TOKEN,p_uid:lineUserId,p_commit:false});
+    if(r&&r.matched){ state.qrLink={masked:r.masked_name}; }
+    else if(state.bookings.length===0){ showToast("このQRは使えません（期限切れ・使用済み）。お名前とお電話番号でつなげます"); }
+  }catch(e){}
+  render();
+}
+async function confirmQrLink(){
+  state.linking=true;render();
+  try{
+    const r=await sbRpc("claim_line_link",{p_token:LINK_TOKEN,p_uid:lineUserId,p_commit:true});
+    state.linking=false;
+    if(r&&r.committed){
+      state.qrLink=null;
+      showToast(`✅ ${r.masked_name} 様としてLINEとつながりました`);
+      await loadData();
+      return;
+    }
+    state.qrLink=null;
+    showToast("つなげませんでした。受付スタッフにお声かけください");
+  }catch(e){ state.linking=false; showToast("つなげませんでした。時間をおいてお試しください"); }
+  render();
+}
+function renderQrLink(){
+  if(!state.qrLink) return "";
+  return`
+    <div class="card" style="border:2px solid #06C755;">
+      <div class="card-header">
+        <div class="card-header-icon" style="background:#ecfdf5;">🔗</div>
+        <div>
+          <div class="card-header-title">LINEとご予約をつなぎます</div>
+          <div class="card-header-sub">受付でお渡ししたQRコードからの連携です</div>
+        </div>
+      </div>
+      <div class="card-body">
+        <div style="background:#f8fafc;border-radius:10px;padding:16px;margin-bottom:12px;text-align:center;">
+          <div style="font-size:12px;color:#94a3b8;margin-bottom:4px;">お名前（一部表示）</div>
+          <div style="font-size:20px;font-weight:800;color:#1e293b;">${state.qrLink.masked} 様</div>
+        </div>
+        <div style="font-size:12px;color:#64748b;margin-bottom:12px;line-height:1.7;">つなぐと、ご予約の確認・前日のお知らせがこのLINEに届き、予約の変更・キャンセルもここからできます。</div>
+        <button class="btn btn-green" onclick="confirmQrLink()" ${state.linking?"disabled":""} style="margin-bottom:10px;">
+          <span class="btn-icon">✅</span><span class="btn-label">${state.linking?"つないでいます...":"はい、つなぐ"}</span>
+        </button>
+        <button class="btn btn-outline" onclick="state.qrLink=null;render();">いいえ（自分ではありません）</button>
+      </div>
+    </div>`;
+}
+
 function renderLinkAccount(){
   if(state.linkStep==="locked"){
     return`
@@ -373,7 +433,7 @@ function renderLinkAccount(){
         <div class="card-header-icon" style="background:#fef9ec;">🔗</div>
         <div>
           <div class="card-header-title">以前からご来院中の方</div>
-          <div class="card-header-sub">お名前・お電話番号でご予約と連携できます</div>
+          <div class="card-header-sub">お名前・お電話番号でご予約と連携できます（受付でQRを出してもらうと入力なしでつながります）</div>
         </div>
       </div>
       <div class="card-body">
@@ -477,7 +537,8 @@ function render(){
     ${renderHeader()}
     <div class="main">
       ${renderPatientQR()}
-      ${state.bookings.length===0?renderLinkAccount():""}
+      ${renderQrLink()}
+      ${state.bookings.length===0&&!state.qrLink?renderLinkAccount():""}
       ${renderUpcomingBookings()}
       ${renderTreatmentPlan()}
       ${renderPostureCard()}
@@ -1084,6 +1145,7 @@ async function init(){
       lineProfile=await liff.getProfile();
       lineUserId=lineProfile.userId;
       await loadData();
+      if(LINK_TOKEN) await checkQrLink();
     }else{
       state.loading=false;
       render();
