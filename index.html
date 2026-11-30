@@ -1212,7 +1212,7 @@ function LoginScreen({onLogin}){
 // 保存：共有設定 month_goal_{院ID|all}_{YYYY-MM}（JSON）。保存すると、窓口の目標を「月間売上目標」（予約分析・1日の売上目標で使う）に、
 // スタッフの売上目標を「個人目標売上」にも入れる。実績は総合売上日報と同じ計算（SalesReport.buildReport。返金後・お釣りを含めない）
 const MONTH_GOAL_PREFIX="month_goal_";
-const emptyMonthGoal=()=>({theme:"",window:"",claimJu:"",claimAcu:"",jibai:"",extras:[],visits:"",newPatients:"",staff:[],memo:""});
+const emptyMonthGoal=()=>({theme:"",window:"",claimJu:"",claimAcu:"",jibai:"",karte:"",karteUnit:"",extras:[],visits:"",newPatients:"",staff:[],memo:""});
 function readMonthGoal(storeKey,month){
   try{ const v=JSON.parse(localStorage.getItem(`${MONTH_GOAL_PREFIX}${storeKey}_${month}`)||"null"); if(!v||typeof v!=="object") return null;
     // 以前の「請求」（柔整・鍼灸を分けていない）は柔整の請求として読む
@@ -1405,7 +1405,10 @@ function MonthGoalPanel({payments,bookings,stores,todayStr,staffStoreMap,user,is
       if(!p.is_refund&&b){ (staffVisits[b.staff_id]=staffVisits[b.staff_id]||new Set()).add(p.booking_id); }
     });
     const claimJu=r.dept.ju.claim||0, claimAcu=r.dept.acu.claim||0, claim=claimJu+claimAcu;
-    return {window:r.total.amount,claim,claimJu,claimAcu,juVisits:r.dept.ju.visits,acuVisits:r.dept.acu.visits,total:r.total.amount+claim,visits:r.total.count,newPatients:(r.visitClass.new||{}).count||0,staffSales,staffVisits:Object.fromEntries(Object.entries(staffVisits).map(([k,v])=>[k,v.size]))};
+    // カルテ枚数・カルテ単価（月次KPIと同じ：保険のカルテ（柔整・鍼灸）の実人数、カルテ単価＝（窓口＋請求）÷カルテ枚数）
+    const kp=SR.buildMonthlyKpi?SR.buildMonthlyKpi(payments||[],{months:[from.slice(0,7)],storeId,bookings:bookings||[],today:todayStr})[0]:null;
+    const karte=kp?kp.karte:null, karteUnit=kp&&kp.karte?(r.total.amount+(r.dept.ju.claim||0)+(r.dept.acu.claim||0))/kp.karte:null;
+    return {karte,karteUnit,window:r.total.amount,claim,claimJu,claimAcu,juVisits:r.dept.ju.visits,acuVisits:r.dept.acu.visits,total:r.total.amount+claim,visits:r.total.count,newPatients:(r.visitClass.new||{}).count||0,staffSales,staffVisits:Object.fromEntries(Object.entries(staffVisits).map(([k,v])=>[k,v.size]))};
   }
   const act=React.useMemo(()=>monthActual(from,to),[payments,bookings,from,to,storeId]);
   // 先月（実績と、保存してあれば先月の目標）
@@ -1455,7 +1458,7 @@ function MonthGoalPanel({payments,bookings,stores,todayStr,staffStoreMap,user,is
       <td style={{padding:"8px 6px",textAlign:"right",fontWeight:800,whiteSpace:"nowrap",color:"#0e7490"}}>{actual==null?"—":fmtA?fmtA(actual):yen(actual)}</td>
       <td style={{padding:"8px 6px"}}>{actual==null||!goal?<span style={{fontSize:12,color:"#94a3b8"}}>—</span>:bar(actual,goal)}</td>
       {pk?prevCell(pk,fmtA):<td style={{background:"#fafafa"}}/>}
-      <td style={{padding:"8px 6px",textAlign:"right",fontSize:12,color:"#475569",whiteSpace:"nowrap"}}>{actual!=null&&goal>0&&daysLeft>0&&goal>actual?<>あと {fmtA?fmtA(goal-actual):yen(goal-actual)}<br/><span style={{color:"#94a3b8"}}>1日 {fmtA?fmtA(Math.ceil((goal-actual)/daysLeft)):yen((goal-actual)/daysLeft)}</span></>:actual!=null&&goal>0&&actual>=goal?<span style={{color:"#059669",fontWeight:800}}>✓ 達成</span>:""}</td>
+      <td style={{padding:"8px 6px",textAlign:"right",fontSize:12,color:"#475569",whiteSpace:"nowrap"}}>{pk==="karteUnit"?(actual!=null&&goal>0?(actual>=goal?<span style={{color:"#059669",fontWeight:800}}>✓ 達成</span>:<>あと {yen(goal-actual)}</>):""):actual!=null&&goal>0&&daysLeft>0&&goal>actual?<>あと {fmtA?fmtA(goal-actual):yen(goal-actual)}<br/><span style={{color:"#94a3b8"}}>1日 {fmtA?fmtA(Math.ceil((goal-actual)/daysLeft)):yen((goal-actual)/daysLeft)}</span></>:actual!=null&&goal>0&&actual>=goal?<span style={{color:"#059669",fontWeight:800}}>✓ 達成</span>:""}</td>
     </tr>);
   const ppl=v=>Math.round(v).toLocaleString()+"人";
   const staffOptions=kaoriStaff;
@@ -1502,9 +1505,11 @@ function MonthGoalPanel({payments,bookings,stores,todayStr,staffStoreMap,user,is
             <tr><td colSpan={6} style={{padding:"6px"}}><button type="button" onClick={()=>upd({extras:[...g.extras,{label:"",amount:""}]})} style={{...inp,cursor:"pointer",fontSize:12.5,fontWeight:700,background:"white"}}>＋ 売上の項目を追加（EMS など）</button></td></tr>
             {row("総来院","",<span><input value={g.visits} onChange={e=>upd({visits:e.target.value.replace(/[^\d]/g,"")})} inputMode="numeric" aria-label="総来院の目標" placeholder="0" style={{...inp,width:100,textAlign:"right",fontWeight:800}}/> 人</span>,act&&act.visits,num(g.visits),ppl,"visits")}
             {row("新患","",<span><input value={g.newPatients} onChange={e=>upd({newPatients:e.target.value.replace(/[^\d]/g,"")})} inputMode="numeric" aria-label="新患の目標" placeholder="0" style={{...inp,width:100,textAlign:"right",fontWeight:800}}/> 人</span>,act&&act.newPatients,num(g.newPatients),ppl,"newPatients")}
+            {row("カルテ枚数","保険のカルテ（柔整・鍼灸）の人数",<span><input value={g.karte} onChange={e=>upd({karte:e.target.value.replace(/[^\d]/g,"")})} inputMode="numeric" aria-label="カルテ枚数の目標" placeholder="0" style={{...inp,width:100,textAlign:"right",fontWeight:800}}/> 枚</span>,act&&act.karte,num(g.karte),v=>Math.round(v).toLocaleString()+"枚","karte")}
+            {row("カルテ単価","総売上（窓口＋請求）÷カルテ枚数",money(g.karteUnit,v=>upd({karteUnit:v}),"カルテ単価の目標"),act&&act.karteUnit,num(g.karteUnit),null,"karteUnit")}
           </tbody>
         </table></div>
-        <div style={{fontSize:11,color:"#94a3b8",marginTop:6,lineHeight:1.6}}>実績は総合売上日報と同じ計算です（窓口＝会計の合計から返金を引いた額、請求＝保険の来院回数×見込み単価）。「残り」の1日あたりは、今日を含む残りの日数で割っています。</div>
+        <div style={{fontSize:11,color:"#94a3b8",marginTop:6,lineHeight:1.6}}>実績は総合売上日報と同じ計算です（窓口＝会計の合計から返金を引いた額、請求＝保険の来院回数×1,000円）。カルテ枚数＝その月に保険（柔整・鍼灸）で来院した人数、カルテ単価＝総売上÷カルテ枚数（月次KPIと同じ）。「残り」の1日あたりは、今日を含む残りの日数で割っています。</div>
       </div>
 
       <div style={card}>
@@ -15422,7 +15427,7 @@ function MonthlyKpiPanel({payments,bookings,stores,todayStr}){
     ["　柔整の請求単価",r=>r.claimUnitJu,n0,r=>r.claimEstimated],
     ["　鍼灸保険の請求単価",r=>r.claimUnitAcu,n0,r=>r.claimEstimated],
     ["総単価",r=>r.totalUnit,n0,r=>r.claimEstimated],
-    ["LTV（1ヶ月）",r=>r.ltv,n0,r=>r.claimEstimated],
+    ["カルテ単価（LTV・1ヶ月）",r=>r.ltv,n0,r=>r.claimEstimated],
     ["平均来院数（1日）",r=>r.avgPerDay,n1],
     ["平均通院回数",r=>r.avgVisitsPerPatient,n2],
     ["離反数",r=>r.churn,n0],
@@ -15501,7 +15506,7 @@ function MonthlyKpiPanel({payments,bookings,stores,todayStr}){
       </div>
       <div style={{fontSize:11,color:"#64748b",marginTop:8,lineHeight:1.8}}>
         カルテ枚数＝保険（柔整・鍼灸）で来院した実人数（保険診療＋鍼灸併用の方は柔整・鍼灸の両方に数え、合計では1人）。新患数＝初めての来院。再診数＝前回から1か月以上あいた来院。<br/>
-        請求単価＝保険請求÷総来院数（柔整・鍼灸はそれぞれの来院数で割る）。総単価＝売上÷総来院数。LTV（1ヶ月）＝カルテ1枚あたりの月の売上（売上÷カルテ枚数）。平均来院数＝総来院数÷稼働日数。平均通院回数＝総来院数÷カルテ枚数。<br/>
+        請求単価＝保険請求÷総来院数（柔整・鍼灸はそれぞれの来院数で割る）。総単価＝売上÷総来院数。カルテ単価（LTV・1ヶ月）＝カルテ1枚あたりの月の売上（売上（窓口＋請求）÷カルテ枚数。請求は手入力が無い月は1回1,000円で計算）。平均来院数＝総来院数÷稼働日数。平均通院回数＝総来院数÷カルテ枚数。<br/>
         離反数＝最後の来院から1か月通院が無かった方（1か月たった日の月に数える。まだ1か月たっていない方は数えない）。離反率は前の月の実人数に対する割合。1人生産性＝売上÷施術者人数。1日売上＝売上÷稼働日数。営業利益率＝営業利益÷売上。
       </div>
     </div>
@@ -19510,7 +19515,7 @@ function Dashboard({user,onLogout}){
       {id:"staff_summary",label:"個人サマリー（売上・客数・客単価）",icon:"bar-chart",special:""},
       {id:"month_goal",label:"月の目標ボード（香里園）",icon:"trending",special:""},
       {id:"sales_report",label:"総合売上日報・日計／累計表",icon:"bar-chart",special:""},
-      {id:"monthly_kpi",label:"月次KPI（期ごと：売上・カルテ枚数・単価・LTV・離反）",icon:"trending",special:""},
+      {id:"monthly_kpi",label:"月次KPI（期ごと：売上・カルテ枚数・カルテ単価・離反）",icon:"trending",special:""},
       {id:"sales_simulator",label:"総売上シミュレーター（目標逆算・3パターン比較）",icon:"trending",special:""},
     ]},
     {id:"money",label:"お金・会計",color:"#b45309",items:[
