@@ -320,6 +320,16 @@ const JIFEE_CATEGORIES=[
 ];
 // /nail-goods で設定した商品名・売価を物販ボタンに反映する（読めなければ初期値のまま）
 async function applyGoodsSettings(){
+  // 在庫管理表（inventory_items）に登録した物販があれば、それを優先して物販ボタンにする（院ごと）
+  try{
+    const storeId=(typeof booking!=="undefined"&&booking&&booking.store_id)||1;
+    const inv=await sbGet("inventory_items",`?active=eq.true&show_in_pos=eq.true&category=eq.${encodeURIComponent("物販")}&store_id=eq.${storeId}&order=sort_order.asc,id.asc&select=name,price,pos_label`);
+    if(Array.isArray(inv)&&inv.length){
+      const cat=JIFEE_CATEGORIES.find(c=>c.id==="goods");
+      cat.items=inv.map(p=>({label:(p.pos_label||"").trim()||("物販："+p.name),amount:parseInt(p.price)||0}));
+      return;
+    }
+  }catch(e){ console.warn("在庫管理表の商品を読めませんでした",e); }
   try{
     const rows=await sbGet("app_settings","?key=eq.nail_goods_v1&select=value");
     const v=Array.isArray(rows)&&rows[0]?JSON.parse(rows[0].value||"{}"):null;
@@ -2149,7 +2159,6 @@ async function init(){
       </div>`;
     return;
   }
-  await applyGoodsSettings();
   const params=new URLSearchParams(location.search);
   const id=params.get("id");
   if(!id){document.getElementById("root").innerHTML='<div style="text-align:center;padding:60px;color:#ef4444;">❌ 予約IDが指定されていません</div>';return;}
@@ -2164,6 +2173,7 @@ async function init(){
       return;
     }
     treatment=treatments[0]||null;
+    await applyGoodsSettings(); // 物販ボタン（予約の院の商品）
     const samePatient=await sbGet("bookings",`?patient_name=eq.${encodeURIComponent(booking.patient_name)}&order=date.asc`);
     visitCount=Array.isArray(samePatient)?samePatient.length:1;
     detectPaymentSplitColumns();

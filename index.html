@@ -13,6 +13,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="/staff-goals-logic.js"></script>
 <script src="/sales-report-logic.js"></script>
+<script src="/inventory-logic.js"></script>
 <script src="/sales-simulator-logic.js"></script>
 <script src="/attendance-logic.js"></script>
 <script src="/shift-logic.js"></script>
@@ -3249,6 +3250,278 @@ function DayPaymentDetail({bookings,payments,refunds,storeId,firstStoreId,date,o
           <div style={{fontSize:11,color:"#94a3b8",marginTop:6}}>来院されなかった方は、カレンダーでキャンセルにしておくとここに出なくなります。</div>
         </div>}
         </>);
+}
+
+// ===== 在庫管理表（物販・消耗品）=====
+// 計算は inventory-logic.js（window.InventoryLogic）。テストは test/inventory.test.js
+// 仕入れ・使用・棚卸の差は inventory_moves、販売はレジ（POS）の自費項目「物販：商品名」から自動で数える
+function InventoryPanel({payments,bookings,stores,todayStr,user}){
+  const IL=window.InventoryLogic;
+  const uid=user&&Number.isInteger(Number(user.id))?Number(user.id):null;
+  const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
+  const [storeId,setStoreId]=React.useState(firstStoreId);
+  const [tab,setTab]=React.useState("table");
+  const [mode,setMode]=React.useState("month");
+  const [ym,setYm]=React.useState(todayStr.slice(0,7));
+  const [items,setItems]=React.useState([]);
+  const [moves,setMoves]=React.useState([]);
+  const [loading,setLoading]=React.useState(true);
+  const [msg,setMsg]=React.useState("");
+  const yen=v=>(v<0?"−":"")+"¥"+Math.abs(Math.round(v||0)).toLocaleString();
+  const pct=v=>v==null?"—":(v*100).toFixed(1)+"%";
+  const times=v=>v==null?"—":v.toFixed(2)+"倍";
+  const n=v=>parseInt(String(v==null?"":v).replace(/[^\d-]/g,""),10);
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const h={fontSize:14,fontWeight:800,color:"#1e3a5f",marginBottom:10};
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:14,fontFamily:"inherit",boxSizing:"border-box",maxWidth:"100%"};
+  const th={padding:"6px 8px",textAlign:"right",whiteSpace:"nowrap",background:"#f1f5f9",color:"#475569",fontSize:12,position:"sticky",top:0};
+  const td={padding:"6px 8px",textAlign:"right",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const btn=(bg,fg="#fff")=>({padding:"8px 14px",borderRadius:8,border:"none",background:bg,color:fg,fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"});
+
+  async function load(){
+    setLoading(true);
+    try{
+      const [a,b]=await Promise.all([sb.select("inventory_items","?order=sort_order.asc,id.asc"),sb.select("inventory_moves","?order=date.asc,id.asc")]);
+      setItems(Array.isArray(a)?a:[]);setMoves(Array.isArray(b)?b:[]);
+    }catch(e){setMsg("読み込みに失敗しました："+e.message);}
+    setLoading(false);
+  }
+  React.useEffect(()=>{load();},[]);
+
+  const storeItems=React.useMemo(()=>items.filter(i=>(i.store_id||firstStoreId)===storeId),[items,storeId,firstStoreId]);
+  const activeItems=React.useMemo(()=>storeItems.filter(i=>i.active!==false),[storeItems]);
+  const storeMoves=React.useMemo(()=>moves.filter(m=>(m.store_id||firstStoreId)===storeId),[moves,storeId,firstStoreId]);
+  // その院の会計（予約の院で分ける）
+  const storePays=React.useMemo(()=>{
+    const bs={};(bookings||[]).forEach(b=>{bs[b.id]=b.store_id||firstStoreId;});
+    return (payments||[]).filter(p=>(p.store_id||bs[p.booking_id]||firstStoreId)===storeId);
+  },[payments,bookings,storeId,firstStoreId]);
+  const range=mode==="month"?IL.monthRange(ym):{from:`${ym.slice(0,4)}-01-01`,to:`${ym.slice(0,4)}-12-31`};
+  const rep=React.useMemo(()=>IL.report({items:activeItems,moves:storeMoves,payments:storePays,from:range.from,to:range.to}),[activeItems,storeMoves,storePays,range.from,range.to]);
+  // 今日時点の在庫（棚卸・発注の目安）
+  const nowRep=React.useMemo(()=>IL.report({items:activeItems,moves:storeMoves,payments:storePays,from:null,to:todayStr}),[activeItems,storeMoves,storePays,todayStr]);
+  const nowOf=id=>{const r=nowRep.rows.find(x=>x.id===id);return r?r.closing:0;};
+  // 月ごとの推移（その年）
+  const yearTrend=React.useMemo(()=>{
+    const y=ym.slice(0,4);
+    return Array.from({length:12},(_,i)=>{
+      const m=`${y}-${String(i+1).padStart(2,"0")}`;const r=IL.monthRange(m);
+      if(r.from>todayStr) return null;
+      return {ym:m,...IL.report({items:activeItems,moves:storeMoves,payments:storePays,from:r.from,to:r.to}).total};
+    }).filter(Boolean);
+  },[ym,activeItems,storeMoves,storePays,todayStr]);
+
+  // ===== 入出庫の入力 =====
+  const [mf,setMf]=React.useState({date:todayStr,kind:"purchase",item_id:"",qty:"",amount:"",supplier:"",memo:""});
+  const [saving,setSaving]=React.useState(false);
+  async function addMove(){
+    const it=storeItems.find(i=>String(i.id)===String(mf.item_id));
+    if(!it){setMsg("商品を選んでください");return;}
+    let qty=n(mf.qty);
+    if(mf.kind==="adjust"){
+      // 棚卸：実際に数えた数を入れると、帳簿との差を記録する
+      if(!(qty>=0)){setMsg("数えた数を入れてください");return;}
+      const book=IL.report({items:[it],moves:storeMoves,payments:storePays,from:null,to:mf.date}).rows[0].closing;
+      const diff=IL.stocktakeDiff(qty,book);
+      if(diff===0){setMsg(`帳簿の在庫（${book}）と合っています。記録は不要です`);return;}
+      if(!window.confirm(`帳簿の在庫 ${book} → 数えた数 ${qty}（差 ${diff>0?"+":""}${diff}）を記録しますか？`)) return;
+      qty=diff;
+    }else{
+      if(!(qty>0)){setMsg("数を入れてください");return;}
+      if(mf.kind==="use") qty=-qty;
+    }
+    const amount=mf.kind==="purchase"&&String(mf.amount).trim()!==""?n(mf.amount):null;
+    setSaving(true);setMsg("");
+    try{
+      const res=await sb.insert("inventory_moves",{item_id:it.id,store_id:storeId,date:mf.date,kind:mf.kind,qty,amount,
+        supplier:mf.kind==="purchase"?(mf.supplier.trim()||null):null,memo:mf.memo.trim()||null,created_by:uid});
+      if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"保存できませんでした");
+      setMoves(p=>[...p,res[0]]);setMf(f=>({...f,qty:"",amount:"",memo:""}));setMsg("✅ 記録しました");
+    }catch(e){setMsg("記録に失敗しました："+e.message);}
+    setSaving(false);
+  }
+  async function delMove(m){
+    if(!window.confirm("この記録を削除しますか？")) return;
+    try{await sb.delete("inventory_moves",m.id);setMoves(p=>p.filter(x=>x.id!==m.id));}catch(e){window.alert("削除に失敗しました");}
+  }
+
+  // ===== 商品の登録 =====
+  const blank={id:null,name:"",category:"物販",price:"",cost:"",pos_label:"",reorder_point:"",show_in_pos:true,active:true,memo:""};
+  const [ef,setEf]=React.useState(blank);
+  async function saveItem(){
+    if(!ef.name.trim()){setMsg("商品名を入れてください");return;}
+    const payload={store_id:storeId,name:ef.name.trim(),category:ef.category,price:n(ef.price)||0,cost:n(ef.cost)||0,
+      pos_label:ef.pos_label.trim()||null,reorder_point:n(ef.reorder_point)||0,show_in_pos:!!ef.show_in_pos,active:!!ef.active,
+      memo:(ef.memo||"").trim()||null,updated_at:new Date().toISOString(),updated_by:uid};
+    setSaving(true);setMsg("");
+    try{
+      if(ef.id){await sb.update("inventory_items",ef.id,payload);}
+      else{payload.sort_order=storeItems.length;const r=await sb.insert("inventory_items",payload);if(!Array.isArray(r)||!r[0]) throw new Error((r&&r.message)||"保存できませんでした");}
+      await load();setEf(blank);setMsg("✅ 保存しました");
+    }catch(e){setMsg("保存に失敗しました："+e.message);}
+    setSaving(false);
+  }
+  // 巻き爪 物販プラン（/nail-goods）の商品を取り込む
+  async function importNailGoods(){
+    try{
+      const rows=await sb.select("app_settings","?key=eq.nail_goods_v1&select=value");
+      const v=Array.isArray(rows)&&rows[0]?JSON.parse(rows[0].value||"{}"):{};
+      const ps=(v.products||[]).filter(p=>p&&p.name&&!storeItems.some(i=>i.name===p.name));
+      if(!ps.length){setMsg("取り込む商品はありません（登録済みです）");return;}
+      if(!window.confirm(ps.map(p=>`${p.name}（売価¥${p.price}・原価¥${p.cost}）`).join("\n")+"\n\nを登録しますか？")) return;
+      for(let i=0;i<ps.length;i++){
+        const p=ps[i];
+        await sb.insert("inventory_items",{store_id:storeId,name:p.name,category:"物販",price:parseInt(p.price)||0,cost:parseInt(p.cost)||0,
+          pos_label:"物販："+p.name,show_in_pos:true,sort_order:storeItems.length+i,updated_by:uid});
+      }
+      await load();setMsg("✅ 取り込みました");
+    }catch(e){setMsg("取り込みに失敗しました："+e.message);}
+  }
+
+  const KIND={purchase:"仕入れ",use:"使用・試供",adjust:"棚卸の差"};
+  const tabBtn=(id,label)=><button key={id} onClick={()=>setTab(id)} style={{...btn(tab===id?"#b45309":"#f1f5f9",tab===id?"#fff":"#475569")}}>{label}</button>;
+  const t=rep.total;
+  const Stat=({label,value,sub,color})=><div style={{flex:"1 1 140px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
+    <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{label}</div>
+    <div style={{fontSize:20,fontWeight:800,color:color||"#1e3a5f"}}>{value}</div>
+    {sub&&<div style={{fontSize:11,color:"#94a3b8"}}>{sub}</div>}
+  </div>;
+
+  return <div style={{maxWidth:1200}}>
+    <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+      <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f",marginRight:8}}>📦 在庫管理表</div>
+      <select value={storeId} onChange={e=>setStoreId(Number(e.target.value))} style={inp}>
+        {(stores||[]).map(s=><option key={s.id} value={s.id}>{String(s.name).replace(/^あんど整骨院[\s　]*/,"")}</option>)}
+      </select>
+      {tabBtn("table","在庫表・売上比")}{tabBtn("moves","仕入れ・使用・棚卸")}{tabBtn("items","商品の登録")}
+    </div>
+    {msg&&<div style={{...card,padding:"8px 14px",fontSize:13,color:msg.startsWith("✅")?"#059669":"#b91c1c"}}>{msg}</div>}
+    {loading&&<div style={card}>読み込み中…</div>}
+
+    {!loading&&tab==="table"&&<>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <select value={mode} onChange={e=>setMode(e.target.value)} style={inp}><option value="month">月</option><option value="year">年間</option></select>
+        <input type="month" value={ym} onChange={e=>e.target.value&&setYm(e.target.value)} style={inp}/>
+        <span style={{fontSize:12,color:"#64748b"}}>{range.from} 〜 {range.to}</span>
+      </div>
+      {activeItems.length===0?<div style={card}>商品がまだ登録されていません。「商品の登録」から追加してください。</div>:<>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap"}}>
+        <Stat label="物販の売上" value={yen(t.sales)} sub={`販売 ${t.soldQty}個`}/>
+        <Stat label="仕入れ" value={yen(t.purchaseAmt)} sub={`${t.purchaseQty}個`}/>
+        <Stat label="仕入れに対する売上（売上÷仕入れ）" value={times(t.salesPerPurchase)} sub={`仕入れ÷売上 ${pct(t.purchasePerSales)}`} color="#b45309"/>
+        <Stat label="粗利（売上−売れた分の原価）" value={yen(t.grossProfit)} sub={`粗利率 ${pct(t.grossMargin)}`} color="#059669"/>
+        <Stat label="原価率（売れた分の原価÷売上）" value={pct(t.costRate)} sub={`売上原価 ${yen(t.cogs)}`}/>
+        <Stat label="期末の在庫金額（原価）" value={yen(t.stockValue)} sub={`${t.closing}個${t.reorderCount?`・発注目安 ${t.reorderCount}品`:""}`} color={t.reorderCount?"#dc2626":undefined}/>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <table style={{borderCollapse:"collapse",width:"100%"}}>
+          <thead><tr>{["商品","期首","仕入れ数","仕入れ額","販売数","売上","使用・試供","棚卸の差","期末在庫","在庫金額","粗利","原価率","売上÷仕入れ","在庫回転"].map((x,i)=><th key={x} style={{...th,textAlign:i===0?"left":"right"}}>{x}</th>)}</tr></thead>
+          <tbody>
+            {rep.rows.map(r=><tr key={r.id} style={{background:r.short?"#fef2f2":r.reorder?"#fff7ed":"white"}}>
+              <td style={{...td,textAlign:"left",fontWeight:700}}>{r.name}<div style={{fontSize:11,color:"#94a3b8",fontWeight:400}}>{r.category}・売価{yen(r.price)}・原価{yen(r.cost)}</div>
+                {r.short&&<div style={{fontSize:11,color:"#dc2626"}}>在庫がマイナス：仕入れの入力もれ？</div>}
+                {!r.short&&r.reorder&&<div style={{fontSize:11,color:"#c2410c"}}>⚠ 発注の目安（{r.item.reorder_point}個以下）</div>}
+              </td>
+              <td style={td}>{r.opening}</td><td style={td}>{r.purchaseQty}</td><td style={td}>{yen(r.purchaseAmt)}</td>
+              <td style={td}>{r.soldQty}</td><td style={td}>{yen(r.sales)}</td><td style={td}>{r.useQty}</td>
+              <td style={td}>{r.adjustQty>0?"+":""}{r.adjustQty}</td><td style={{...td,fontWeight:800}}>{r.closing}</td>
+              <td style={td}>{yen(r.stockValue)}</td><td style={td}>{yen(r.grossProfit)}</td><td style={td}>{pct(r.costRate)}</td>
+              <td style={td}>{times(r.salesPerPurchase)}</td><td style={td}>{r.turnover==null?"—":r.turnover.toFixed(2)+"回"}</td>
+            </tr>)}
+            <tr style={{background:"#fffbeb",fontWeight:800}}>
+              <td style={{...td,textAlign:"left"}}>合計</td><td style={td}>{t.opening}</td><td style={td}>{t.purchaseQty}</td><td style={td}>{yen(t.purchaseAmt)}</td>
+              <td style={td}>{t.soldQty}</td><td style={td}>{yen(t.sales)}</td><td style={td}>{t.useQty}</td><td style={td}>{t.adjustQty}</td>
+              <td style={td}>{t.closing}</td><td style={td}>{yen(t.stockValue)}</td><td style={td}>{yen(t.grossProfit)}</td>
+              <td style={td}>{pct(t.costRate)}</td><td style={td}>{times(t.salesPerPurchase)}</td><td style={td}></td>
+            </tr>
+          </tbody>
+        </table>
+        <div style={{fontSize:11,color:"#64748b",marginTop:8,lineHeight:1.7}}>
+          ・販売数と売上は、レジ（POS）の物販ボタン（例「物販：インソール」）で会計したものを自動で数えます。金額が2個分なら2個として数えます。<br/>
+          ・売上÷仕入れ：仕入れた金額の何倍売れたか（1倍より大きいと仕入れ以上に売れている）。原価率：売れた分の原価÷売上。<br/>
+          ・使用・試供は施術で使った分や試供品で、売上はありません（原価 {yen(t.useCost)} 分）。物販の返金は在庫に戻らないので、戻った品は棚卸で合わせてください。
+        </div>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={h}>{ym.slice(0,4)}年の月ごとの推移</div>
+        <table style={{borderCollapse:"collapse",width:"100%"}}>
+          <thead><tr>{["月","売上","仕入れ","売上÷仕入れ","粗利","原価率","期末在庫金額"].map((x,i)=><th key={x} style={{...th,textAlign:i===0?"left":"right"}}>{x}</th>)}</tr></thead>
+          <tbody>{yearTrend.map(r=><tr key={r.ym}><td style={{...td,textAlign:"left"}}>{Number(r.ym.slice(5))}月</td><td style={td}>{yen(r.sales)}</td><td style={td}>{yen(r.purchaseAmt)}</td>
+            <td style={td}>{times(r.salesPerPurchase)}</td><td style={td}>{yen(r.grossProfit)}</td><td style={td}>{pct(r.costRate)}</td><td style={td}>{yen(r.stockValue)}</td></tr>)}</tbody>
+        </table>
+      </div></>}
+    </>}
+
+    {!loading&&tab==="moves"&&<>
+      <div style={card}>
+        <div style={h}>記録する</div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"flex-end"}}>
+          <label style={{fontSize:12}}>日付<br/><input type="date" value={mf.date} onChange={e=>setMf({...mf,date:e.target.value})} style={inp}/></label>
+          <label style={{fontSize:12}}>種類<br/><select value={mf.kind} onChange={e=>setMf({...mf,kind:e.target.value})} style={inp}>
+            <option value="purchase">仕入れ（入荷）</option><option value="use">使用・試供（売上なし）</option><option value="adjust">棚卸（実際に数えた数）</option></select></label>
+          <label style={{fontSize:12}}>商品<br/><select value={mf.item_id} onChange={e=>setMf({...mf,item_id:e.target.value})} style={inp}>
+            <option value="">選んでください</option>{activeItems.map(i=><option key={i.id} value={i.id}>{i.name}（いま {nowOf(i.id)}個）</option>)}</select></label>
+          <label style={{fontSize:12}}>{mf.kind==="adjust"?"数えた数":"数"}<br/><input inputMode="numeric" value={mf.qty} onChange={e=>setMf({...mf,qty:e.target.value})} style={{...inp,width:90}}/></label>
+          {mf.kind==="purchase"&&<>
+            <label style={{fontSize:12}}>仕入れ額（税込・空なら数×原価）<br/><input inputMode="numeric" value={mf.amount} onChange={e=>setMf({...mf,amount:e.target.value})} style={{...inp,width:150}}
+              placeholder={(()=>{const it=activeItems.find(i=>String(i.id)===String(mf.item_id));return it&&n(mf.qty)>0?"¥"+(n(mf.qty)*(it.cost||0)).toLocaleString():"";})()}/></label>
+            <label style={{fontSize:12}}>仕入れ先<br/><input value={mf.supplier} onChange={e=>setMf({...mf,supplier:e.target.value})} style={{...inp,width:140}}/></label>
+          </>}
+          <label style={{fontSize:12}}>メモ<br/><input value={mf.memo} onChange={e=>setMf({...mf,memo:e.target.value})} style={{...inp,width:160}}/></label>
+          <button disabled={saving} onClick={addMove} style={btn("#b45309")}>記録</button>
+        </div>
+        <div style={{fontSize:11,color:"#64748b",marginTop:8}}>販売（レジで売れた分）はここに入れなくても自動で在庫から引かれます。</div>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={h}>記録の一覧（{ym.slice(0,7)}）</div>
+        <input type="month" value={ym} onChange={e=>e.target.value&&setYm(e.target.value)} style={{...inp,marginBottom:8}}/>
+        <table style={{borderCollapse:"collapse",width:"100%"}}>
+          <thead><tr>{["日付","種類","商品","数","金額","仕入れ先","メモ",""].map((x,i)=><th key={i} style={{...th,textAlign:"left"}}>{x}</th>)}</tr></thead>
+          <tbody>{storeMoves.filter(m=>String(m.date).slice(0,7)===ym).slice().reverse().map(m=>{const it=storeItems.find(i=>i.id===m.item_id);return <tr key={m.id}>
+            <td style={{...td,textAlign:"left"}}>{m.date}</td><td style={{...td,textAlign:"left"}}>{KIND[m.kind]}</td><td style={{...td,textAlign:"left"}}>{it?it.name:"（削除した商品）"}</td>
+            <td style={{...td,textAlign:"left"}}>{m.qty>0?"+":""}{m.qty}</td><td style={{...td,textAlign:"left"}}>{m.kind==="purchase"?yen(m.amount!=null?m.amount:m.qty*((it&&it.cost)||0)):""}</td>
+            <td style={{...td,textAlign:"left"}}>{m.supplier||""}</td><td style={{...td,textAlign:"left"}}>{m.memo||""}</td>
+            <td style={td}><button onClick={()=>delMove(m)} style={btn("#fee2e2","#b91c1c")}>削除</button></td></tr>;})}</tbody>
+        </table>
+      </div>
+    </>}
+
+    {!loading&&tab==="items"&&<>
+      <div style={card}>
+        <div style={h}>{ef.id?"商品を編集":"商品を追加"}</div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"flex-end"}}>
+          <label style={{fontSize:12}}>商品名<br/><input value={ef.name} onChange={e=>setEf({...ef,name:e.target.value})} style={{...inp,width:160}}/></label>
+          <label style={{fontSize:12}}>種類<br/><select value={ef.category} onChange={e=>setEf({...ef,category:e.target.value})} style={inp}><option>物販</option><option>消耗品</option></select></label>
+          <label style={{fontSize:12}}>売価（税込）<br/><input inputMode="numeric" value={ef.price} onChange={e=>setEf({...ef,price:e.target.value})} style={{...inp,width:100}}/></label>
+          <label style={{fontSize:12}}>原価（1個の仕入れ値）<br/><input inputMode="numeric" value={ef.cost} onChange={e=>setEf({...ef,cost:e.target.value})} style={{...inp,width:100}}/></label>
+          <label style={{fontSize:12}}>発注の目安（この数以下で注意）<br/><input inputMode="numeric" value={ef.reorder_point} onChange={e=>setEf({...ef,reorder_point:e.target.value})} style={{...inp,width:90}}/></label>
+          <label style={{fontSize:12}}>レジの項目名（空なら「物販：商品名」）<br/><input value={ef.pos_label} onChange={e=>setEf({...ef,pos_label:e.target.value})} placeholder={"物販："+(ef.name||"商品名")} style={{...inp,width:180}}/></label>
+          <label style={{fontSize:12}}><input type="checkbox" checked={!!ef.show_in_pos} onChange={e=>setEf({...ef,show_in_pos:e.target.checked})}/> レジの物販ボタンに出す</label>
+          <label style={{fontSize:12}}><input type="checkbox" checked={!!ef.active} onChange={e=>setEf({...ef,active:e.target.checked})}/> 使う（外すと表に出ません）</label>
+          <button disabled={saving} onClick={saveItem} style={btn("#b45309")}>{ef.id?"保存":"追加"}</button>
+          {ef.id&&<button onClick={()=>setEf(blank)} style={btn("#f1f5f9","#475569")}>やめる</button>}
+        </div>
+        <div style={{fontSize:11,color:"#64748b",marginTop:8}}>原価率・粗利は「原価」で計算します。レジの物販ボタンは、種類が「物販」で「レジに出す」にチェックがある商品から作られます。</div>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8,flexWrap:"wrap",gap:8}}>
+          <div style={h}>登録した商品</div>
+          <button onClick={importNailGoods} style={btn("#0d9488")}>巻き爪 物販プランの商品を取り込む</button>
+        </div>
+        <table style={{borderCollapse:"collapse",width:"100%"}}>
+          <thead><tr>{["商品名","種類","売価","原価","原価率（売価に対して）","レジの項目名","発注の目安","いまの在庫",""].map((x,i)=><th key={i} style={{...th,textAlign:"left"}}>{x}</th>)}</tr></thead>
+          <tbody>{storeItems.map(i=><tr key={i.id} style={{opacity:i.active===false?.5:1}}>
+            <td style={{...td,textAlign:"left",fontWeight:700}}>{i.name}</td><td style={{...td,textAlign:"left"}}>{i.category}</td>
+            <td style={{...td,textAlign:"left"}}>{yen(i.price)}</td><td style={{...td,textAlign:"left"}}>{yen(i.cost)}</td>
+            <td style={{...td,textAlign:"left"}}>{i.price>0?pct(i.cost/i.price):"—"}</td>
+            <td style={{...td,textAlign:"left"}}>{i.category==="物販"&&i.show_in_pos?IL.posLabelOf(i):"（レジに出さない）"}</td>
+            <td style={{...td,textAlign:"left"}}>{i.reorder_point||"—"}</td><td style={{...td,textAlign:"left"}}>{i.active===false?"—":nowOf(i.id)}</td>
+            <td style={td}><button onClick={()=>setEf({...blank,...i,price:String(i.price),cost:String(i.cost),reorder_point:String(i.reorder_point||""),pos_label:i.pos_label||"",memo:i.memo||""})} style={btn("#e0f2fe","#0369a1")}>編集</button></td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </>}
+  </div>;
 }
 
 // ===== 金額計算・小口現金 =====
@@ -19522,6 +19795,7 @@ function Dashboard({user,onLogout}){
       {id:"money_calc",label:"当日の会計明細・金額計算・小口",icon:"receipt",special:""},
       {id:"register_cash",label:"レジ金（レジ締め）",icon:"receipt",special:""},
       {id:"refund",label:"返金する（返金管理）",icon:"receipt",special:""},
+      {id:"inventory",label:"在庫管理表（仕入れ・販売・粗利・原価率）",icon:"clipboard-list",special:""},
     ]},
     {id:"beauty",label:"美容メニュー",color:"#db2777",items:[
       {id:"beauty_manager",label:"美容メニュー管理（予約・お客様・売上・設定）",icon:"trending",special:""},
@@ -20188,6 +20462,7 @@ function Dashboard({user,onLogout}){
           {view==="stats"&&<StatsPanel bookings={bookings} payments={paymentsNet} todayStr={todayStr} stores={stores} workMinutesOf={staffWorkMinutes}/>}
           {view==="karte_list"&&<KarteListPanel bookings={bookings} payments={payments} stores={stores} todayStr={todayStr}/>}
           {view==="daily_report"&&<DailyReportPanel bookings={bookings} payments={paymentsNet} stores={stores} todayStr={todayStr} refunds={refunds} onOpenRefund={openRefund} onOpenPos={(b,opt)=>setIframeModal({url:`pos.html?id=${b.id}${opt&&opt.fix?"&fix=1":""}${opt&&opt.pid?"&pid="+opt.pid:""}`,title:opt&&opt.fix?"会計の修正":"会計"})}/>}
+          {view==="inventory"&&<InventoryPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} user={user}/>}
           {view==="register_cash"&&<RegisterCashPanel bookings={bookings} payments={payments} refunds={refunds} stores={stores} todayStr={todayStr} currentUser={user}/>}
           {view==="beauty_manager"&&<BeautyManagerPanel bookings={bookings} payments={paymentsNet} todayStr={todayStr} onOpenPatient={openPatientByName} storeStaff={storeStaff}/>}
           {view==="reviews"&&<ReviewTrackerPanel stores={stores} user={user} todayStr={todayStr}/>}
