@@ -14,21 +14,21 @@
 -- LINE（p_uid）で、または電話番号＋お名前（空白を除いて同じ、または前方一致）で探す
 create or replace function public.public_patient_profile(p_uid text default null, p_phone text default null, p_name text default null)
 returns json language plpgsql security definer set search_path to 'public' as $$
-declare b record; d text := public.phone_digits(p_phone); n text := public.norm_name(p_name);
+declare out json; d text := public.phone_digits(p_phone); n text := public.norm_name(p_name);
 begin
   if p_uid is not null and p_uid ~ '^U[0-9a-f]{32}$' then
-    select patient_name, patient_kana, phone, address, age, gender into b from public.bookings
+    select json_build_object('patient_name', patient_name, 'patient_kana', patient_kana, 'phone', phone, 'address', address, 'age', age, 'gender', gender)
+      into out from public.bookings
      where line_user_id = p_uid and not coalesce(is_training,false) order by date desc limit 1;
   elsif length(d) >= 10 and length(n) >= 1 then
-    select patient_name, patient_kana, phone, address, age, gender into b from public.bookings
+    select json_build_object('patient_name', patient_name, 'patient_kana', patient_kana, 'phone', phone, 'address', address, 'age', age, 'gender', gender)
+      into out from public.bookings
      where public.phone_digits(phone) = d and public.norm_name(patient_name) like n || '%' and not coalesce(is_training,false)
      order by date desc limit 1;
     insert into public.link_attempts(phone_masked, name_hint, matched, committed, patient_name_result)
-      values ('***'||right(d,4), '予約ページ:'||left(coalesce(p_name,''),20), b.patient_name is not null, false, b.patient_name);
+      values ('***'||right(d,4), '予約ページ:'||left(coalesce(p_name,''),20), out is not null, false, out->>'patient_name');
   end if;
-  if b.patient_name is null then return null; end if;
-  return json_build_object('patient_name', b.patient_name, 'patient_kana', b.patient_kana, 'phone', b.phone,
-                           'address', b.address, 'age', b.age, 'gender', b.gender);
+  return out;
 end $$;
 
 -- 紹介 URL のコードから紹介者（名前・電話）を引く
