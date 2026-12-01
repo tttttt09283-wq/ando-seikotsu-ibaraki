@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1e3a5f">
+<title>かんたん事前アンケート｜あんど整骨院</title>
+<style>
+  :root{--navy:#1e3a5f;--navy2:#2563eb;--ink:#1e293b;--sub:#64748b;--line:#e2e8f0;--bg:#f1f5f9;--card:#fff;--red:#b91c1c;--line-green:#06C755;--sel:#eff6ff;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.6;overflow-x:hidden}
+  button{font-family:inherit}
+  .app{max-width:520px;margin:0 auto;min-height:100%;display:flex;flex-direction:column}
+  /* 上：戻る・進捗 */
+  .top{position:sticky;top:0;z-index:5;background:var(--bg);padding:max(10px,env(safe-area-inset-top)) 16px 8px}
+  .toprow{display:flex;align-items:center;gap:10px;min-height:44px}
+  .back{border:none;background:none;color:var(--navy);font-weight:800;font-size:15px;padding:10px 8px 10px 0;min-height:44px;cursor:pointer}
+  .back[hidden]{display:block;visibility:hidden}
+  .step{margin-left:auto;font-size:12.5px;color:var(--sub);font-weight:700}
+  .bar{height:8px;background:#dbe3ee;border-radius:4px;overflow:hidden}
+  .bar>div{height:100%;width:0;background:linear-gradient(90deg,#3b82f6,#1e3a5f);border-radius:4px;transition:width .35s ease}
+  /* 画面 */
+  .stage{position:relative;flex:1;padding:8px 16px 24px;overflow:hidden}
+  .screen{animation:inR .32s cubic-bezier(.2,.8,.2,1) both}
+  .screen.back-anim{animation-name:inL}
+  @keyframes inR{from{opacity:0;transform:translateX(36px)}to{opacity:1;transform:none}}
+  @keyframes inL{from{opacity:0;transform:translateX(-36px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){.screen{animation:fadeIn .15s both}.bar>div{transition:none}@keyframes fadeIn{from{opacity:0}to{opacity:1}}}
+  h1.q{font-size:21px;line-height:1.45;margin:14px 0 4px;color:var(--navy)}
+  .qsub{font-size:13.5px;color:var(--sub);margin:0 0 14px}
+  .opts{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+  .opt{display:flex;align-items:center;gap:12px;width:100%;min-height:62px;padding:12px 16px;border:2px solid var(--line);border-radius:14px;background:var(--card);
+    font-size:16.5px;font-weight:700;color:var(--ink);text-align:left;cursor:pointer;transition:transform .08s,border-color .15s,background .15s;box-shadow:0 1px 2px rgba(15,23,42,.05)}
+  .opt:active{transform:scale(.98)}
+  .opt .ic{font-size:24px;width:30px;text-align:center;flex:none}
+  .opt .chk{margin-left:auto;flex:none;width:24px;height:24px;border-radius:50%;border:2px solid #cbd5e1;display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff}
+  .opt[aria-pressed="true"]{border-color:var(--navy2);background:var(--sel)}
+  .opt[aria-pressed="true"] .chk{background:var(--navy2);border-color:var(--navy2)}
+  .opt.danger[aria-pressed="true"]{border-color:var(--red);background:#fef2f2}
+  .opt.danger[aria-pressed="true"] .chk{background:var(--red);border-color:var(--red)}
+  .opt.none{justify-content:center;background:var(--navy);color:#fff;border-color:var(--navy)}
+  .opt.none[aria-pressed="true"]{background:#0f2744}
+  .opt.go{justify-content:center;background:var(--red);color:#fff;border-color:var(--red)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .grid2 .opt{flex-direction:column;justify-content:center;text-align:center;min-height:92px;gap:4px;font-size:15.5px}
+  .grid2 .opt .ic{font-size:30px;width:auto}
+  /* 痛み 0〜10 */
+  .pain{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:18px}
+  .pain button{min-height:58px;border-radius:12px;border:2px solid var(--line);background:var(--card);font-size:21px;font-weight:900;cursor:pointer;color:var(--ink)}
+  .pain button[aria-pressed="true"]{border-color:var(--navy);box-shadow:0 0 0 3px #bfdbfe;transform:scale(1.04)}
+  @media (max-width:374px){.pain{grid-template-columns:repeat(4,1fr)}}
+  .pain-legend{display:flex;justify-content:space-between;font-size:12px;color:var(--sub);margin-top:10px;font-weight:700}
+  .resume{display:block;width:100%;margin-top:18px;min-height:52px;border-radius:12px;border:2px dashed #93c5fd;background:#fff;color:var(--navy2);font-weight:800;font-size:15px;cursor:pointer}
+  /* 表紙 */
+  .hero{background:linear-gradient(135deg,#0f2744,#1e4d8c);color:#fff;border-radius:18px;padding:22px 18px;margin-top:10px}
+  .hero h1{margin:0 0 6px;font-size:22px;line-height:1.4}
+  .hero p{margin:0;font-size:14px;opacity:.92}
+  .points{list-style:none;padding:0;margin:16px 0}
+  .points li{background:#fff;border-radius:12px;padding:12px 14px;margin-bottom:8px;font-size:14.5px;font-weight:700;display:flex;gap:10px}
+  .big{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:60px;border:none;border-radius:14px;background:var(--navy);color:#fff;font-size:18px;font-weight:900;cursor:pointer;text-decoration:none}
+  .big.line{background:var(--line-green)}
+  .big.ghost{background:#fff;color:var(--navy);border:2px solid var(--line)}
+  .note{font-size:12px;color:var(--sub);margin-top:12px}
+  /* 結果 */
+  .card{background:var(--card);border-radius:16px;padding:16px;margin-top:12px;box-shadow:0 1px 3px rgba(15,23,42,.07)}
+  .card h2{font-size:15px;margin:0 0 10px;color:var(--navy);display:flex;align-items:center;gap:6px}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14px}
+  .kv dt{color:var(--sub);font-weight:700;white-space:nowrap}
+  .kv dd{margin:0;font-weight:700;min-width:0;overflow-wrap:anywhere}
+  .kv .edit{border:none;background:none;color:var(--navy2);font-size:12.5px;font-weight:800;padding:2px 0 2px 6px;cursor:pointer;min-height:28px}
+  .meter{display:flex;gap:3px;margin:6px 0}
+  .meter span{flex:1;height:14px;border-radius:3px;background:#e2e8f0}
+  .painnum{font-size:34px;font-weight:900;color:var(--navy)}
+  .tags{display:flex;flex-wrap:wrap;gap:6px}
+  .tags span{background:#f1f5f9;border-radius:999px;padding:5px 12px;font-size:13.5px;font-weight:700}
+  ul.list{margin:0;padding-left:20px;font-size:14.5px}
+  ul.list li{margin-bottom:4px}
+  .phases{display:grid;gap:10px}
+  .ph{border-left:6px solid var(--c);background:#f8fafc;border-radius:10px;padding:10px 12px}
+  .ph .t{display:flex;justify-content:space-between;gap:8px;font-weight:900;font-size:15px}
+  .ph .t small{color:var(--c);font-weight:900;font-size:13px;white-space:nowrap}
+  .ph .g{font-size:13.5px;margin-top:2px}
+  .ph .tr{font-size:12.5px;color:var(--sub);margin-top:4px}
+  .rec{border:3px solid var(--navy2);background:linear-gradient(180deg,#eff6ff,#fff)}
+  .rec .name{font-size:22px;font-weight:900;color:var(--navy)}
+  .price{display:flex;gap:16px;flex-wrap:wrap;margin:6px 0 4px}
+  .price b{font-size:24px;color:var(--ink)}
+  .price span{font-size:12.5px;color:var(--sub);display:block;font-weight:700}
+  .cmp{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  .cmp th,.cmp td{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+  .cmp th:first-child,.cmp td:first-child{text-align:left;white-space:normal}
+  .cmp tr.on td{background:#eff6ff;font-weight:900}
+  .cmpwrap{overflow-x:auto}
+  .road{display:grid;gap:6px}
+  .road .m{display:grid;grid-template-columns:54px 1fr auto;gap:8px;align-items:center;font-size:13.5px;background:#f8fafc;border-radius:8px;padding:8px 10px}
+  .road .m b{color:var(--navy)}
+  .road .m .pill{font-size:11.5px;font-weight:900;color:#fff;background:var(--c);border-radius:999px;padding:2px 8px;white-space:nowrap}
+  .alert{background:#fef2f2;border:2px solid #fecaca;color:#7f1d1d;border-radius:14px;padding:14px}
+  .alert h2{color:var(--red)}
+  .ai{background:#fffbeb;border:1.5px solid #fde68a;border-radius:12px;padding:10px 12px;font-size:14px;margin-top:8px}
+  .ai small{display:block;color:#92400e;font-size:11.5px;font-weight:700;margin-bottom:2px}
+  .staff{background:#ecfdf5;border:1.5px solid #a7f3d0;border-radius:12px;padding:10px 12px;font-size:14px;margin-top:8px}
+  .code{font-family:ui-monospace,Menlo,monospace;font-size:20px;font-weight:900;letter-spacing:2px;color:var(--navy)}
+  .actions{display:grid;gap:10px;margin-top:16px}
+  .muted{font-size:12.5px;color:var(--sub)}
+  .multi-next{position:sticky;bottom:0;padding:12px 0 max(12px,env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(241,245,249,0),var(--bg) 30%)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top" id="top" hidden>
+    <div class="toprow">
+      <button type="button" class="back" id="back" aria-label="前の質問に戻る">‹ 戻る</button>
+      <div class="step" id="step"></div>
+    </div>
+    <div class="bar" role="progressbar" aria-label="アンケートの進み具合" aria-valuemin="0" aria-valuemax="100" id="barwrap"><div id="bar"></div></div>
+  </div>
+  <main class="stage" id="stage" aria-live="polite"></main>
+</div>
+<script src="/symptom-logic.js"></script>
+<script src="/freepass-logic.js"></script>
+<script>
+(function(){
+  const F=window.FreepassLogic;
+  const SUPABASE_URL="https://dctlirxcwitcupaewiyt.supabase.co";
+  const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjdGxpcnhjd2l0Y3VwYWV3aXl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzOTI1NTgsImV4cCI6MjA5Nzk2ODU1OH0.ym1WINmz3W7T2HWvtzWkQcKs96RB5JU1JZL7EiMz704";
+  const BOOKING_LIFF="https://liff.line.me/2010529910-NlBCzfsM";
+  const LINE_OFFICIAL="https://lin.ee/UmNuuyy";
+  const PHASE_COLORS=["#ef4444","#f59e0b","#10b981","#3b82f6"];
+  const SAVE_KEY="ando_survey_v1", LAST_KEY="ando_survey_last";
+  const params=new URLSearchParams(location.search);
+  const st={screen:"intro",answers:{},qid:null,dir:1,pricing:F.normalizePricing(null),pricingLoaded:false,result:null,submitted:null,ai:null,saved:null,multiDraft:null,returnToResult:false};
+  const $=id=>document.getElementById(id);
+  const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const yen=n=>n==null?"未設定":"¥"+F.fmt(n);
+  const store={get(k,s){ try{ return JSON.parse((s?sessionStorage:localStorage).getItem(k)||"null"); }catch(e){ return null; } },
+               set(k,v,s){ try{ (s?sessionStorage:localStorage).setItem(k,JSON.stringify(v)); }catch(e){} },
+               del(k,s){ try{ (s?sessionStorage:localStorage).removeItem(k); }catch(e){} }};
+
+  function rpc(name,body){
+    return fetch(SUPABASE_URL+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:SUPABASE_ANON_KEY,Authorization:"Bearer "+SUPABASE_ANON_KEY,"Content-Type":"application/json"},body:JSON.stringify(body||{})})
+      .then(r=>r.ok?r.json():Promise.reject(new Error("HTTP "+r.status)));
+  }
+  function loadPricing(){
+    return rpc("public_freepass_config",{}).then(p=>{ if(p&&typeof p==="object"&&Object.keys(p).length){ st.pricing=F.normalizePricing(p); } st.pricingLoaded=true; }).catch(()=>{ st.pricingLoaded=true; });
+  }
+
+  // ---------- 画面の切り替え ----------
+  function show(html,dir){
+    const stage=$("stage");
+    stage.innerHTML='<div class="screen'+(dir<0?' back-anim':'')+'">'+html+'</div>';
+    window.scrollTo(0,0);
+  }
+  function setTop(){
+    const top=$("top");
+    if(st.screen==="question"){
+      top.hidden=false;
+      const path=F.computePath(st.answers); const i=path.indexOf(st.qid);
+      const pct=Math.round(F.progress(st.answers)*100);
+      $("bar").style.width=pct+"%"; $("barwrap").setAttribute("aria-valuenow",String(pct));
+      $("step").textContent="質問 "+(i+1)+" ／ 約"+Math.max(path.length,i+1);
+      $("back").hidden=false;
+    }else if(st.screen==="result"){
+      top.hidden=false; $("bar").style.width="100%"; $("barwrap").setAttribute("aria-valuenow","100");
+      $("step").textContent="結果"; $("back").hidden=!!st.saved;
+    }else top.hidden=true;
+  }
+  function persist(){ store.set(SAVE_KEY,{answers:st.answers,qid:st.qid,at:Date.now()},true); }
+
+  // ---------- 表紙 ----------
+  function renderIntro(){
+    st.screen="intro"; setTop();
+    const saved=store.get(SAVE_KEY,true); const last=store.get(LAST_KEY);
+    let h='<div class="hero"><h1>かんたん事前アンケート</h1><p>1問ずつタップで答えるだけ（約1〜2分）。お体の状態に合わせた改善計画と、通い方の目安をお出しします。</p></div>'
+      +'<ul class="points"><li>👆 タップするだけで次へ進みます</li><li>↩️ 前の質問に戻って直せます</li><li>🩺 最終的な判断は、来院時に施術者が確認してから一緒に決めます</li></ul>'
+      +'<button type="button" class="big" id="start">はじめる</button>';
+    if(saved&&saved.answers&&saved.answers.region) h+='<button type="button" class="resume" id="resume">続きから答える</button>';
+    if(last&&last.token) h+='<button type="button" class="resume" id="lastres">前回の結果を見る（受付番号 '+esc(last.code)+'）</button>';
+    h+='<p class="note">※ このアンケートは診断ではありません。結果はルールにもとづく目安です。氏名・電話番号はお聞きしません。</p>';
+    show(h,1);
+    $("start").onclick=()=>{ st.answers={}; st.submitted=null; st.ai=null; goQuestion(F.nextQuestion({}),1); };
+    if($("resume")) $("resume").onclick=()=>{ st.answers=F.pruneAnswers(saved.answers); goQuestion(F.nextQuestion(st.answers)||saved.qid||"region",1); };
+    if($("lastres")) $("lastres").onclick=()=>openSaved(last.token);
+  }
+
+  // ---------- 質問 ----------
+  function goQuestion(qid,dir){
+    if(!qid){ return goResult(dir); }
+    st.screen="question"; st.qid=qid; st.dir=dir; st.multiDraft=null; persist();
+    renderQuestion();
+  }
+  function renderQuestion(){
+    setTop();
+    const q=F.questionById(st.qid); const a=st.answers;
+    const title=F.resolve(q.title,a), sub=F.resolve(q.sub,a);
+    let h='<h1 class="q" id="qt" tabindex="-1">'+esc(title)+'</h1>'+(sub?'<p class="qsub">'+esc(sub)+'</p>':'');
+    const cur=a[q.id];
+    if(q.type==="pain"){
+      h+='<div class="pain" role="group" aria-label="痛みの強さ">';
+      for(let i=0;i<=10;i++){
+        const hue=120-i*12;
+        h+='<button type="button" data-v="'+i+'" aria-pressed="'+(cur===i)+'" style="background:hsl('+hue+',75%,'+(cur===i?'80%':'94%')+')">'+i+'</button>';
+      }
+      h+='</div><div class="pain-legend"><span>0 痛みなし</span><span>5 中くらい</span><span>10 最大</span></div>';
+    }else if(q.type==="multi"){
+      const draft=st.multiDraft||(Array.isArray(cur)?cur.slice():[]); st.multiDraft=draft;
+      h+='<div class="opts">';
+      F.optionsOf(q,a).forEach(o=>{ const on=draft.includes(o.v);
+        h+='<button type="button" class="opt'+(q.danger?' danger':'')+'" data-v="'+esc(o.v)+'" aria-pressed="'+on+'"><span>'+esc(o.label)+'</span><span class="chk">'+(on?'✓':'')+'</span></button>'; });
+      h+='</div><div class="multi-next">'+(draft.length
+        ?'<button type="button" class="opt go" id="multigo">選んだ内容で次へ（'+draft.length+'つ）</button>'
+        :'<button type="button" class="opt none" id="multinone" aria-pressed="'+(Array.isArray(cur)&&cur.length===0)+'">'+esc(F.resolve(q.noneLabel,a)||"当てはまらない")+'</button>')+'</div>';
+    }else{
+      const opts=F.optionsOf(q,a); const grid=q.id==="region";
+      h+='<div class="'+(grid?'grid2':'opts')+'">';
+      opts.forEach(o=>{ h+='<button type="button" class="opt" data-v="'+esc(o.v)+'" aria-pressed="'+(cur===o.v)+'">'+(o.icon?'<span class="ic" aria-hidden="true">'+o.icon+'</span>':'')+'<span>'+esc(o.label)+'</span></button>'; });
+      h+='</div>';
+    }
+    if(F.isComplete(a)&&st.returnToResult) h+='<button type="button" class="resume" id="toresult">回答はこのままで結果を見る</button>';
+    show(h,st.dir);
+    const qt=$("qt"); if(qt&&qt.focus) qt.focus({preventScroll:true});
+    document.querySelectorAll("#stage [data-v]").forEach(b=>{ b.onclick=()=>onPick(q,b.getAttribute("data-v"),b); });
+    if($("multigo")) $("multigo").onclick=()=>commit(q,st.multiDraft.slice());
+    if($("multinone")) $("multinone").onclick=()=>commit(q,[]);
+    if($("toresult")) $("toresult").onclick=()=>goResult(1);
+  }
+  let busy=false;
+  function onPick(q,v,btn){
+    if(busy) return;
+    if(q.type==="multi"){ const d=st.multiDraft; const i=d.indexOf(v); if(i<0) d.push(v); else d.splice(i,1); renderQuestionKeepPos(); return; }
+    const val=q.type==="pain"?parseInt(v,10):v;
+    // 選んだことが見えるよう、少しだけ待ってから次へ
+    document.querySelectorAll("#stage [data-v]").forEach(b=>b.setAttribute("aria-pressed",String(b===btn)));
+    busy=true; setTimeout(()=>{ busy=false; commit(q,val); },180);
+  }
+  function renderQuestionKeepPos(){ const y=window.scrollY; const keepDir=st.dir; st.dir=0; renderQuestion(); st.dir=keepDir; document.querySelector("#stage .screen").style.animation="none"; window.scrollTo(0,y); }
+  function commit(q,val){
+    const before=JSON.stringify(st.answers);
+    st.answers=F.answer(st.answers,q.id,val);
+    if(JSON.stringify(st.answers)!==before){ st.submitted=null; st.ai=null; }
+    // 結果画面から直しに来たとき：分岐で増えた質問だけ答えて、結果へ戻る
+    const pending=F.nextQuestion(st.answers);
+    if(st.returnToResult) return pending?goQuestion(pending,1):goResult(1);
+    // ふだん：この質問の次に出る質問へ（「戻る」で戻ったときも、そこから順に確認できる）
+    goQuestion(F.questionAfter(st.answers,q.id)||pending,1);
+  }
+  $("back").onclick=()=>{
+    if(st.screen==="result"){ st.returnToResult=true; const p=F.computePath(st.answers); return goQuestion(p[p.length-1],-1); }
+    const prev=F.questionBefore(st.answers,st.qid);
+    if(prev) goQuestion(prev,-1); else renderIntro();
+  };
+
+  // ---------- 結果 ----------
+  function goResult(dir){
+    st.screen="result"; st.returnToResult=false; st.saved=null;
+    st.result=F.evaluate(st.answers,st.pricing);
+    persist(); renderResult(dir);
+    if(st.result.complete) submitAndExplain();
+  }
+  function submitAndExplain(){
+    const r=st.result; const key=JSON.stringify(st.answers);
+    if(!st.submitted||st.submitted.key!==key){
+      st.submitted={key,code:null};
+      rpc("public_submit_patient_survey",{p_answers:st.answers,p_result:slim(r),p_line_uid:null,p_store_id:1}).then(x=>{
+        if(x&&x.code){ st.submitted.code=x.code; st.submitted.token=x.token; store.set(LAST_KEY,{code:x.code,token:x.token,at:Date.now()}); if(st.screen==="result") renderResult(0); }
+      }).catch(()=>{});
+    }
+    if(st.pricing.aiExplain&&r.status!=="refer"&&!st.ai){
+      st.ai={loading:true};
+      fetch("/api/freepass-explain",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payload:F.aiPayload(r)})})
+        .then(x=>x.ok?x.json():Promise.reject()).then(j=>{ st.ai={reason:j.reason,explanation:j.explanation}; }).catch(()=>{ st.ai={failed:true}; })
+        .then(()=>{ if(st.screen==="result"&&!st.saved) renderResult(0); });
+    }
+  }
+  // 保存する判定（回答の写しは answers 列にあるので省く）
+  function slim(r){ const o={...r}; delete o.answers; return o; }
+
+  function openSaved(token){
+    show('<div class="card">読み込み中…</div>',1);
+    rpc("public_patient_survey",{p_token:token}).then(x=>{
+      if(!x||!x.result){ store.del(LAST_KEY); renderIntro(); return; }
+      st.answers=x.answers||{}; st.screen="result"; st.returnToResult=false;
+      const base={...x.result,answers:x.answers};
+      st.result=x.staff_plan?F.applyStaffEdits(base,x.staff_plan,st.pricing):base;
+      st.saved={code:x.code,staffUpdatedAt:x.staff_updated_at}; st.submitted={key:JSON.stringify(st.answers),code:x.code,token};
+      renderResult(1);
+    }).catch(()=>renderIntro());
+  }
+
+  function bookingUrl(code){
+    const r=st.result; const s=[r.regionLabel,r.recommended&&r.recommended.label].filter(Boolean).join("・");
+    const u=new URL(BOOKING_LIFF); u.searchParams.set("src","survey"); if(code) u.searchParams.set("sv",code); u.searchParams.set("bc",s.slice(0,60)); return u.toString();
+  }
+
+  function renderResult(dir){
+    setTop();
+    const r=st.result; const code=(st.saved&&st.saved.code)||(st.submitted&&st.submitted.code);
+    let h='<h1 class="q">アンケートの結果</h1>';
+    if(!r.complete){
+      h+='<div class="card">まだ答えていない質問があります。<div class="actions"><button type="button" class="big" id="cont">続きに答える</button></div></div>';
+      show(h,dir); $("cont").onclick=()=>goQuestion(F.nextQuestion(st.answers),1); return;
+    }
+    if(st.saved&&st.saved.staffUpdatedAt) h+='<div class="staff">🩺 施術者が初回の評価をもとに内容を更新しました（'+esc(String(st.saved.staffUpdatedAt).slice(0,10))+'）</div>';
+    if(r.status==="refer"){
+      h+='<div class="card alert"><h2>⚠ まず医療機関の受診をおすすめします</h2><p style="margin:0 0 8px">'+esc(r.message)+'</p>'
+        +'<div class="muted" style="color:#7f1d1d">当てはまった項目：'+r.redFlags.map(esc).join("・")+'</div>'
+        +'<p style="margin:10px 0 0;font-size:13.5px">受診のあとで、施術を受けてよいと言われたら当院へご相談ください。そのときに改善計画とお支払い方法をご案内します。</p></div>';
+      h+='<div class="actions"><a class="big line" href="'+LINE_OFFICIAL+'" target="_blank" rel="noopener">LINEで院に相談する</a>'+editButtons()+'</div>';
+      show(h,dir); bindResult(); return;
+    }
+    // 1 身体チェック結果
+    h+='<div class="card"><h2>📋 身体チェック結果</h2><dl class="kv">'+r.summary.filter(s=>s.id!=="redflags").map(s=>'<dt>'+esc(s.label)+'</dt><dd>'+esc(s.value)+(st.saved?'':'<button type="button" class="edit" data-q="'+s.id+'">修正</button>')+'</dd>').join("")+'</dl></div>';
+    // 2 痛み
+    h+='<div class="card"><h2>📈 現在の痛みレベル</h2>';
+    if(r.pain==null) h+='<div>未回答</div>';
+    else{ h+='<div><span class="painnum">'+r.pain+'</span> / 10　<b>'+esc(r.painLabel)+'</b></div><div class="meter" aria-hidden="true">';
+      for(let i=1;i<=10;i++) h+='<span style="background:'+(i<=r.pain?'hsl('+(120-i*12)+',70%,55%)':'#e2e8f0')+'"></span>'; h+='</div>'; }
+    h+='</div>';
+    // 3 課題 4 目標
+    h+='<div class="card"><h2>🔍 身体の課題</h2>'+(r.issues.length?'<ul class="list">'+r.issues.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>':'<div class="muted">来院時に施術者が確認します</div>')
+      +'<h2 style="margin-top:14px">🎯 改善目標</h2><div style="font-weight:800">'+esc(r.goal)+'</div></div>';
+    // 5 施術 6 頻度 7 期間（4つの時期）
+    const p=r.plan;
+    h+='<div class="card"><h2>💆 推奨施術候補</h2><div class="tags">'+r.treatments.map(t=>'<span>'+esc(t)+'</span>').join("")+'</div><div class="muted" style="margin-top:6px">最終的な施術内容は、初回の評価で施術者が決めます。</div></div>';
+    h+='<div class="card"><h2>🗓 改善計画期間 <span style="margin-left:auto;font-size:13px">約'+p.months+'ヶ月（'+p.totalWeeks+'週・'+p.visits+'回ほど）</span></h2><div class="phases">'
+      +p.phases.map((ph,i)=>'<div class="ph" style="--c:'+PHASE_COLORS[i]+'"><div class="t"><span>'+esc(ph.name)+'</span><small>'+(ph.weeks?ph.weeks+'週・':'')+esc(ph.freq)+'</small></div><div class="g">'+esc(ph.goal)+'</div><div class="tr">施術：'+ph.treat.map(esc).join("／")+'</div><div class="tr">おうちで：'+ph.home.map(esc).join("／")+'</div></div>').join("")
+      +'</div><h2 style="margin-top:14px">🚶 通院頻度</h2><ul class="list">'+p.phases.map(ph=>'<li>'+esc(ph.name)+'：'+esc(ph.freq)+'</li>').join("")+'</ul>'
+      +(p.factors.length?'<div class="muted" style="margin-top:6px">期間を調整した理由：'+p.factors.map(esc).join("・")+'</div>':'')+'</div>';
+    // 8 おすすめ
+    h+=recommendHtml(r);
+    // 9 ロードマップ
+    h+='<div class="card"><h2>🛣 月別治療ロードマップ</h2><div class="road">'+r.roadmap.map(m=>{ const ci=["初期","改善期","安定期","メンテナンス期"].indexOf(m.phase);
+      return '<div class="m"><b>'+m.month+'ヶ月目</b><span>'+esc(m.goal)+'<br><span class="muted">'+esc(m.freq)+'・約'+m.visits+'回</span></span><span class="pill" style="--c:'+PHASE_COLORS[ci]+'">'+esc(m.phase)+'</span></div>'; }).join("")+'</div></div>';
+    // 10 再評価
+    h+='<div class="card"><h2>🔁 再評価の時期</h2>'+(r.reevaluationDate?'<div style="font-weight:900;margin-bottom:6px">次回の再評価：'+esc(r.reevaluationDate)+'</div>':'')
+      +'<ul class="list">'+r.reevaluations.map(x=>'<li>'+esc(x.label)+'</li>').join("")+'</ul><div class="muted">再評価のたびに、体の状態に合わせて計画と通い方を見直します。</div></div>';
+    if(r.staffNote) h+='<div class="card"><h2>🩺 施術者からのメモ</h2><div>'+esc(r.staffNote)+'</div></div>';
+    // 11 予約
+    h+='<div class="card"><h2>📩 受付番号</h2>'+(code?'<div class="code">'+esc(code)+'</div><div class="muted">ご予約・ご来院のときにお伝えください。施術者がこの結果を見てご説明します。</div>':'<div class="muted">保存中…（通信できないときは、来院時に画面をお見せください）</div>')+'</div>';
+    h+='<div class="actions"><a class="big line" id="linebook" href="'+esc(bookingUrl(code))+'">LINEで予約する</a>'+editButtons()+'</div>';
+    h+='<p class="note">※ 判定は院内で決めたルールにもとづく目安で、診断ではありません。お支払い方法はご自身で選べます。契約を急がせることはありません。</p>';
+    show(h,dir); bindResult();
+  }
+  function editButtons(){
+    if(st.saved) return '<button type="button" class="big ghost" id="again">もう一度アンケートに答える</button>';
+    return '<button type="button" class="big ghost" id="edit">回答を修正する</button>';
+  }
+  function recommendHtml(r){
+    const rec=r.recommended||{}; const pass=r.pass;
+    let h='<div class="card rec"><h2>💳 おすすめのお支払い方法</h2>';
+    if(r.status==="hold"&&!r.staffEdited){
+      h+='<div class="name">判定保留</div><div style="margin-top:6px">施術者が確認してから、一緒に決めましょう。</div>';
+    }else{
+      h+='<div class="name">'+esc(rec.label)+'</div>';
+      if(rec.months){ h+='<div class="price"><div><span>総額（税込）</span><b>'+yen(rec.total)+'</b></div><div><span>月額にすると</span><b>'+yen(rec.monthly)+'</b></div>'
+        +(rec.perVisitEquivalent?'<div><span>1回あたり（約'+rec.visits+'回）</span><b>'+yen(rec.perVisitEquivalent)+'</b></div>':'')+'</div>'; }
+      else if(rec.id==="per_visit") h+='<div class="price"><div><span>1回</span><b>'+yen(rec.total)+'</b></div></div>';
+    }
+    h+='<h2 style="margin-top:12px">💡 提案理由</h2>';
+    if(r.staffReason) h+='<div class="staff"><small style="display:block;font-weight:800;color:#047857">施術者より</small>'+esc(r.staffReason)+'</div>';
+    h+='<ul class="list">'+(r.reasons||[]).map(x=>'<li>'+esc(x)+'</li>').join("")+(pass&&pass.respectNote?'<li>'+esc(pass.respectNote)+'</li>':'')+'</ul>';
+    if(st.ai&&st.ai.loading) h+='<div class="ai"><small>説明文を作成中…</small></div>';
+    else if(st.ai&&st.ai.reason) h+='<div class="ai"><small>AIが作成した説明（判定は院のルールによるもの）</small>'+esc(st.ai.reason)+'<br>'+esc(st.ai.explanation)+'</div>';
+    else h+='<div class="ai"><small>ご説明</small>'+esc(F.templateExplanation(r))+'</div>';
+    // 比べて選べるように、すべてのプランを並べる
+    if(pass){
+      h+='<h2 style="margin-top:14px">⚖️ 通い方を比べる</h2><div class="cmpwrap"><table class="cmp"><thead><tr><th>プラン</th><th>総額</th><th>月額</th><th>見込み回数</th><th>1回あたり</th></tr></thead><tbody>';
+      pass.options.forEach(o=>{ h+='<tr class="'+(rec.id===o.id?'on':'')+'"><td>'+esc(o.label)+(pass.reference===o.id?'（参考）':'')+'</td><td>'+yen(o.total)+'</td><td>'+yen(o.monthly)+'</td><td>'+o.visits+'回</td><td>'+yen(o.perVisitEquivalent)+'</td></tr>'; });
+      const pv=pass.perVisit;
+      h+='<tr class="'+(rec.id==="per_visit"?'on':'')+'"><td>都度払い</td><td>'+(pv.perVisitTotal!=null?'約'+yen(pv.perVisitTotal):'—')+'</td><td>—</td><td>'+pv.visits+'回</td><td>'+yen(pv.total)+'</td></tr>';
+      h+='</tbody></table></div><div class="muted">見込み回数は、改善計画とお答えいただいた通える頻度からの目安です。「未設定」のプランは院でご案内します。</div>';
+    }
+    return h+'</div>';
+  }
+  function bindResult(){
+    if($("edit")) $("edit").onclick=()=>{ st.returnToResult=true; goQuestion("region",-1); };
+    if($("again")) $("again").onclick=()=>{ st.saved=null; st.answers={}; st.submitted=null; st.ai=null; goQuestion("region",1); };
+    document.querySelectorAll("#stage .edit[data-q]").forEach(b=>{ b.onclick=()=>{ st.returnToResult=true; goQuestion(b.getAttribute("data-q"),-1); }; });
+  }
+
+  // ---------- 開始 ----------
+  loadPricing().then(()=>{ if(st.screen==="result"&&!st.saved&&st.result){ st.result=F.evaluate(st.answers,st.pricing); renderResult(0); } });
+  const tk=params.get("t");
+  if(tk&&/^[0-9a-f]{64}$/.test(tk)) loadPricing().then(()=>openSaved(tk)); else renderIntro();
+  window.__survey=st; // テスト用
+})();
+</script>
+</body>
+</html>
