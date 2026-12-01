@@ -172,3 +172,16 @@ test("支払内訳：現金はお預かりではなく実際の金額（お釣�
   assert.equal(r.total.amount, 3200 + 5000 - 4000);
   assert.equal(Object.values(r.pay).reduce((t, x) => t + x.amount, 0), r.total.amount);
 });
+
+test("レジ締め：過不足があった日と、最後に締めた日の過不足が分かる", () => {
+  const registerClosings = [
+    { date: "2026-11-07", store_id: 1, diff: -1000, memo: "釣り銭ミス？", cash_sales: 25350, float_start: 50000 },
+    { date: "2026-11-29", store_id: 1, diff: 0, cash_sales: 15450, float_start: 50000 },
+    { date: "2026-11-30", store_id: 1, diff: 0, cash_sales: 22300, float_start: 50000, denominations: { 10000: 5 } },
+  ];
+  const r = SR.buildReport([], { from: "2026-11-01", to: "2026-11-30", bookings: [], registerClosings, storeId: 1 });
+  assert.equal(r.register.diff, -1000);
+  assert.equal(r.register.lastDiff, 0);
+  assert.equal(r.register.lastDate, "2026-11-30");
+  assert.deepEqual(plain(r.register.diffDays), [{ date: "2026-11-07", diff: -1000, memo: "釣り銭ミス？" }]);
+});
