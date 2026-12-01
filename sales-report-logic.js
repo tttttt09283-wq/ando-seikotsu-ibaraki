@@ -243,6 +243,9 @@
       denominations:closings[closings.length-1].denominations||{},
       actual:Number(closings[closings.length-1].actual)||0,
       diff:closings.reduce((s,c)=>s+(Number(c.diff)||0),0),
+      // 過不足があった日（合計だけだと、いつの過不足か分からないため）
+      diffDays:closings.filter(c=>(Number(c.diff)||0)!==0).map(c=>({date:c.date,diff:Number(c.diff)||0,memo:c.memo||""})),
+      lastDiff:Number(closings[closings.length-1].diff)||0,
       days:closings.length,
     }:null;
     return r;
