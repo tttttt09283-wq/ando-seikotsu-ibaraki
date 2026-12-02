@@ -99,6 +99,8 @@ for (const [dname, dev] of DEVICES) {
     await tap(page, "どれも当てはまらない");
     const b1 = await bar(page);
     await tap(page, "40〜50代");
+    await checkScreen(page, "性別");
+    await tap(page, "男性");
     // 痛み 0〜10
     await checkScreen(page, "痛み");
     assert.equal(await page.locator("#stage .pain button").count(), 11);
@@ -115,6 +117,13 @@ for (const [dname, dev] of DEVICES) {
     // 戻って症状を変える → しびれの質問はスキップ
     await page.locator("#back").click(); await page.waitForTimeout(100);
     await tap(page, "前かがみ・動き始め");
+    // 部位別の見分けの質問（当てはまるものを全部）
+    assert.match(await title(page), /当てはまるものを全部/);
+    await checkScreen(page, "見分けの質問");
+    if (SHOTS && dname === "iPhone 14") await page.screenshot({ path: `${SHOTS}/3a-question-detail.png` });
+    await page.locator("#stage button.opt", { hasText: "長く座っていると痛い" }).click();
+    await page.locator("#stage button.opt", { hasText: "朝起きたときにこわばる" }).click();
+    await page.locator("#multigo").click(); await page.waitForTimeout(260);
     assert.match(await title(page), /いつから/);
     assert.ok((await bar(page)) > b1, "進捗が増える");
     await tap(page, "半年以上");
@@ -129,9 +138,10 @@ for (const [dname, dev] of DEVICES) {
     await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
     await page.locator(".code", { hasText: "TEST23" }).waitFor();
     const heads = await page.locator("#stage .card h2").allTextContents();
-    for (const h of ["身体チェック結果", "現在の痛みレベル", "身体の課題", "改善目標", "推奨施術候補", "改善計画期間", "通院頻度", "おすすめのお支払い方法", "提案理由", "通い方を比べる", "月別治療ロードマップ", "再評価の時期"]) {
+    for (const h of ["身体チェック結果", "現在の痛みレベル", "症状に近いパターン", "身体の課題", "改善目標", "推奨施術候補", "改善計画期間", "通院頻度", "おすすめのお支払い方法", "提案理由", "通い方を比べる", "月別治療ロードマップ", "再評価の時期"]) {
       assert.ok(heads.some((x) => x.includes(h)), `結果に「${h}」`);
     }
+    assert.ok((await page.locator(".card", { hasText: "症状に近いパターン" }).textContent()).includes("腰"));
     for (const ph of ["初期", "改善期", "安定期", "メンテナンス期"]) assert.ok(await page.locator(".ph .t", { hasText: ph }).count() > 0, ph);
     assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 6ヶ月");
     assert.ok((await page.locator(".rec .price").textContent()).includes("¥72,600"));
@@ -148,6 +158,8 @@ for (const [dname, dev] of DEVICES) {
     await tap(page, "膝");
     assert.match(await title(page), /膝の、どんな症状/);
     await tap(page, "階段・立ち上がり");
+    assert.match(await title(page), /膝で、当てはまるもの/);
+    await tap(page, "どれも当てはまらない");
     assert.match(await title(page), /体重/);
     await tap(page, "問題なくかけられる");
     await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
@@ -178,9 +190,9 @@ await scenario("iPhone 14：交通事故 → 判定保留", async () => {
   const ctx = await browser.newContext({ ...devices["iPhone 14"], locale: "ja-JP" });
   const page = await ctx.newPage(); await mock(page);
   await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
-  for (const t of ["首・肩", "どれも当てはまらない", "20〜30代"]) await tap(page, t);
+  for (const t of ["首・肩", "どれも当てはまらない", "20〜30代", "男性"]) await tap(page, t);
   await page.locator("#stage .pain button", { hasText: /^4$/ }).click(); await page.waitForTimeout(260);
-  for (const t of ["首を動かす", "2〜5時間", "1週間以内", "交通事故", "受診した", "仕事・家事に支障"]) await tap(page, t);
+  for (const t of ["首を動かす", "どれも当てはまらない", "2〜5時間", "1週間以内", "交通事故", "受診した", "仕事・家事に支障"]) await tap(page, t);
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
   assert.equal((await page.locator(".rec .name").textContent()).trim(), "判定保留");
   assert.ok((await page.locator(".rec").textContent()).includes("自賠責"));
@@ -191,9 +203,9 @@ await scenario("iPhone SE：AIの説明文（管理画面で ON）と都度払�
   const ctx = await browser.newContext({ ...devices["iPhone SE"], locale: "ja-JP" });
   const page = await ctx.newPage(); await mock(page, { pricing: { m3: 38000, m6: 72600, m12: 132000, perVisit: 5500, aiExplain: true } });
   await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
-  for (const t of ["腰", "どれも当てはまらない", "40〜50代"]) await tap(page, t);
+  for (const t of ["腰", "どれも当てはまらない", "40〜50代", "男性"]) await tap(page, t);
   await page.locator("#stage .pain button", { hasText: /^5$/ }).click(); await page.waitForTimeout(260);
-  for (const t of ["前かがみ", "1ヶ月以内", "思い当たらない", "今回がはじめて", "家事・仕事が少しつらい", "まず痛みをとりたい", "週2回", "1回ずつ払いたい"]) await tap(page, t);
+  for (const t of ["前かがみ", "どれも当てはまらない", "1ヶ月以内", "思い当たらない", "今回がはじめて", "家事・仕事が少しつらい", "まず痛みをとりたい", "週2回", "1回ずつ払いたい"]) await tap(page, t);
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
   assert.equal((await page.locator(".rec .name").textContent()).trim(), "都度払い");
   await page.locator(".ai small", { hasText: "AIが作成" }).waitFor();
@@ -208,7 +220,7 @@ await scenario("iPhone 14：施術者が変更した結果を患者様が見る�
   const tmp = await browser.newPage(); await tmp.goto(BASE + "/survey.html");
   const saved = await tmp.evaluate(() => {
     const F = window.FreepassLogic; let a = {};
-    const picks = { region: "knee", redflags: [], age: "60s", pain: 7, symptom: "stairs", weight_bear: "pain", onset: "1y", cause: "none", recur: "always", life: "high", goal: "daily", freq: "2", contract: "undecided" };
+    const picks = { region: "knee", redflags: [], age: "60s", sex: "female", detail: ["stairs", "start"], pain: 7, symptom: "stairs", weight_bear: "pain", onset: "1y", cause: "none", recur: "always", life: "high", goal: "daily", freq: "2", contract: "undecided" };
     let q; while ((q = F.nextQuestion(a))) a = F.answer(a, q, picks[q]);
     const r = F.evaluate(a); delete r.answers;
     return { code: "TEST23", answers: a, result: r, staff_plan: { phases: [{ weeks: 3, freq: "週3回", perWeek: 3 }], recommended: "m3", reason: "まず3ヶ月で集中して、再評価で見直します", reevaluation: "2026-12-22", note: "膝のストレッチを毎日" }, staff_updated_at: "2026-12-05T10:00:00Z" };
@@ -223,6 +235,29 @@ await scenario("iPhone 14：施術者が変更した結果を患者様が見る�
   assert.ok((await page.locator(".ph .t", { hasText: "初期" }).textContent()).includes("3週・週3回"));
   assert.equal(await page.locator("#stage .edit").count(), 0, "保存済みの結果では回答の修正ボタンを出さない");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/6-result-staff-edited.png`, fullPage: true });
+  await ctx.close();
+});
+
+await scenario("iPhone 14：デモ（見本の患者様・保存しない）", async () => {
+  const ctx = await browser.newContext({ ...devices["iPhone 14"], locale: "ja-JP" });
+  const page = await ctx.newPage(); await mock(page, { pricing: { m3: 38000, m6: 72600, m12: 132000, perVisit: 3600, perVisitFrom: true, aiExplain: true } });
+  submitted = [];
+  await page.goto(BASE + "/survey.html?demo=1");
+  assert.ok((await page.locator("#stage").textContent()).includes("デモ表示"));
+  await page.locator("[data-demo]", { hasText: "肩：腕が上がらず" }).click();
+  await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
+  const card = await page.locator(".card", { hasText: "症状に近いパターン" }).textContent();
+  assert.ok(card.includes("五十肩") && card.includes("近い"), card);
+  assert.ok((await page.locator(".cmp").textContent()).includes("¥3,600〜"), "都度払いは〜円から");
+  assert.equal(await page.locator("#linebook").isDisabled(), true);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/8-demo-shoulder.png`, fullPage: true });
+  await page.locator("#demotop").click(); await page.waitForTimeout(100);
+  await page.locator("[data-demo]", { hasText: "膝：階段" }).click();
+  await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
+  assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 12ヶ月");
+  assert.ok((await page.locator(".card", { hasText: "症状に近いパターン" }).textContent()).includes("膝の軟骨"));
+  await page.waitForTimeout(300);
+  assert.equal(submitted.length, 0, "デモは保存しない");
   await ctx.close();
 });
 

@@ -13,12 +13,13 @@
 
   // ---------- 料金（管理画面「フリーパス料金」で変更。app_settings の freepass_pricing） ----------
   // 金額は整数円。null は「未設定」（候補に出さない・比較しない）
-  const DEFAULT_PRICING={m3:38000,m6:72600,m12:null,perVisit:null,aiExplain:false,rulesApprovedBy:"",rulesApprovedAt:""};
+  const DEFAULT_PRICING={m3:38000,m6:72600,m12:null,perVisit:null,perVisitFrom:false,aiExplain:false,rulesApprovedBy:"",rulesApprovedAt:""};
   function normalizePricing(p){
     const o={...DEFAULT_PRICING};
     if(p&&typeof p==="object"){
       ["m3","m6","m12","perVisit"].forEach(k=>{ if(k in p) o[k]=toYen(p[k]); });
       if("aiExplain" in p) o.aiExplain=p.aiExplain===true;
+      if("perVisitFrom" in p) o.perVisitFrom=p.perVisitFrom===true; // 都度払いが「〜円から」のとき（施術内容で変わる）
       if(typeof p.rulesApprovedBy==="string") o.rulesApprovedBy=p.rulesApprovedBy.slice(0,40);
       if(typeof p.rulesApprovedAt==="string") o.rulesApprovedAt=p.rulesApprovedAt.slice(0,10);
     }
@@ -118,12 +119,85 @@
     ],
   };
 
+  // 部位ごとの見分けのポイント（f：症状チェッカーの特徴。見分けに効くものだけ）
+  const DETAIL_OPTIONS={
+    neck_shoulder:[
+      {v:"night",label:"夜中にうずいて目が覚める",f:["night_ache"]},
+      {v:"armup",label:"腕を上げると痛い・途中で引っかかる",f:["raise_arm"]},
+      {v:"behind",label:"背中に手が回らない・髪を結びにくい",f:["behind_back"]},
+      {v:"weak",label:"腕に力が入りにくい",f:["weakness"]},
+      {v:"radiate",label:"首を動かすと腕や手に響く",f:["radiate"]},
+      {v:"lookup",label:"上を向くと痛い・響く",f:["extend"]},
+      {v:"turn",label:"振り向くと痛い",f:["rotate"]},
+      {v:"click",label:"肩を動かすと音がする・引っかかる",f:["click"]},
+      {v:"headache",label:"頭痛もある",f:["headache_band"]},
+    ],
+    low_back:[
+      {v:"flex",label:"前かがみ・顔を洗う姿勢がつらい",f:["flex"]},
+      {v:"extend",label:"反らすと痛い",f:["extend"]},
+      {v:"sit",label:"長く座っていると痛い",f:["sitting"]},
+      {v:"cough",label:"咳・くしゃみで腰や脚に響く",f:["radiate"]},
+      {v:"morning",label:"朝起きたときにこわばる",f:["morning_stiff"]},
+      {v:"start",label:"立ち上がり・歩き始めが痛い",f:["first_step"]},
+      {v:"point",label:"押すと痛い場所がはっきりある",f:["tender_point"]},
+      {v:"weak",label:"脚に力が入りにくい",f:["weakness"]},
+    ],
+    back:[
+      {v:"breath",label:"深呼吸・ひねると痛い",f:["rotate"]},
+      {v:"rib",label:"肋骨に沿って痛みが走る",f:["radiate"]},
+      {v:"point",label:"押すと痛い場所がある",f:["tender_point"]},
+      {v:"move",label:"体を動かすと痛い",f:["move"]},
+    ],
+    hip:[
+      {v:"sit",label:"長く座るとお尻が痛い",f:["sitting"]},
+      {v:"radiate",label:"お尻から脚に響く",f:["radiate"]},
+      {v:"start",label:"歩き始め・立ち上がりが痛い",f:["first_step"]},
+      {v:"stairs",label:"階段がつらい",f:["stairs"]},
+      {v:"click",label:"股関節で音がする・引っかかる",f:["click"]},
+      {v:"point",label:"お尻の真ん中を押すと痛い",f:["tender_point"]},
+    ],
+    knee:[
+      {v:"stairs",label:"階段の上り下りが痛い",f:["stairs"]},
+      {v:"start",label:"歩き始め・立ち上がりが痛い",f:["first_step"]},
+      {v:"lock",label:"急に膝が動かなくなる・引っかかる",f:["lock"]},
+      {v:"unstable",label:"膝がぐらつく・抜ける感じ",f:["unstable"]},
+      {v:"swell",label:"腫れている・熱っぽい",f:["swelling"]},
+      {v:"inner",label:"膝の内側の少し下を押すと痛い",f:["tender_point"]},
+      {v:"below",label:"お皿のすぐ下が痛い（ジャンプ・ダッシュで）",f:["tender_point","overuse"]},
+    ],
+    ankle:[
+      {v:"heel",label:"朝の一歩目にかかとの裏が痛い",f:["first_step"]},
+      {v:"achilles",label:"かかとの上（アキレス腱）が痛い",f:["tender_point","overuse"]},
+      {v:"swell",label:"腫れている",f:["swelling"]},
+      {v:"unstable",label:"足首がぐらつく",f:["unstable"]},
+      {v:"toe",label:"親指の付け根が出っ張って靴に当たる",f:["tender_point"]},
+    ],
+    hand:[
+      {v:"grip",label:"物をつかむ・ひねると痛い",f:["grip"]},
+      {v:"thumb",label:"手首の親指側が痛い（親指を動かすと）",f:["tender_point"]},
+      {v:"elbowout",label:"肘の外側を押すと痛い",f:["tender_point"]},
+      {v:"night",label:"夜中や明け方に指がしびれる",f:["night_ache","numb"]},
+      {v:"lock",label:"指が引っかかる・カクッとなる",f:["lock","click"]},
+      {v:"morning",label:"朝、指がこわばる",f:["morning_stiff"]},
+    ],
+    head:[
+      {v:"band",label:"頭全体が締めつけられる",f:["headache_band"]},
+      {v:"pulse",label:"ズキズキ脈打つ",f:["headache_pulse"]},
+      {v:"nausea",label:"吐き気・光や音がつらい",f:["headache_pulse"]},
+      {v:"neck",label:"首・肩こりがひどい",f:["stiff"]},
+    ],
+  };
+
   const QUESTIONS=[
     {id:"region",type:"single",title:"いちばん気になるところは？",sub:"あとで施術者が全身を確認します。まずは1つ選んでください。",options:REGIONS},
     {id:"redflags",type:"multi",title:"当てはまるものはありますか？",sub:"安全に施術するための確認です。当てはまるものを全部選んでください。",
       options:a=>RED_FLAGS.filter(r=>!r.regions||r.regions.includes(a.region)),noneLabel:"どれも当てはまらない",danger:true},
     {id:"age",type:"single",title:"年代を教えてください",when:noRedFlag,
       options:[{v:"u20",label:"10代"},{v:"20s",label:"20〜30代"},{v:"40s",label:"40〜50代"},{v:"60s",label:"60代以上"}]},
+    {id:"sex",type:"single",title:"性別を教えてください",sub:"体のつくりによって起こりやすい症状がちがうためです。",when:noRedFlag,
+      options:[{v:"female",label:"女性"},{v:"male",label:"男性"},{v:"none",label:"答えない"}]},
+    {id:"pregnant",type:"single",title:"妊娠中、または産後1年以内ですか？",sub:"体に負担の少ない施術を選ぶためです。",when:a=>noRedFlag(a)&&a.sex==="female"&&(a.age==="20s"||a.age==="40s"),
+      options:[{v:"yes",label:"はい"},{v:"no",label:"いいえ"}]},
     {id:"pain",type:"pain",title:"今の痛み・つらさはどのくらい？",sub:"0＝まったくない、10＝想像できる一番の痛み",when:noRedFlag},
     {id:"symptom",type:"single",title:a=>`${regionLabel(a.region)}の、どんな症状ですか？`,sub:"いちばん近いものを1つ",when:a=>noRedFlag(a)&&!!TYPE_OPTIONS[a.region],
       options:a=>TYPE_OPTIONS[a.region]||[]},
@@ -132,6 +206,9 @@
       options:[{v:"one",label:"片側だけ"},{v:"both",label:"両側"}]},
     {id:"walk_rest",type:"single",title:"歩くと脚がしびれて、休むと楽になりますか？",when:a=>noRedFlag(a)&&a.region==="low_back"&&a.symptom==="leg",
       options:[{v:"yes",label:"はい"},{v:"no",label:"いいえ"}]},
+    // 部位別：似た症状を見分けるための「当てはまるものを全部」
+    {id:"detail",type:"multi",title:a=>`${regionLabel(a.region)}で、当てはまるものを全部選んでください`,sub:"近い症状のパターンを見つけるための質問です。",
+      when:a=>noRedFlag(a)&&!!DETAIL_OPTIONS[a.region]&&has(a,"symptom"),options:a=>DETAIL_OPTIONS[a.region]||[],noneLabel:"どれも当てはまらない"},
     // 部位別：膝・股関節は体重のかかり方
     {id:"weight_bear",type:"single",title:"歩くとき、痛い脚に体重をかけられますか？",when:a=>noRedFlag(a)&&["knee","hip","ankle"].includes(a.region),
       options:[{v:"ok",label:"問題なくかけられる"},{v:"pain",label:"痛いがかけられる"},{v:"no",label:"かけられない"}]},
@@ -287,9 +364,136 @@
       sprain:["trauma","swelling"],heel:["first_step"],toe:["tender_point"],elbow:["grip"],wrist:["grip","tender_point"],finger:["lock","click"],band:["headache_band","stiff"],neck:["headache_band","stiff"],pulse:["headache_pulse"]}[a.symptom]||[];
     s.forEach(x=>{ if(!f.includes(x)) f.push(x); });
     if(a.walk_rest==="yes") f.push("walk_rest");
+    if(a.sex==="female") f.push("female");
+    if(a.pregnant==="yes") f.push("pregnant");
+    if(Array.isArray(a.detail)) a.detail.forEach(v=>{ const o=(DETAIL_OPTIONS[a.region]||[]).find(x=>x.v===v); if(o) o.f.forEach(x=>{ if(!f.includes(x)) f.push(x); }); });
     return f;
   }
   function symptomLogic(){ return root.SymptomLogic||null; }
+
+  // ---------- 近い症状のパターン（患者様にお伝えする） ----------
+  // 点数＝症状チェッカー（symptom-logic.js）の重み ＋ このアンケートだけで分かる見分けのポイント（EXTRA）
+  // 確からしさ＝院でよく見る状態ほど高い「もとの割合」（PRIOR）× exp(K×点数)
+  // PRIOR の根拠：院の問診（2026-12 時点 154件：肩・腰・首が大半、1年以上前からが最多、こり・張り・痛みが中心）、
+  //   腰痛の多くは非特異的（腰痛診療ガイドライン2019）、腱板断裂は60代に多い、変形性膝関節症は年齢とともに増え女性に多い（ROAD研究）
+  // 施術者が初回評価で確かめた状態（survey-admin.html）がたまったら、この表を見直す（一致率は管理画面に出る）
+  const MATCH_VERSION="2026-12-02.1";
+  const MATCH_K=0.55;
+  const SYM_REGIONS={neck_shoulder:["neck","shoulder"],low_back:["low_back"],back:["back"],hip:["hip"],knee:["knee"],ankle:["ankle"],hand:["elbow_hand"],head:["head"]};
+  const PRIOR={
+    stiff_neck:5,neck_sprain:1.5,cervical_radic:1,whiplash:0.5,tos:0.5,
+    shoulder_stiff:6,frozen:2,rotator:1.2,impinge:0.8,
+    back_myofascial:4,intercostal:1,
+    chronic_lbp:5,acute_lbp:2,disc_hernia:1,stenosis:1,facet:1,si_joint:1,
+    hip_oa:1,piriformis:1,
+    knee_oa:3,pes:1,meniscus:1,jumper:0.6,knee_ligament:0.6,
+    ankle_sprain:1.5,plantar:1.5,achilles:0.8,bunion:1,
+    tennis:1.2,dequervain:1.2,trigger:1,carpal:1,
+    tension_ha:3,migraine:1,
+  };
+  // このアンケートの答え（s:症状、d:見分けのポイント、q:そのほか）ごとの加点・減点
+  const EXTRA={
+    stiff_neck:{"q:sex=male":0.5,"d:headache":1},
+    shoulder_stiff:{"q:sex=female":1,"s:stiff":1},
+    neck_sprain:{"q:cause=sleep":2},
+    cervical_radic:{"d:radiate":3,"d:lookup":1,"s:arm":-2},
+    tos:{"s:numb":1,"d:radiate":-2,"d:lookup":-1},
+    frozen:{"s:arm":2,"d:behind":2,"d:weak":-2,"q:age=u20":-3,"q:age=20s":-2},
+    rotator:{"s:arm":2,"d:weak":2,"q:age=60s":1,"q:age=u20":-3},
+    impinge:{"s:arm":2,"d:click":1,"q:cause=sports":2,"d:behind":-1,"d:weak":-1},
+    chronic_lbp:{"s:sit":1},
+    acute_lbp:{"q:onset=1w":1},
+    disc_hernia:{"s:leg":1,"d:cough":2,"q:walk_rest=no":1,"q:age=60s":-1},
+    stenosis:{"q:walk_rest=yes":2,"d:sit":-1,"d:cough":-1},
+    facet:{"s:extend":2,"d:extend":1},
+    si_joint:{"d:start":1,"d:point":1,"q:pregnant=yes":2},
+    back_myofascial:{"d:point":1},
+    intercostal:{"d:rib":3,"s:breath":1},
+    hip_oa:{"d:start":1,"d:stairs":1,"q:weight_bear=pain":1},
+    piriformis:{"d:sit":1,"d:radiate":1,"d:point":1,"s:leg":1},
+    knee_oa:{"d:stairs":1,"d:start":1,"q:age=40s":1,"q:sex=female":1,"d:inner":-1,"d:below":-2},
+    pes:{"d:inner":5,"d:below":-3},
+    jumper:{"d:below":5,"d:inner":-3},
+    meniscus:{"d:lock":2,"d:unstable":-1},
+    knee_ligament:{"d:unstable":2,"d:lock":-1},
+    ankle_sprain:{"s:sprain":3},
+    plantar:{"d:heel":3,"d:achilles":-3},
+    achilles:{"d:achilles":5,"d:heel":-2},
+    bunion:{"d:toe":6,"s:toe":3},
+    tennis:{"s:elbow":3,"d:elbowout":4,"d:thumb":-3},
+    dequervain:{"s:wrist":3,"d:thumb":5,"d:elbowout":-3},
+    trigger:{"s:finger":3},
+    carpal:{"d:night":2,"s:numb":1},
+    tension_ha:{"d:band":1,"d:neck":1},
+    migraine:{"d:nausea":2,"s:pulse":2},
+  };
+  // 患者様向けの名前と説明（診断名として断定しない）
+  const PATIENT_INFO={
+    stiff_neck:{name:"首まわりの筋肉の緊張（首こり・ストレートネック傾向）",desc:"長い時間うつむく姿勢が続き、首を支える筋肉が疲れて硬くなっている状態に近いです。"},
+    shoulder_stiff:{name:"肩まわりの筋肉の緊張（肩こり）",desc:"首から肩・肩甲骨まわりの筋肉がこわばり、血の巡りが悪くなっている状態に近いです。"},
+    neck_sprain:{name:"寝違え（首の筋肉・関節の急な痛み）",desc:"寝ている間の姿勢などで、首の筋肉や関節に急に負担がかかった状態に近いです。"},
+    cervical_radic:{name:"首の神経への負担（頚椎からくる腕のしびれ）",desc:"首の骨のあいだで神経が刺激され、腕や手に響いている状態に近いです。"},
+    tos:{name:"首の付け根〜鎖骨まわりでの神経・血管の圧迫",desc:"なで肩や猫背で、腕へ向かう神経や血管が首の付け根で圧迫されている状態に近いです。"},
+    whiplash:{name:"むち打ち（首の捻挫）",desc:"事故の衝撃で、首の筋肉や靭帯が引き伸ばされた状態に近いです。"},
+    frozen:{name:"五十肩（肩の関節が硬くなる状態）",desc:"肩の関節を包む組織に炎症が起き、動かせる範囲が狭くなっている状態に近いです。"},
+    rotator:{name:"肩のインナーマッスル（腱板）の傷み",desc:"腕を持ち上げる肩の深い筋肉の腱が傷み、力が入りにくくなっている状態に近いです。"},
+    impinge:{name:"腕を上げるときの肩の挟まり（インピンジメント）",desc:"腕を上げる途中で、肩の中の腱が骨のあいだに挟まって痛む状態に近いです。"},
+    back_myofascial:{name:"背中の筋肉・筋膜の痛み",desc:"姿勢や動きのくせで、背中の筋肉や膜が硬くなり痛みが出ている状態に近いです。"},
+    intercostal:{name:"肋骨に沿った神経の痛み（肋間神経痛）",desc:"肋骨のあいだを通る神経が刺激されて、痛みが走る状態に近いです。"},
+    chronic_lbp:{name:"慢性的な腰の筋肉の疲れ（慢性腰痛）",desc:"腰痛の多くはこのタイプです。筋肉の疲れや姿勢のくせが重なり、重だるさや痛みが続いている状態に近いです。"},
+    acute_lbp:{name:"ぎっくり腰（急性の腰痛）",desc:"重い物を持つなどのきっかけで、腰の筋肉や関節に急に負担がかかった状態に近いです。"},
+    disc_hernia:{name:"腰の神経への負担（椎間板ヘルニアの傾向）",desc:"背骨のクッションが神経に触れて、お尻や脚に痛み・しびれが響いている状態に近いです。"},
+    stenosis:{name:"腰の神経の通り道が狭くなる状態（脊柱管狭窄の傾向）",desc:"歩くと脚がしびれ、少し休むと楽になる特徴があります。医療機関での確認もおすすめします。"},
+    facet:{name:"腰の小さな関節の痛み（椎間関節性の腰痛）",desc:"背骨どうしをつなぐ小さな関節に負担がかかり、反ったときに痛む状態に近いです。"},
+    si_joint:{name:"骨盤の関節の痛み（仙腸関節の痛み）",desc:"骨盤のつなぎ目に負担がかかり、お尻の上や腰骨の下が痛む状態に近いです。産後にも多いです。"},
+    hip_oa:{name:"股関節の軟骨のすり減り（変形性股関節症の傾向）",desc:"股関節の軟骨が少しずつすり減り、歩き始めや階段で痛む状態に近いです。"},
+    piriformis:{name:"お尻の深い筋肉による神経の圧迫（梨状筋症候群）",desc:"お尻の奥の筋肉が硬くなり、その下を通る神経を圧迫している状態に近いです。"},
+    knee_oa:{name:"膝の軟骨のすり減り（変形性膝関節症の傾向）",desc:"年齢とともに増え、女性に多い状態です。立ち上がりや階段で痛みやすくなります。"},
+    meniscus:{name:"膝のクッション（半月板）の傷み",desc:"膝の中のクッションが傷み、引っかかりや動かなくなる感じが出る状態に近いです。"},
+    knee_ligament:{name:"膝の靭帯の傷み",desc:"膝を支える靭帯が傷み、ぐらつきや腫れが出ている状態に近いです。"},
+    pes:{name:"膝の内側の腱の炎症（鵞足炎）",desc:"膝の内側の少し下に付く腱が、使いすぎで炎症を起こしている状態に近いです。"},
+    jumper:{name:"お皿の下の腱の炎症（ジャンパー膝）",desc:"ジャンプやダッシュの繰り返しで、お皿の下の腱が傷んでいる状態に近いです。"},
+    ankle_sprain:{name:"足首の捻挫",desc:"足首をひねって、外側の靭帯が引き伸ばされた状態に近いです。"},
+    plantar:{name:"足の裏の膜の炎症（足底腱膜炎）",desc:"かかとから足指へ張る膜に負担がたまり、朝の一歩目に痛む状態に近いです。"},
+    achilles:{name:"アキレス腱の炎症",desc:"走る・跳ぶの繰り返しで、アキレス腱に負担がたまっている状態に近いです。"},
+    bunion:{name:"外反母趾・足の形による痛み",desc:"親指の付け根が外へ出っ張り、靴に当たって痛む状態に近いです。"},
+    tennis:{name:"肘の外側の腱の炎症（テニス肘）",desc:"物をつかむ・ひねる動作で、肘の外側の腱に負担がたまっている状態に近いです。"},
+    dequervain:{name:"手首の親指側の腱鞘炎",desc:"親指を動かす腱とその通り道がこすれて炎症を起こしている状態に近いです。産後にも多いです。"},
+    trigger:{name:"指の腱鞘炎（ばね指）",desc:"指を曲げ伸ばしする腱の通り道が狭くなり、引っかかる状態に近いです。"},
+    carpal:{name:"手首での神経の圧迫（手根管症候群）",desc:"手首のトンネルで神経が圧迫され、夜や明け方に指がしびれる状態に近いです。"},
+    tension_ha:{name:"首・肩のこりからくる頭痛（緊張型頭痛）",desc:"首や肩の筋肉の緊張が続き、頭全体が締めつけられるように痛む状態に近いです。"},
+    migraine:{name:"片頭痛の傾向",desc:"ズキズキ脈打つ痛みが特徴です。はじめての頭痛やいつもと違う頭痛は、医療機関で確認してください。"},
+  };
+  function answerKeys(a){
+    const k=[];
+    if(a.symptom) k.push("s:"+a.symptom);
+    (Array.isArray(a.detail)?a.detail:[]).forEach(v=>k.push("d:"+v));
+    ["age","sex","pregnant","onset","cause","walk_rest","weight_bear","numb_side"].forEach(id=>{ if(has(a,id)) k.push("q:"+id+"="+a[id]); });
+    return k;
+  }
+  // 近い症状のパターン（上位3つと確からしさ）。答えが足りないときは null
+  function matchSymptoms(answers){
+    const a=answers||{}; const S=symptomLogic();
+    if(!S||!S.CONDITIONS||!a.region||!has(a,"symptom")) return null;
+    const regs=SYM_REGIONS[a.region]||[];
+    const f=new Set(toSymptomFactors(a)); const keys=new Set(answerKeys(a));
+    const list=S.CONDITIONS.filter(c=>regs.includes(c.region)).map(c=>{
+      let score=0; const hits=[];
+      Object.entries(c.w).forEach(([k,w])=>{ if(f.has(k)){ score+=w; if(w>0) hits.push(S.labelOf?S.labelOf(k):k); } });
+      Object.entries(EXTRA[c.id]||{}).forEach(([k,w])=>{ if(keys.has(k)) score+=w; });
+      return {id:c.id,score,hits,logw:Math.log(PRIOR[c.id]||1)+MATCH_K*score};
+    });
+    if(!list.length) return null;
+    const m=Math.max(...list.map(x=>x.logw));
+    const tot=list.reduce((t,x)=>t+Math.exp(x.logw-m),0);
+    list.forEach(x=>{ x.p=Math.exp(x.logw-m)/tot; });
+    list.sort((x,y)=>y.p-x.p);
+    const top=list.slice(0,3).map(x=>{ const c=S.CONDITIONS.find(y=>y.id===x.id); const info=PATIENT_INFO[x.id]||{name:c.name,desc:""};
+      return {id:x.id,name:info.name,desc:info.desc,staffName:c.name,pct:Math.round(x.p*100),hits:x.hits.slice(0,4),tests:c.tests,care:c.care}; });
+    const p1=list[0].p, p2=list[1]?list[1].p:0;
+    const confidence=p1>=0.55&&p1-p2>=0.2?"high":p1>=0.35?"mid":"low";
+    return {version:MATCH_VERSION,confidence,confidenceLabel:{high:"近い",mid:"やや近い",low:"いくつか考えられます"}[confidence],top};
+  }
 
   // 状態の型（患者様の回答だけで決める。症状チェッカーの候補はスタッフ画面の参考にだけ出す）
   function decideType(a){
@@ -386,8 +590,8 @@
       reasons.push(`改善の目安は約${plan.months}ヶ月${maintainWanted?"、くり返さないためのメンテナンスを含めて約"+supportMonths+"ヶ月":""}のため、${pick.label}が合っています`);
       if(pick.months<supportMonths*0.8) reasons.push(`より長いプランは料金が未設定のため、いちばん長い${pick.label}をご案内しています`);
       if(P.perVisit!=null&&pick.perVisitTotal!=null){
-        if(pick.perVisitTotal<=pick.total){ reasons.push(`見込みの通院（${pick.visits}回）では都度払い（約¥${fmt(pick.perVisitTotal)}）のほうが安くなります`); choice=PER_VISIT.id; }
-        else reasons.push(`見込みの通院（${pick.visits}回）を都度払いにすると約¥${fmt(pick.perVisitTotal)}。${pick.label}なら1回あたり約¥${fmt(pick.perVisitEquivalent)}です`);
+        if(pick.perVisitTotal<=pick.total){ reasons.push(`見込みの通院（${pick.visits}回）では都度払い（約¥${fmt(pick.perVisitTotal)}${P.perVisitFrom?"〜":""}）のほうが安くなります`); choice=PER_VISIT.id; }
+        else reasons.push(`見込みの通院（${pick.visits}回）を都度払いにすると約¥${fmt(pick.perVisitTotal)}${P.perVisitFrom?"〜":""}。${pick.label}なら1回あたり約¥${fmt(pick.perVisitEquivalent)}です`);
       }
       if(!choice) choice=pick.id;
       if(possible!=null) reasons.push(`通える頻度（${freqLabel(possible)}）で、最初の${plan.phases[0].weeks}週は${plan.phases[0].freq}の通院を目安にしています`);
@@ -456,15 +660,18 @@
     if(rf.length) return {...base,status:"refer",redFlags:rf.map(r=>r.label),
       message:"施術の前に、医療機関（整形外科・内科など）の受診をおすすめします。胸の痛み・突然の激しい頭痛・まひ・尿や便の異常があるときは、すぐに救急を受診してください。",
       recommended:{...REFER},reasons:["危険なサインに当てはまるため、フリーパスなどの料金プランはご案内しません"]};
+    const match=matchSymptoms(a);
+    // 近い症状のパターンがはっきりしているときは、その状態の型で計画を立てる（あいまいなときは回答から決める）
     const S=symptomLogic();
-    let cond=null;
-    if(S&&S.evaluate){ const sr=S.evaluate({region:(REGIONS.find(r=>r.v===a.region)||{}).sym,factors:toSymptomFactors(a),redFlags:[]}); cond=sr.candidates[0]||null; }
-    const type=decideType(a);
+    const mt=match&&match.confidence==="high"&&S&&S.PLAN_TYPE?S.PLAN_TYPE[match.top[0].id]:null;
+    const type=mt&&TYPE_PLAN[mt]?mt:decideType(a);
     const plan=improvementPlan(a,type);
+    // 妊娠中・産後は電気・EMSを使わない
+    if(a.pregnant==="yes") plan.phases.forEach(p=>{ p.treat=p.treat.filter(t=>!/EMS|電気|物理療法/.test(t)); if(!p.treat.some(t=>t.includes("妊娠中・産後"))) p.treat.push("妊娠中・産後に合わせた姿勢での施術"); });
     const holds=holdReasons(a);
     const treatments=[...new Set(plan.phases.slice(0,3).flatMap(p=>p.treat))].slice(0,8);
     const common={...base,type,typeLabel:TYPE_PLAN[type].label,issues:bodyIssues(a,type,plan),treatments,plan,
-      reevaluations:reevaluations(plan),staffCandidate:cond?{id:cond.id,name:cond.name,level:cond.level,care:cond.care,tests:cond.tests}:null};
+      reevaluations:reevaluations(plan),match};
     if(holds.length){
       return {...common,status:"hold",recommended:{...HOLD},reasons:holds,pass:null,roadmap:roadmap(plan,plan.months)};
     }
@@ -475,7 +682,7 @@
   }
   function shortLabel(id){
     return {region:"気になるところ",redflags:"確認事項",age:"年代",pain:"痛みの強さ",symptom:"症状",numb_side:"しびれ",walk_rest:"歩くとしびれ",weight_bear:"体重をかけると",
-      desk:"デスクワーク・スマホ",head_freq:"頭痛の頻度",onset:"発症の時期",cause:"きっかけ",traffic_doctor:"事故後の受診",recur:"くり返し",life:"生活への影響",goal:"改善目標",event:"目標の日",freq:"通院できる頻度",contract:"お支払いのご希望"}[id]||id;
+      desk:"デスクワーク・スマホ",sex:"性別",pregnant:"妊娠中・産後",detail:"当てはまること",head_freq:"頭痛の頻度",onset:"発症の時期",cause:"きっかけ",traffic_doctor:"事故後の受診",recur:"くり返し",life:"生活への影響",goal:"改善目標",event:"目標の日",freq:"通院できる頻度",contract:"お支払いのご希望"}[id]||id;
   }
 
   // ---------- 施術者の変更（初回評価のあと） ----------
@@ -513,6 +720,12 @@
     if(typeof edits.reason==="string"&&edits.reason.trim()) r.staffReason=edits.reason.trim().slice(0,600);
     if(typeof edits.reevaluation==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(edits.reevaluation)) r.reevaluationDate=edits.reevaluation;
     if(typeof edits.note==="string"&&edits.note.trim()) r.staffNote=edits.note.trim().slice(0,600);
+    // 施術者が初回評価で確かめた状態（精度を見直すための記録。患者様の画面にも「施術者の確認」として出す）
+    const S=symptomLogic();
+    if(typeof edits.confirmedCondition==="string"&&S&&S.CONDITIONS){
+      const c=S.CONDITIONS.find(x=>x.id===edits.confirmedCondition);
+      if(c){ const info=PATIENT_INFO[c.id]||{name:c.name,desc:""}; r.confirmed={id:c.id,name:info.name,desc:info.desc,staffName:c.name}; }
+    }
     if(r.plan){
       const months=(PLAN_OPTIONS.find(o=>o.id===(r.recommended||{}).id)||{}).months||0;
       r.roadmap=roadmap(r.plan,months);
@@ -543,7 +756,7 @@
     return head+first+tail;
   }
 
-  const api={RULES_VERSION,RULES,DEFAULT_PRICING,PLAN_OPTIONS,REGIONS,RED_FLAGS,TYPE_OPTIONS,QUESTIONS,TYPE_PLAN,PHASE_INFO,NONE,
+  const api={RULES_VERSION,RULES,MATCH_VERSION,PRIOR,EXTRA,PATIENT_INFO,DETAIL_OPTIONS,matchSymptoms,DEFAULT_PRICING,PLAN_OPTIONS,REGIONS,RED_FLAGS,TYPE_OPTIONS,QUESTIONS,TYPE_PLAN,PHASE_INFO,NONE,
     normalizePricing,toYen,questionById,optionsOf,resolve,computePath,nextQuestion,questionAfter,questionBefore,isComplete,pruneAnswers,answer,progress,labelFor,shortLabel,
     toSymptomFactors,decideType,holdReasons,improvementPlan,expectedVisits,passRecommendation,roadmap,reevaluations,painLabel,freqLabel,
     evaluate,applyStaffEdits,aiPayload,templateExplanation,fmt};
