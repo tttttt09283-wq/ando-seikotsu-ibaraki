@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import { runDueSyncs } from "@/lib/sheets/sync";
 
 export const dynamic = "force-dynamic";
+// PDF作成・同期は時間がかかることがあるため（サーバーレスの実行時間の上限）
+export const maxDuration = 60;
 export async function POST(req: Request) { return handle(req); }
 export async function GET(req: Request) { return handle(req); }
 

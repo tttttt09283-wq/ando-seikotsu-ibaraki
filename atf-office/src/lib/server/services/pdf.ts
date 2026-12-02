@@ -22,9 +22,19 @@ export function readFont(name: string) {
   try { return fs.readFileSync(path.join(fontDir(), "files", name)); } catch { return null; }
 }
 
+/** PDF作成用のブラウザ。サーバーレス（Vercel 等）では @sparticuz/chromium、それ以外は Playwright の Chromium を使う */
+async function launchBrowser() {
+  const { chromium } = await import("playwright-core");
+  if (process.env.VERCEL || process.env.PDF_CHROMIUM === "sparticuz") {
+    const sparticuz = (await import("@sparticuz/chromium")).default;
+    return chromium.launch({ executablePath: await sparticuz.executablePath(), args: sparticuz.args, headless: true });
+  }
+  const pw = await import("playwright");
+  return pw.chromium.launch();
+}
+
 export async function htmlToPdf(html: string): Promise<Buffer> {
-  const { chromium } = await import("playwright");
-  const browser = await chromium.launch();
+  const browser = await launchBrowser();
   try {
     const page = await browser.newPage();
     await page.route("**/*", async (route) => {

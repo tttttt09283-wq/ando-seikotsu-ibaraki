@@ -3,6 +3,8 @@ import { requireUser } from "@/lib/server/session";
 import { asUser } from "@/lib/server/db";
 
 export const dynamic = "force-dynamic";
+// PDF作成・同期は時間がかかることがあるため（サーバーレスの実行時間の上限）
+export const maxDuration = 60;
 
 export default async function OfficeLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
