@@ -10,6 +10,7 @@ import { channelPatterns, eightPrinciples, fourExams, zangfuPatterns } from "./l
 import { biaoBen, buXie, needleMoxa, ziwuLiuzhu } from "./lessons/chapter8";
 import { frozenShoulder, lowBack, neckShoulder, sciatica } from "./lessons/chapter9";
 import { careTeam, neuropathicPain, parkinson } from "./lessons/chapter10";
+import { sjogrenAcupuncture, sjogrenDisease } from "./lessons/sjogren";
 
 export const chapters: Chapter[] = [
   {
@@ -97,10 +98,10 @@ export const chapters: Chapter[] = [
     id: "c10",
     number: 10,
     title: "専門",
-    subtitle: "神経障害性疼痛・パーキンソン病などの神経難病",
+    subtitle: "神経障害性疼痛・神経難病・シェーグレン症候群",
     description: "医師と連携しながら鍼灸が担う役割を学ぶ。",
     color: "#3f3f46",
-    lessons: [neuropathicPain, parkinson, careTeam],
+    lessons: [neuropathicPain, parkinson, careTeam, sjogrenDisease, sjogrenAcupuncture],
   },
 ];
 

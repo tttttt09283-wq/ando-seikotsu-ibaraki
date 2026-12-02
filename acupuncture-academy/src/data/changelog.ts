@@ -9,7 +9,7 @@
  */
 
 /** 教材データ全体の版（最終更新日） */
-export const contentVersion = "2026-11-26";
+export const contentVersion = "2026-12-02";
 
 export interface ChangeEntry {
   date: string;
@@ -23,6 +23,21 @@ export interface ChangeEntry {
 
 /** 新しい順 */
 export const changelog: ChangeEntry[] = [
+  {
+    date: "2026-12-02",
+    title: "難病：シェーグレン症候群の講義・症例・取穴ガイドを追加",
+    items: [
+      "第10章第4講「シェーグレン症候群①：病気を理解する」（自己免疫・症状・腺外症状・診断基準・医療の治療・危険徴候）",
+      "第10章第5講「シェーグレン症候群②：鍼灸の考え方と取穴」（研究の現状、燥・陰虚・五液、評価、アプローチ、取穴の例、安全管理）",
+      "症例演習「シェーグレン症候群の乾燥と疲労」（7段階）と、「症状から取穴」に「口と目の乾燥」を追加",
+      "経穴辞典に顔面・目の周囲の経穴8穴（廉泉・承漿・地倉・頬車・下関・四白・攅竹・糸竹空）を追加",
+    ],
+    links: [
+      { href: "/lessons/c10-l4", label: "シェーグレン症候群①" },
+      { href: "/lessons/c10-l5", label: "シェーグレン症候群②" },
+      { href: "/symptoms/dryness", label: "症状から取穴：口と目の乾燥" },
+    ],
+  },
   {
     date: "2026-11-26",
     title: "「症状から取穴」と子午流注の講義を追加",
@@ -84,6 +99,7 @@ const publishedOn = (lessonId: string) => {
   const ch = Number(lessonId.match(/^c(\d+)/)?.[1] ?? 0);
   if (lessonId === "c1-l1") return "2026-11-20";
   if (lessonId === "c8-l4") return "2026-11-26";
+  if (lessonId === "c10-l4" || lessonId === "c10-l5") return "2026-12-02";
   if (ch <= 3) return "2026-11-21";
   return "2026-11-25";
 };
