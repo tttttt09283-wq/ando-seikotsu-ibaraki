@@ -149,6 +149,47 @@
     return `${Math.floor(m/60)}:${String(m%60).padStart(2,"0")}`;
   }
 
+  // ===== 勤務表（1人ずつ・日ごと） =====
+  // 休憩で区切った勤務の区間（出勤〜休憩開始、休憩終了〜次の休憩開始、…、最後の休憩終了〜退勤）。分は区間ごと
+  function workSegments(r){
+    const bs=breaksOf(r).filter(b=>b&&b.start).slice().sort((a,b)=>String(a.start).localeCompare(String(b.start)));
+    const out=[]; let start=r&&r.clock_in;
+    const mins=(a,b)=>a&&b?Math.max(0,Math.round((new Date(b)-new Date(a))/60000)):null;
+    bs.forEach(b=>{ out.push({in:hmJst(start),out:hmJst(b.start),minutes:mins(start,b.start)}); start=b.end||null; });
+    out.push({in:start?hmJst(start):"",out:hmJst(r&&r.clock_out),minutes:mins(start,r&&r.clock_out)});
+    return out.filter(x=>x.in||x.out);
+  }
+  // 時間（分）→「9:20」形式（2桁の時：09:20。合計は 184:00 のように）
+  const hhmm=m=>m==null?"":`${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}`;
+  // 1人分の勤務表。dates：期間の日付（"YYYY-MM-DD"）、records：その人の打刻、storeOf(date)：その日の院の名前
+  function timesheet({dates,records,storeOf}){
+    const byDate={}; (records||[]).forEach(r=>{ (byDate[r.date]=byDate[r.date]||[]).push(r); });
+    let total=0, workDays=0;
+    const rows=[];
+    dates.forEach(ds=>{
+      const rs=(byDate[ds]||[]).slice().sort((a,b)=>String(a.clock_in||"").localeCompare(String(b.clock_in||"")));
+      if(!rs.length){ rows.push({date:ds,first:true,empty:true}); return; }
+      workDays++;
+      const segs=[]; rs.forEach(r=>workSegments(r).forEach(x=>segs.push({...x,record:r})));
+      const dayMin=segs.reduce((t,x)=>t+(x.minutes||0),0);
+      total+=dayMin;
+      const note=[...new Set(rs.flatMap(r=>[r.early_reason&&("早朝："+r.early_reason),r.break_reason&&("休憩なし："+r.break_reason)]).filter(Boolean))].join(" / ");
+      segs.forEach((x,i)=>rows.push({date:ds,first:i===0,store:storeOf?storeOf(ds):"",in:x.in,out:x.out,minutes:x.minutes,
+        note:i===0?note:"",dayMinutes:i===0?dayMin:null}));
+    });
+    return {totalDays:dates.length,workDays,totalMinutes:total,rows};
+  }
+  // 勤務表の表（CSV・印刷で共通）：上に期間・スタッフ・日数・合計、その下に日ごとの行
+  const TIMESHEET_HEADER=["出勤日","出勤店舗","勤務区分","出勤時間","退勤時間","勤務時間","備考","一日の勤務時間"];
+  function timesheetTable({from,to,name,sheet}){
+    const head=[["対象期間：",from,"〜",to,"","","",""],["対象スタッフ：",name,"","","","","",""],
+      ["総日数：",String(sheet.totalDays),"日","","","","",""],["勤務日数：",String(sheet.workDays),"日","","","","",""],
+      ["勤務時間合計：",hhmm(sheet.totalMinutes),"","","","","",""],TIMESHEET_HEADER];
+    const body=sheet.rows.map(r=>r.empty?[r.date,"","","","","","",""]:
+      [r.first?r.date:"",r.store||"","",r.in||"",r.out||"",hhmm(r.minutes),r.note||"",r.dayMinutes!=null?hhmm(r.dayMinutes):""]);
+    return head.concat(body);
+  }
+
   root.Attendance={DEFAULT_RULES,normRules,hmJst,holidaySetFrom,isHolidayDate,earlyLimit,isEarly,breakMinutes,workMinutes,
-    needsBreakReason,segments,issuesOf,shiftValueOf,monthDates,publicHolidayCount,furikaeLeft,sheetFor,fmtMinutes};
+    needsBreakReason,segments,workSegments,timesheet,timesheetTable,TIMESHEET_HEADER,hhmm,issuesOf,shiftValueOf,monthDates,publicHolidayCount,furikaeLeft,sheetFor,fmtMinutes};
 })(typeof window!=="undefined"?window:globalThis);

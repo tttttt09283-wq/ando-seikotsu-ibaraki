@@ -17974,6 +17974,60 @@ function AttendancePunchPanel({currentUser,isAdmin}){
     downloadCSV("勤怠記録_"+(rangeMode==="date"?fromD+"〜"+toD:(fromM===toM?fromM:fromM+"〜"+toM))+".csv",toCSV(rows,headers));
   }
 
+  // ===== 勤務表（1人ずつ・日ごと：出勤日・出勤店舗・出勤〜退勤を休憩で区切った区間・一日の勤務時間） =====
+  // 計算は attendance-logic.js（Attendance.timesheet / timesheetTable）。テストは test/attendance.test.js
+  const [sheetStaff,setSheetStaff]=React.useState("all");
+  const [sheetBusy,setSheetBusy]=React.useState(false);
+  async function buildTimesheets(){
+    const SL=window.ShiftLogic;
+    const [stores,cs,ws]=await Promise.all([
+      sb.select("stores","?order=id.asc").catch(()=>[]),
+      sb.select("clinic_staff","?select=id,store_ids").catch(()=>[]),
+      sb.select("staff_weekly_shifts","?order=staff_id.asc,day_of_week.asc").catch(()=>[]),
+    ]);
+    const storeName={}; (Array.isArray(stores)?stores:[]).forEach(st=>{ storeName[st.id]=String(st.name||"").replace(/[\s　]+/g,""); });
+    const staffStores={}; (Array.isArray(cs)?cs:[]).forEach(r=>{ if(Array.isArray(r.store_ids)&&r.store_ids.length) staffStores[r.id]=r.store_ids; });
+    const weekly=SL?SL.weeklyMap(Array.isArray(ws)?ws:[]):{};
+    const overrides={}; rangeMonths.forEach(m=>{ try{ Object.assign(overrides,JSON.parse(localStorage.getItem(`shiftstore_${m}`)||"null")||{}); }catch(e){} });
+    const dates=[]; for(let d=new Date(fromD+"T00:00:00");fmtDate(d)<=toD;d.setDate(d.getDate()+1)) dates.push(fmtDate(d));
+    const ids=[...new Set(monthRecords.map(r=>r.staff_id))].filter(id=>sheetStaff==="all"||String(id)===String(sheetStaff))
+      .sort((a,b)=>a-b);
+    return ids.map(id=>{
+      const s=STAFF_ACCOUNTS.find(x=>x.id===id)||{name:"不明"};
+      const storeOf=ds=>{ const sid=SL?SL.workStore(overrides,weekly,staffStores,id,ds):null; return sid!=null?(storeName[sid]||""):""; };
+      const sheet=Attendance.timesheet({dates,records:monthRecords.filter(r=>r.staff_id===id),storeOf});
+      return {name:s.name,table:Attendance.timesheetTable({from:fromD,to:toD,name:s.name,sheet})};
+    });
+  }
+  async function exportTimesheetCSV(){
+    setSheetBusy(true);
+    try{
+      const list=await buildTimesheets();
+      if(!list.length){ alert("この期間の打刻がありません"); return; }
+      const rows=[]; list.forEach((x,i)=>{ if(i) rows.push(["","","","","","","",""],["","","","","","","",""]); x.table.forEach(r=>rows.push(r)); });
+      const esc=v=>{ const t=(v==null?"":String(v)); return /[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
+      const label=list.length===1?list[0].name:"全員";
+      downloadCSV(`勤務表_${label}_${fromD}〜${toD}.csv`,rows.map(r=>r.map(esc).join(",")).join("\r\n"));
+    }finally{ setSheetBusy(false); }
+  }
+  async function printTimesheets(){
+    const w=window.open("","_blank"); if(!w){ alert("ポップアップを許可してください"); return; }
+    setSheetBusy(true);
+    try{
+      const list=await buildTimesheets();
+      const e=v=>String(v==null?"":v).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+      const page=x=>`<table>${x.table.map((r,i)=>`<tr class="${i<5?"meta":i===5?"head":(r[0]?"day":"sub")}">${r.map(c=>`<td>${e(c)}</td>`).join("")}</tr>`).join("")}</table>`;
+      w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>勤務表 ${e(fromD)}〜${e(toD)}</title><style>
+        body{font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;margin:16px;color:#111}
+        table{border-collapse:collapse;font-size:11px;margin-bottom:24px}td{border:1px solid #d1d5db;padding:4px 8px;white-space:nowrap;min-width:52px}
+        tr.meta td{border-color:#e5e7eb} tr.head td{background:#f3f4f6;font-weight:700}
+        .sheet{page-break-after:always}.sheet:last-child{page-break-after:auto}
+        @media print{body{margin:8mm}}
+      </style></head><body>${list.length?list.map(x=>`<div class="sheet">${page(x)}</div>`).join(""):"この期間の打刻がありません"}</body></html>`);
+      w.document.close(); setTimeout(()=>{ w.focus(); w.print(); },300);
+    }finally{ setSheetBusy(false); }
+  }
+
   const bigBtn=(bg,shadow)=>({padding:"16px 10px",flex:1,minWidth:120,background:bg,color:"white",border:"none",borderRadius:14,fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"inherit",boxShadow:`0 4px 14px ${shadow}`});
   const inp={padding:"7px 8px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:14,fontFamily:"inherit"};
 
@@ -18072,7 +18126,18 @@ function AttendancePunchPanel({currentUser,isAdmin}){
             </div>
             <div style={{fontSize:12,color:"#64748b",marginTop:6}}>集計期間：<b style={{color:"#1e3a5f"}}>{rangeLabel}</b>（{rangeMode==="date"?`${rangeDays}日間`:`${rangeMonths.length}か月`}）</div>
           </div>
-          <button onClick={exportCSV} style={{padding:"9px 16px",background:"#059669",color:"white",border:"none",borderRadius:8,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>⬇ CSVダウンロード</button>
+          <div style={{display:"flex",flexDirection:"column",gap:6,alignItems:"flex-end"}}>
+            <button onClick={exportCSV} style={{padding:"9px 16px",background:"#059669",color:"white",border:"none",borderRadius:8,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>⬇ CSVダウンロード</button>
+            <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap",justifyContent:"flex-end"}}>
+              <span style={{fontSize:11.5,fontWeight:800,color:"#475569"}}>📄 勤務表（1人ずつ）</span>
+              <select aria-label="勤務表のスタッフ" value={sheetStaff} onChange={e=>setSheetStaff(e.target.value)} style={{padding:"6px 8px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:12,fontWeight:700}}>
+                <option value="all">全員</option>
+                {[...new Set(monthRecords.map(r=>r.staff_id))].sort((a,b)=>a-b).map(id=><option key={id} value={id}>{(STAFF_ACCOUNTS.find(x=>x.id===id)||{name:"不明"}).name}</option>)}
+              </select>
+              <button type="button" disabled={sheetBusy} onClick={exportTimesheetCSV} style={{padding:"7px 12px",background:"#1e3a5f",color:"white",border:"none",borderRadius:8,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>⬇ CSV</button>
+              <button type="button" disabled={sheetBusy} onClick={printTimesheets} style={{padding:"7px 12px",background:"white",color:"#1e3a5f",border:"1.5px solid #1e3a5f",borderRadius:8,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>🖨 印刷・PDF</button>
+            </div>
+          </div>
         </div>
         <div style={{display:"flex",flexWrap:"wrap",gap:10,marginTop:14}}>
           {STAFF_ACCOUNTS.map(s=>(

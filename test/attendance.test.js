@@ -84,3 +84,23 @@ test("1人・1か月の勤怠表：合計と、理由が未入力の数", () => 
   assert.deepEqual([d13.issues.earlyMissing, d13.issues.breakMissing], [true, true]);
   assert.equal(A.fmtMinutes(840), "14:00");
 });
+
+test("勤務表：休憩で区切った区間・一日の勤務時間・合計（1人ずつ）", () => {
+  const ds = "2026-11-03";
+  const recs = [
+    { date: ds, clock_in: jst(ds, "09:23"), clock_out: jst(ds, "19:33"), breaks: [{ start: jst(ds, "13:49"), end: jst(ds, "14:39") }] },
+    { date: "2026-11-04", clock_in: jst("2026-11-04", "09:30"), clock_out: jst("2026-11-04", "18:00"), breaks: [], break_reason: "交野→香里園" },
+  ];
+  const sheet = A.timesheet({ dates: ["2026-11-02", ds, "2026-11-04"], records: recs, storeOf: () => "あんど整骨院茨木院" });
+  assert.equal(sheet.totalDays, 3);
+  assert.equal(sheet.workDays, 2);
+  assert.equal(sheet.totalMinutes, 4 * 60 + 26 + 4 * 60 + 54 + 8 * 60 + 30);
+  const t = A.timesheetTable({ from: "2026-11-02", to: "2026-11-04", name: "橋原 沙奈", sheet });
+  assert.deepEqual(plain(t[4]), ["勤務時間合計：", "17:50", "", "", "", "", "", ""]);
+  assert.deepEqual(plain(t.slice(6)), [
+    ["2026-11-02", "", "", "", "", "", "", ""],
+    ["2026-11-03", "あんど整骨院茨木院", "", "09:23", "13:49", "04:26", "", "09:20"],
+    ["", "あんど整骨院茨木院", "", "14:39", "19:33", "04:54", "", ""],
+    ["2026-11-04", "あんど整骨院茨木院", "", "09:30", "18:00", "08:30", "休憩なし：交野→香里園", "08:30"],
+  ]);
+});
