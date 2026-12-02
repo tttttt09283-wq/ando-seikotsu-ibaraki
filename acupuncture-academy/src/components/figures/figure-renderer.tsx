@@ -35,6 +35,10 @@ import {
   PulsePositionsFigure,
   RedFlagFlowFigure,
   ShuMuFigure,
+  SjogrenApproachFigure,
+  SjogrenOverviewFigure,
+  SjogrenPointsFigure,
+  SjogrenTcmFigure,
   TongueMapFigure,
   TonifyDrainFigure,
   YuanTableFigure,
@@ -91,6 +95,14 @@ export function FigureRenderer({ id }: { id: string }) {
       return <FingerCunFigure />;
     case "spine-landmarks":
       return <SpineLandmarksFigure />;
+    case "sjogren-overview":
+      return <SjogrenOverviewFigure />;
+    case "sjogren-tcm":
+      return <SjogrenTcmFigure />;
+    case "sjogren-points":
+      return <SjogrenPointsFigure />;
+    case "sjogren-approach":
+      return <SjogrenApproachFigure />;
     case "ziwu-clock":
       return <ZiwuClock />;
     case "five-shu-table":
