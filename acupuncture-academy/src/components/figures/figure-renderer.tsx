@@ -32,6 +32,10 @@ import {
   NeedleMoxaFigure,
   NeuropathicPainFigure,
   ParkinsonFigure,
+  PdApproachFigure,
+  PdHoehnYahrFigure,
+  PdMechanismFigure,
+  PdTcmFigure,
   PulsePositionsFigure,
   RedFlagFlowFigure,
   ShuMuFigure,
@@ -103,6 +107,14 @@ export function FigureRenderer({ id }: { id: string }) {
       return <SjogrenPointsFigure />;
     case "sjogren-approach":
       return <SjogrenApproachFigure />;
+    case "pd-mechanism":
+      return <PdMechanismFigure />;
+    case "pd-hoehn-yahr":
+      return <PdHoehnYahrFigure />;
+    case "pd-tcm":
+      return <PdTcmFigure />;
+    case "pd-approach":
+      return <PdApproachFigure />;
     case "ziwu-clock":
       return <ZiwuClock />;
     case "five-shu-table":

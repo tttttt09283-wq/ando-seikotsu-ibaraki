@@ -25,6 +25,21 @@ export interface ChangeEntry {
 export const changelog: ChangeEntry[] = [
   {
     date: "2026-12-02",
+    title: "難病：パーキンソン病の講義を全面改訂し、鍼灸の講義・症例・取穴ガイドを追加",
+    items: [
+      "第10章第2講を「パーキンソン病①：病気を理解する」に全面改訂（仕組み・運動症状と非運動症状・MDS 診断基準・重症度・運動合併症・医療の治療・緊急性の高い状態）",
+      "第10章第3講「パーキンソン病②：鍼灸の考え方と取穴」を追加（研究の現状、内風と証、困りごと別の取穴、DBS・転倒・体動への安全管理）",
+      "症例演習「パーキンソン病の首肩のこわばりと便秘」（7段階）と、「症状から取穴」に「パーキンソン病の困りごと」を追加",
+    ],
+    lessonIds: ["c10-l2"],
+    links: [
+      { href: "/lessons/c10-l2", label: "パーキンソン病①" },
+      { href: "/lessons/c10-l6", label: "パーキンソン病②" },
+      { href: "/symptoms/parkinson", label: "症状から取穴：パーキンソン病" },
+    ],
+  },
+  {
+    date: "2026-12-02",
     title: "難病：シェーグレン症候群の講義・症例・取穴ガイドを追加",
     items: [
       "第10章第4講「シェーグレン症候群①：病気を理解する」（自己免疫・症状・腺外症状・診断基準・医療の治療・危険徴候）",
@@ -91,6 +106,7 @@ export const lessonRevisions: Record<string, { revision: number; updatedAt: stri
   "c5-l2": { revision: 2, updatedAt: "2026-11-26", note: "原穴・郄穴の図を一覧表のデータから描くように変更" },
   "c5-l3": { revision: 2, updatedAt: "2026-11-26", note: "郄穴の図を一覧表のデータから描くように変更" },
   "c5-l4": { revision: 2, updatedAt: "2026-11-26", note: "兪募穴の図を一覧表のデータから描くように変更" },
+  "c10-l2": { revision: 2, updatedAt: "2026-12-02", note: "パーキンソン病の講義を全面改訂（仕組み・診断基準・重症度・運動合併症・緊急性の高い状態）。鍼灸の講義を別に追加" },
   "c5-l5": { revision: 2, updatedAt: "2026-11-26", note: "八会穴・下合穴の図を一覧表のデータから描くように変更" },
 };
 
@@ -99,7 +115,7 @@ const publishedOn = (lessonId: string) => {
   const ch = Number(lessonId.match(/^c(\d+)/)?.[1] ?? 0);
   if (lessonId === "c1-l1") return "2026-11-20";
   if (lessonId === "c8-l4") return "2026-11-26";
-  if (lessonId === "c10-l4" || lessonId === "c10-l5") return "2026-12-02";
+  if (lessonId === "c10-l4" || lessonId === "c10-l5" || lessonId === "c10-l6") return "2026-12-02";
   if (ch <= 3) return "2026-11-21";
   return "2026-11-25";
 };

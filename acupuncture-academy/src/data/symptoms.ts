@@ -387,6 +387,45 @@ export const symptomGuides: SymptomGuide[] = [
   },
 ];
 
+export const parkinsonGuide: SymptomGuide = {
+  reviewStatus: "unverified",
+  sourceIds: ["jsn-pd-2018", "rct-pd-sleep-2024", "review-pd-nonmotor-2022", "jp-textbook-basic", "jp-textbook-points", "app-original"],
+  id: "parkinson",
+  name: "パーキンソン病の困りごと（こわばり・便秘・睡眠）",
+  aliases: ["パーキンソン", "パーキンソン病", "ふるえ", "手のふるえ", "振戦", "すくみ足", "固縮", "こわばり"],
+  group: "全身",
+  lessonId: "c10-l6",
+  caseId: "case-pd-01",
+  redFlags: [
+    "高熱と強いこわばり・意識がぼんやりしている（悪性症候群）",
+    "急に動けなくなった・薬が効かない",
+    "むせが増え、発熱・痰がある（誤嚥性肺炎）",
+    "転倒して頭を打った",
+    "急に強い幻覚・混乱が出た",
+    "まだ診断を受けていない新しいふるえ・片側の脱力（脳卒中なども考え、まず受診）",
+  ],
+  regions: [
+    { id: "neck", label: "首・肩・背中のこわばりと痛み", channels: "太陽経・少陽経（経筋）", local: [r("BL10", "項部の局所。深部に注意し浅刺"), r("GB21", "肩上部の局所。直下に肺尖があり浅刺"), r("SI11", "肩甲骨部の局所")], distal: [r("SI3", "太陽経の遠隔穴（督脈に通じる）"), r("GB34", "八会穴の筋会。筋のこわばりに")] },
+    { id: "limbs", label: "手足のこわばり・ふるえ", channels: "肝経・胆経（肝は筋を主る）", local: [r("GV20", "頭頂の局所（督脈）"), r("GB20", "風を除く代表穴")], distal: [r("LR3", "肝経の原穴。合谷と組む四関穴"), r("LI4", "大腸経の原穴。太衝と組む四関穴"), r("GB34", "筋会")] },
+    { id: "bowel", label: "便秘", channels: "陽明経（大腸・胃）", local: [r("ST25", "大腸の募穴"), r("BL25", "大腸の背部兪穴（兪募配穴）")], distal: [r("ST37", "大腸の下合穴"), r("TE6", "便秘に伝統的に用いる例")] },
+    { id: "sleep", label: "睡眠の問題", channels: "心経・陰陽の蹻脈", local: [r("GV20", "頭頂の局所")], distal: [r("HT7", "心経の原穴。心神を安定させる"), r("BL62", "陽蹻脈。照海と組む"), r("KI6", "陰蹻脈。申脈と組む")] },
+  ],
+  common: [],
+  patterns: [
+    { id: "liver-kidney", name: "肝腎陰虚（風動）", signs: ["ふるえ・こわばり", "めまい", "腰膝のだるさ", "ほてり・寝汗", "紅舌・少苔"], principle: "滋補肝腎・熄風", points: [r("KI3", "腎経の原穴"), r("BL18", "肝の背部兪穴"), r("BL23", "腎の背部兪穴")], method: "少数穴・弱い刺激" },
+    { id: "qi-blood", name: "気血両虚", signs: ["動作が遅い・疲れやすい", "顔色が悪い", "いきむ力が弱い便秘", "淡舌"], principle: "益気養血", points: [r("ST36", "気血を補う代表穴"), r("SP6", "足の三陰経の交会"), r("BL20", "脾の背部兪穴")], method: "少数穴・弱い刺激。灸は熱傷に注意" },
+    { id: "phlegm", name: "痰熱（痰濁）", signs: ["よだれが多い", "体が重い", "胸のつかえ", "膩苔"], principle: "清熱化痰", points: [r("ST40", "痰を除く代表穴"), r("CV12", "胃の募穴")] },
+    { id: "stasis", name: "瘀血", signs: ["こわばりと痛み", "長い経過", "舌の紫斑"], principle: "活血通絡", points: [r("BL17", "血会"), r("SP10", "血の巡りを調える例")] },
+  ],
+  evaluation: ["困りごと（こわばり・痛み・便秘・睡眠・疲労）を0〜10で", "排便回数・下剤の使用・睡眠日誌・転倒の回数", "施術した時間帯（オン・オフ）"],
+  cautions: [
+    "脳深部刺激療法（DBS）の装置がある人には鍼の通電（低周波）を行わない",
+    "薬がよく効くオンの時間に施術し、移乗・起き上がりを介助する（転倒・起立性低血圧）",
+    "ふるえ・ジスキネジアで鍼が曲がらないよう置鍼は短くするか単刺に。嚥下障害がある人はうつ伏せを短く",
+    "鍼の効果は研究で確立していない。薬とリハビリを支える補完的な関わりとして説明する",
+  ],
+};
+
 export const dryGuide: SymptomGuide = {
   reviewStatus: "unverified",
   sourceIds: ["nanbyou-53", "rct-pss-2022", "jp-textbook-basic", "jp-textbook-points", "app-original"],
@@ -427,6 +466,7 @@ export const dryGuide: SymptomGuide = {
 };
 
 symptomGuides.push(dryGuide);
+symptomGuides.push(parkinsonGuide);
 
 export const symptomMap = Object.fromEntries(symptomGuides.map((g) => [g.id, g]));
 
