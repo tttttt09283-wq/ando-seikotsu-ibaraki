@@ -152,6 +152,33 @@ function readBodyCheckRef(){
   return {from:false, summary:null};
 }
 
+// ===== 事前アンケート（survey.html）からの予約の目印 =====
+// 結果画面の予約ボタンは「?src=survey&sv=受付番号&bc=要約」を付けて開く。グループLINEの通知に受付番号を載せ、
+// スタッフは「事前アンケート（フリーパス判定）」の画面で受付番号から回答と判定を見る。予約の表の列は増やさない。
+function readSurveyRef(){
+  var KEY="survey_ref";
+  try{
+    var params=new URLSearchParams(window.location.search);
+    if(params.get("src")==="survey"){
+      var code=(params.get("sv")||"").replace(/[^A-Z0-9]/g,"").slice(0,8);
+      var summary=(params.get("bc")||"").replace(/[\u0000-\u001f\u007f]/g,"").trim().slice(0,60);
+      var ref={from:true, code:code||null, summary:summary||null};
+      try{ sessionStorage.setItem(KEY, JSON.stringify(ref)); }catch(e){}
+      return ref;
+    }
+    var saved=sessionStorage.getItem(KEY);
+    if(saved){
+      var obj=JSON.parse(saved);
+      if(obj&&obj.from===true) return {from:true, code:typeof obj.code==="string"?obj.code.slice(0,8):null, summary:typeof obj.summary==="string"?obj.summary.slice(0,60):null};
+    }
+  }catch(e){}
+  return {from:false, code:null, summary:null};
+}
+function surveyNotifyLine(ref){
+  if(!ref||!ref.from) return "";
+  return "\n📝 事前アンケート経由"+(ref.code?"（受付番号 "+ref.code+(ref.summary?"・"+ref.summary:"")+"）":(ref.summary?"（"+ref.summary+"）":""));
+}
+
 var sb = {
   select: function(table, filters){
     filters = filters || "";
@@ -278,6 +305,7 @@ function App(){
   // カラダ年齢チェック経由かどうか（初回描画時に1回だけ読み取る）
   var bodyCheckRefState = useState(readBodyCheckRef);
   var bodyCheckRef = bodyCheckRefState[0];
+  var surveyRef = useState(readSurveyRef)[0];
 
   // ===== 紹介キャンペーン（?ref=コードで来た場合） =====
   var referralCodeState = useState(null); // URLの?refパラメータ（見つかった生の値）
@@ -1150,7 +1178,8 @@ function App(){
           "🔔 LINE連携："+(form.lineNotify && lineUserId ? "あり" : "なし")+
           (form.referrerName.trim()?"\n🎁 紹介者："+form.referrerName+" 様（体験会無料）":"")+
           (validCodeReferral?"\n🎁 紹介URL経由："+referrerInfo.name+" 様のご紹介":"")+
-          (bodyCheckRef.from?"\n📋 カラダ年齢チェック経由"+(bodyCheckRef.summary?"（"+bodyCheckRef.summary+"）":""):"");
+          (bodyCheckRef.from?"\n📋 カラダ年齢チェック経由"+(bodyCheckRef.summary?"（"+bodyCheckRef.summary+"）":""):"")+
+          surveyNotifyLine(surveyRef);
 
         fetch("/api/line-notify",{
           method:"POST",
@@ -1266,7 +1295,7 @@ function App(){
           headers:{"Content-Type":"application/json"},
           body:JSON.stringify({
             groupId:LINE_GROUP_ID,
-            message:"🏥【リピーター予約】\n👤 "+pastBooking.patient_name+" 様\n📞 "+(pastBooking.phone||"未記入")+"\n🏠 "+(pastBooking.address||"未記入")+"\n📅 "+fmtDateJP(selDate)+" "+selTime+(memo?"\n💬 "+memo:"")+(bodyCheckRef.from?"\n📋 カラダ年齢チェック経由"+(bodyCheckRef.summary?"（"+bodyCheckRef.summary+"）":""):"")
+            message:"🏥【リピーター予約】\n👤 "+pastBooking.patient_name+" 様\n📞 "+(pastBooking.phone||"未記入")+"\n🏠 "+(pastBooking.address||"未記入")+"\n📅 "+fmtDateJP(selDate)+" "+selTime+(memo?"\n💬 "+memo:"")+(bodyCheckRef.from?"\n📋 カラダ年齢チェック経由"+(bodyCheckRef.summary?"（"+bodyCheckRef.summary+"）":""):"")+surveyNotifyLine(surveyRef)
           })
         }).catch(function(){});
         // QR・確認メッセージ送信

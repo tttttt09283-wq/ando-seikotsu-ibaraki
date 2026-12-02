@@ -1,0 +1,552 @@
+// ===== 患者様向けアンケート（1画面1問）とフリーパス判定 =====
+// 画面は survey.html（患者様）・survey-admin.html（スタッフ：料金設定・回答の確認と計画の変更）。テストは test/freepass.test.js
+// ・質問は QUESTIONS の順に並び、when(回答) が true のものだけを出す（分岐・スキップ）。
+// ・前の質問の回答を変えたら pruneAnswers で「今の流れに出てこない質問の回答」を消す（それ以降の分岐を計算し直す）。
+// ・未回答は null のまま扱い、勝手に埋めない（結果画面では「未回答」と出す）。
+// ・判定は院内で承認したルール（RULES）だけで決める。生成AIは提案理由・説明文の文章を書くだけで、判定は変えない。
+// ・症状改善期間（improvement）とフリーパス契約期間（pass）は別々に計算する。
+// ・危険なサインがあればフリーパスを提案せず、受診のご案内に切り替える。
+// 症状からの施術の方向性は症状チェッカー（symptom-logic.js の SymptomLogic）を使う（読み込まれていれば）。
+(function(root){
+  "use strict";
+  const RULES_VERSION="2026-12-01.1";
+
+  // ---------- 料金（管理画面「フリーパス料金」で変更。app_settings の freepass_pricing） ----------
+  // 金額は整数円。null は「未設定」（候補に出さない・比較しない）
+  const DEFAULT_PRICING={m3:38000,m6:72600,m12:null,perVisit:null,aiExplain:false,rulesApprovedBy:"",rulesApprovedAt:""};
+  function normalizePricing(p){
+    const o={...DEFAULT_PRICING};
+    if(p&&typeof p==="object"){
+      ["m3","m6","m12","perVisit"].forEach(k=>{ if(k in p) o[k]=toYen(p[k]); });
+      if("aiExplain" in p) o.aiExplain=p.aiExplain===true;
+      if(typeof p.rulesApprovedBy==="string") o.rulesApprovedBy=p.rulesApprovedBy.slice(0,40);
+      if(typeof p.rulesApprovedAt==="string") o.rulesApprovedAt=p.rulesApprovedAt.slice(0,10);
+    }
+    return o;
+  }
+  // 「¥38,000」「38000」→ 38000。空・0以下・数字でない → null（未設定）
+  function toYen(v){
+    if(v===null||v===undefined||v==="") return null;
+    const n=typeof v==="number"?v:Number(String(v).replace(/[^0-9.]/g,""));
+    if(!isFinite(n)||n<=0) return null;
+    return Math.round(n);
+  }
+  const PLAN_OPTIONS=[
+    {id:"m3",label:"フリーパス 3ヶ月",months:3},
+    {id:"m6",label:"フリーパス 6ヶ月",months:6},
+    {id:"m12",label:"フリーパス 12ヶ月",months:12},
+  ];
+  const PER_VISIT={id:"per_visit",label:"都度払い"};
+  const HOLD={id:"hold",label:"判定保留"};
+  const REFER={id:"refer",label:"医療機関の受診をおすすめします"};
+
+  // ---------- 質問 ----------
+  // type: single（タップで次へ）／multi（複数選ぶ。「当てはまらない」はタップで次へ）／pain（0〜10）
+  const REGIONS=[
+    {v:"neck_shoulder",label:"首・肩",icon:"🙆",sym:"neck"},
+    {v:"low_back",label:"腰",icon:"🧍",sym:"low_back"},
+    {v:"back",label:"背中",icon:"🔙",sym:"back"},
+    {v:"hip",label:"股関節・お尻",icon:"🦵",sym:"hip"},
+    {v:"knee",label:"膝",icon:"🦿",sym:"knee"},
+    {v:"ankle",label:"足首・足",icon:"🦶",sym:"ankle"},
+    {v:"hand",label:"肘・手首・手",icon:"✋",sym:"elbow_hand"},
+    {v:"head",label:"頭痛",icon:"🤕",sym:"head"},
+  ];
+  // 危険なサイン（regions を書いたものはその部位のときだけ出す）
+  const RED_FLAGS=[
+    {v:"rf_trauma",label:"ケガのあと形が変わった・強く腫れている・体重をかけられない"},
+    {v:"rf_fever",label:"熱がある・体がとてもだるい"},
+    {v:"rf_night",label:"じっとしていても、夜中もずっと強く痛む"},
+    {v:"rf_weight",label:"理由のわからない体重の減少"},
+    {v:"rf_palsy",label:"手足の力がどんどん入らなくなる"},
+    {v:"rf_both",label:"両手・両脚にしびれが広がっている"},
+    {v:"rf_bladder",label:"尿や便が出にくい・もれる・股のまわりがしびれる",regions:["low_back","hip","back"]},
+    {v:"rf_chest",label:"胸の痛み・息苦しさ・冷や汗",regions:["back","neck_shoulder"]},
+    {v:"rf_thunder",label:"突然の激しい頭痛（今までで一番）",regions:["head","neck_shoulder"]},
+    {v:"rf_neuro",label:"ろれつが回らない・顔のゆがみ・ものが二重に見える",regions:["head","neck_shoulder"]},
+  ];
+  const NONE="none";
+  const has=(a,id)=>a[id]!==undefined&&a[id]!==null;
+  const isIn=(a,id,vals)=>vals.includes(a[id]);
+  const noRedFlag=a=>Array.isArray(a.redflags)&&a.redflags.length===0;
+
+  // 部位ごとの専用の質問（症状のタイプ）
+  const TYPE_OPTIONS={
+    neck_shoulder:[
+      {v:"stiff",label:"こり・張り・重だるい"},
+      {v:"move",label:"首を動かす・振り向くと痛い"},
+      {v:"numb",label:"腕や手にしびれ・痛みが走る"},
+      {v:"arm",label:"腕が上がらない・背中に手が回らない"},
+    ],
+    low_back:[
+      {v:"flex",label:"前かがみ・動き始めが痛い"},
+      {v:"extend",label:"反らすと痛い"},
+      {v:"leg",label:"お尻〜脚にしびれ・痛みがある"},
+      {v:"sit",label:"長く座る・立つと重だるい"},
+    ],
+    back:[
+      {v:"stiff",label:"こり・張り"},
+      {v:"breath",label:"深呼吸・ひねると痛む"},
+      {v:"posture",label:"猫背・姿勢が気になる"},
+    ],
+    hip:[
+      {v:"walk",label:"歩く・立ち上がると痛い"},
+      {v:"leg",label:"お尻〜脚にしびれがある"},
+      {v:"range",label:"開きにくい・靴下がはきにくい"},
+    ],
+    knee:[
+      {v:"stairs",label:"階段・立ち上がりで痛い"},
+      {v:"start",label:"歩き始め・朝が痛い"},
+      {v:"lock",label:"曲げ伸ばしで引っかかる・ぐらつく"},
+      {v:"swell",label:"腫れている・水がたまる"},
+    ],
+    ankle:[
+      {v:"sprain",label:"ひねった・くじいた"},
+      {v:"heel",label:"朝の一歩目・かかとが痛い"},
+      {v:"toe",label:"足指・爪・外反母趾が痛い"},
+    ],
+    hand:[
+      {v:"elbow",label:"物をつかむ・ひねると肘が痛い"},
+      {v:"wrist",label:"手首・親指の付け根が痛い"},
+      {v:"numb",label:"指先がしびれる"},
+      {v:"finger",label:"指が引っかかる"},
+    ],
+    head:[
+      {v:"band",label:"頭全体が締めつけられる"},
+      {v:"neck",label:"首・肩こりからくる"},
+      {v:"pulse",label:"ズキズキ脈打つ・吐き気・光がつらい"},
+    ],
+  };
+
+  const QUESTIONS=[
+    {id:"region",type:"single",title:"いちばん気になるところは？",sub:"あとで施術者が全身を確認します。まずは1つ選んでください。",options:REGIONS},
+    {id:"redflags",type:"multi",title:"当てはまるものはありますか？",sub:"安全に施術するための確認です。当てはまるものを全部選んでください。",
+      options:a=>RED_FLAGS.filter(r=>!r.regions||r.regions.includes(a.region)),noneLabel:"どれも当てはまらない",danger:true},
+    {id:"age",type:"single",title:"年代を教えてください",when:noRedFlag,
+      options:[{v:"u20",label:"10代"},{v:"20s",label:"20〜30代"},{v:"40s",label:"40〜50代"},{v:"60s",label:"60代以上"}]},
+    {id:"pain",type:"pain",title:"今の痛み・つらさはどのくらい？",sub:"0＝まったくない、10＝想像できる一番の痛み",when:noRedFlag},
+    {id:"symptom",type:"single",title:a=>`${regionLabel(a.region)}の、どんな症状ですか？`,sub:"いちばん近いものを1つ",when:a=>noRedFlag(a)&&!!TYPE_OPTIONS[a.region],
+      options:a=>TYPE_OPTIONS[a.region]||[]},
+    // 部位別：しびれがあるとき
+    {id:"numb_side",type:"single",title:"しびれは片側ですか、両側ですか？",when:a=>noRedFlag(a)&&isIn(a,"symptom",["numb","leg"]),
+      options:[{v:"one",label:"片側だけ"},{v:"both",label:"両側"}]},
+    {id:"walk_rest",type:"single",title:"歩くと脚がしびれて、休むと楽になりますか？",when:a=>noRedFlag(a)&&a.region==="low_back"&&a.symptom==="leg",
+      options:[{v:"yes",label:"はい"},{v:"no",label:"いいえ"}]},
+    // 部位別：膝・股関節は体重のかかり方
+    {id:"weight_bear",type:"single",title:"歩くとき、痛い脚に体重をかけられますか？",when:a=>noRedFlag(a)&&["knee","hip","ankle"].includes(a.region),
+      options:[{v:"ok",label:"問題なくかけられる"},{v:"pain",label:"痛いがかけられる"},{v:"no",label:"かけられない"}]},
+    // 部位別：首肩・頭痛はデスクワーク
+    {id:"desk",type:"single",title:"デスクワーク・スマホの時間は1日どのくらい？",when:a=>noRedFlag(a)&&["neck_shoulder","head","back"].includes(a.region),
+      options:[{v:"lt2",label:"2時間未満"},{v:"2to5",label:"2〜5時間"},{v:"gt5",label:"5時間以上"}]},
+    // 頭痛：ズキズキ型は頻度を確認
+    {id:"head_freq",type:"single",title:"その頭痛はどのくらいの頻度で起きますか？",when:a=>noRedFlag(a)&&a.region==="head",
+      options:[{v:"rare",label:"月に1〜2回"},{v:"weekly",label:"週に1回以上"},{v:"daily",label:"ほぼ毎日"}]},
+    {id:"onset",type:"single",title:"いつから気になっていますか？",when:noRedFlag,
+      options:[{v:"1w",label:"1週間以内"},{v:"1m",label:"1ヶ月以内"},{v:"3m",label:"1〜3ヶ月"},{v:"6m",label:"3ヶ月〜半年"},{v:"1y",label:"半年以上"}]},
+    {id:"cause",type:"single",title:"きっかけに心当たりはありますか？",when:a=>noRedFlag(a)&&a.region!=="head",
+      options:a=>[
+        {v:"trauma",label:"ぶつけた・転んだ・ひねった"},
+        {v:"lifting",label:"重い物を持った・急な動き"},
+        ...(a.region==="neck_shoulder"?[{v:"sleep",label:"朝起きたら痛かった（寝違え）"}]:[]),
+        {v:"sports",label:"スポーツ・仕事などの使いすぎ"},
+        {v:"traffic",label:"交通事故"},
+        {v:"none",label:"思い当たらない・少しずつ"},
+      ]},
+    {id:"traffic_doctor",type:"single",title:"事故のあと、病院（整形外科など）を受診しましたか？",when:a=>noRedFlag(a)&&a.cause==="traffic",
+      options:[{v:"yes",label:"受診した"},{v:"no",label:"まだ受診していない"}]},
+    {id:"recur",type:"single",title:"同じ症状をくり返していますか？",when:a=>noRedFlag(a)&&a.cause!=="traffic",
+      options:[{v:"first",label:"今回がはじめて"},{v:"yearly",label:"年に1〜2回"},{v:"months",label:"数ヶ月に1回"},{v:"monthly",label:"毎月のように"},{v:"always",label:"ずっと続いている"}]},
+    {id:"life",type:"single",title:"生活への影響はどのくらいですか？",when:noRedFlag,
+      options:[{v:"low",label:"ほとんどない"},{v:"some",label:"家事・仕事が少しつらい"},{v:"high",label:"仕事・家事に支障がある"},{v:"severe",label:"眠れない・日常生活がとても大変"}]},
+    {id:"goal",type:"single",title:"いちばんの目標は？",when:a=>noRedFlag(a)&&a.cause!=="traffic",
+      options:[{v:"pain",label:"まず痛みをとりたい"},{v:"daily",label:"仕事・家事を楽にこなしたい"},{v:"sports",label:"スポーツ・趣味を再開したい"},{v:"prevent",label:"くり返さない体にしたい"},{v:"posture",label:"姿勢・体のバランスを整えたい"}]},
+    {id:"event",type:"single",title:"大会・試合など、目標の日はありますか？",when:a=>noRedFlag(a)&&(a.goal==="sports"||a.cause==="sports"),
+      options:[{v:"1m",label:"1ヶ月以内"},{v:"3m",label:"3ヶ月以内"},{v:"none",label:"特にない"}]},
+    {id:"freq",type:"single",title:"通院できるのはどのくらい？",sub:"お仕事やご予定に合わせて、無理のないペースを選んでください。",when:a=>noRedFlag(a)&&a.cause!=="traffic",
+      options:[{v:"3",label:"週3回以上"},{v:"2",label:"週2回"},{v:"1",label:"週1回"},{v:"0.5",label:"2週に1回"},{v:"0.25",label:"月1回くらい"}]},
+    {id:"contract",type:"single",title:"お支払い方法のご希望は？",sub:"結果を見てから変えても大丈夫です。",when:a=>noRedFlag(a)&&a.cause!=="traffic",
+      options:[{v:"pass",label:"定額の通い放題（フリーパス）に興味がある"},{v:"per",label:"1回ずつ払いたい"},{v:"undecided",label:"説明を聞いてから決めたい"}]},
+  ];
+
+  function regionLabel(v){ const r=REGIONS.find(x=>x.v===v); return r?r.label:""; }
+  function resolve(x,a){ return typeof x==="function"?x(a):x; }
+  function questionById(id){ return QUESTIONS.find(q=>q.id===id)||null; }
+  function optionsOf(q,a){ return resolve(q.options,a)||[]; }
+
+  // 今の回答で出てくる質問の並び（when は前の質問の回答だけを見る。まだ答えていない質問に左右される質問は、答えるまで出てこない）
+  function computePath(answers){
+    const a=pruneAnswers(answers); const path=[]; const b={};
+    for(const q of QUESTIONS){
+      if(q.when&&!q.when(b)) continue;
+      path.push(q.id);
+      if(has(a,q.id)) b[q.id]=a[q.id];
+    }
+    return path;
+  }
+  // 次に答える質問（全部答えたら null）
+  function nextQuestion(answers){
+    const a=pruneAnswers(answers);
+    return computePath(a).find(id=>!has(a,id))||null;
+  }
+  // ある質問の次に出る質問（戻って答え直したあと、続きへ進むため）
+  function questionAfter(answers,id){
+    const p=computePath(answers); const i=p.indexOf(id);
+    return i>=0&&i<p.length-1?p[i+1]:null;
+  }
+  function questionBefore(answers,id){
+    const p=computePath(answers); const i=p.indexOf(id);
+    return i>0?p[i-1]:null;
+  }
+  function isComplete(answers){ return !!(answers&&has(answers,"region"))&&nextQuestion(answers)===null; }
+  // 今の流れに出てこない質問の回答・選べなくなった選択肢を消す（回答を変えたとき、それ以降の分岐を計算し直す）
+  // 流れに残る質問の回答はそのまま（勝手に消さない・勝手に埋めない）
+  function pruneAnswers(answers){
+    const a=answers||{}; const b={};
+    for(const q of QUESTIONS){
+      if(q.when&&!q.when(b)) continue;
+      if(!has(a,q.id)) continue;
+      const v=validAnswer(q,a[q.id],b);
+      if(v!==undefined) b[q.id]=v;
+    }
+    return b;
+  }
+  function validAnswer(q,val,a){
+    if(q.type==="pain") return Number.isInteger(val)&&val>=0&&val<=10?val:undefined;
+    const vals=optionsOf(q,a).map(o=>o.v);
+    if(q.type==="multi"){
+      if(!Array.isArray(val)) return undefined;
+      const f=val.filter(v=>vals.includes(v));
+      return f.length===val.length||f.length?f:undefined;
+    }
+    return vals.includes(val)?val:undefined;
+  }
+  // 回答する（後ろの回答は、分岐で出なくなったものだけ消える）
+  function answer(answers,id,val){ return pruneAnswers({...(answers||{}),[id]:val}); }
+  // 進み具合（0〜1）。危険なサインにまだ答えていないときは「当てはまらない」場合の質問数で見積もる（回答としては埋めない）
+  function progress(answers){
+    const a=pruneAnswers(answers);
+    const done=computePath(a).filter(id=>has(a,id)).length;
+    const total=Array.isArray(a.redflags)?computePath(a).length:computePath({...a,redflags:[]}).length;
+    return total?Math.min(1,done/total):0;
+  }
+  function labelFor(id,val,answers){
+    const q=questionById(id); if(!q) return "";
+    if(val===undefined||val===null) return "未回答";
+    if(q.type==="pain") return `${val} / 10`;
+    const opts=optionsOf(q,answers||{});
+    if(q.type==="multi"){ if(!val.length) return resolve(q.noneLabel,answers)||"なし"; return val.map(v=>(opts.find(o=>o.v===v)||{}).label||v).join("・"); }
+    return (opts.find(o=>o.v===val)||{}).label||String(val);
+  }
+
+  // ---------- 判定のルール（院内で承認したもの。変えたら RULES_VERSION を上げる） ----------
+  // 状態の型ごとの期間（週）と、すすめる通院頻度（週あたり回数）。初期・改善期・安定期の3つ＋メンテナンス期
+  const TYPE_PLAN={
+    acute:{label:"急なケガ・急な痛み",weeks:[1,2,3],freq:[3,2,1]},
+    nerve:{label:"神経の症状（しびれ・放散痛）",weeks:[2,4,6],freq:[2,2,1]},
+    chronic:{label:"慢性のこり・痛み",weeks:[2,4,6],freq:[2,1.5,1]},
+    joint:{label:"関節の痛み・動きにくさ",weeks:[2,6,8],freq:[2,2,1]},
+    tendon:{label:"使いすぎ（腱・付着部）",weeks:[2,3,4],freq:[2.5,2,1]},
+    foot:{label:"足の形・爪",weeks:[2,4,4],freq:[1.5,1,0.5]},
+  };
+  const PHASE_INFO=[
+    {key:"initial",name:"初期",goal:"痛み・炎症を落ち着かせ、悪化させない",home:["痛む動きを避ける","痛みの出ない範囲で休む"]},
+    {key:"improve",name:"改善期",goal:"動きを取り戻し、日常の動作を楽にする",home:["教わったストレッチを1日2回","長時間同じ姿勢をとらない"]},
+    {key:"stable",name:"安定期",goal:"よい状態を定着させ、再発しにくい体にする",home:["体幹・まわりの筋力の運動","姿勢・動き方に気をつける"]},
+    {key:"maintain",name:"メンテナンス期",goal:"よい状態を保ち、くり返しを防ぐ",home:["運動・ストレッチの習慣","気になったら早めに来院"]},
+  ];
+  const TREAT={
+    acute:[["アイシング・冷却","痛みの少ない範囲の手技","テーピング・固定（必要なとき）"],["手技（筋・関節の動き）","鍼灸","ストレッチ"],["体幹・まわりの筋力トレーニング","姿勢・動き方の指導","EMS"]],
+    nerve:[["鍼灸（神経に沿った痛み）","痛みの出ない姿勢での手技","物理療法"],["鍼灸","手技（筋・関節）","神経の動きを助ける運動"],["体幹・股関節の運動","姿勢の指導","EMS"]],
+    chronic:[["手技（筋緊張をゆるめる）","鍼灸","温熱"],["骨格・姿勢の調整","ストレッチ指導","EMS（インナーマッスル）"],["体のチェックと調整","セルフケアの見直し"]],
+    joint:[["痛みの少ない範囲の手技","鍼灸","温熱・物理療法"],["関節の動きを出す手技","ストレッチ","まわりの筋の運動"],["筋力トレーニング・EMS","歩き方・動き方の指導"]],
+    tendon:[["アイシング","テーピング・サポーター","手技・鍼灸"],["ストレッチ","手技・鍼灸","軽い負荷の運動"],["筋力トレーニング・EMS","フォーム・動き方の指導"]],
+    foot:[["巻き爪・足の施術","テーピング","足のまわりの手技"],["インソール","足指の運動の指導"],["靴・インソールの見直し"]],
+  };
+  const MAINT_FREQ=0.5; // メンテナンス期：2週に1回
+  const RULES=[
+    "危険なサインが1つでもあれば、フリーパスは提案せず医療機関の受診をご案内する",
+    "交通事故は自賠責の手続きと医療機関の受診が先のため、判定保留",
+    "ズキズキ型の頭痛（片頭痛の疑い）、両側のしびれ、体重をかけられない、歩くと脚がしびれて休むと楽（狭窄の疑い）は、医療機関での確認を先にするため判定保留",
+    "改善計画期間＝状態の型ごとの基本の期間×（60代以上1.3・発症3ヶ月以上1.2・痛み7以上1.15・生活に支障1.15・くり返し1.2）。通える回数がすすめる回数より少ないときは最大1.5倍まで延ばす",
+    "フリーパスの契約期間は改善期間とは別に、通院を続ける期間（改善期間＋くり返し・再発予防・姿勢が目標ならメンテナンス3ヶ月）と通える頻度・金額から選ぶ",
+    "通える頻度が2週に1回以下、または見込みの通院回数では都度払いのほうが安いときは都度払い",
+    "「1回ずつ払いたい」とお答えの方は都度払いをおすすめし、フリーパスは参考として並べる",
+    "料金が未設定のプランは候補に出さない",
+  ];
+
+  // 回答 → 症状チェッカーの特徴（施術の方向性を出すため）
+  function toSymptomFactors(a){
+    const f=[];
+    if(a.onset==="1w") f.push("sudden"); else if(a.onset==="1m"||a.onset==="3m") f.push("gradual"); else if(a.onset) f.push("chronic");
+    const c={trauma:"trauma",lifting:"lifting",sleep:"sleep",sports:"overuse",traffic:"traffic"}[a.cause]; if(c) f.push(c);
+    if(a.cause==="sports"||a.goal==="sports") f.push("sports");
+    if(a.age==="u20"||a.age==="20s") f.push("age_young"); else if(a.age==="40s") f.push("age_mid"); else if(a.age==="60s") f.push("age_old");
+    if(a.desk==="gt5"||a.desk==="2to5") f.push("desk");
+    const s={stiff:["stiff"],move:["move","rotate"],numb:["numb","radiate"],arm:["raise_arm","behind_back"],flex:["flex","move"],extend:["extend"],leg:["numb","radiate"],sit:["sitting","stiff"],
+      breath:["rotate"],posture:["stiff","desk"],walk:["stairs","move"],range:["move"],stairs:["stairs"],start:["first_step","morning_stiff"],lock:["lock","unstable"],swell:["swelling"],
+      sprain:["trauma","swelling"],heel:["first_step"],toe:["tender_point"],elbow:["grip"],wrist:["grip","tender_point"],finger:["lock","click"],band:["headache_band","stiff"],neck:["headache_band","stiff"],pulse:["headache_pulse"]}[a.symptom]||[];
+    s.forEach(x=>{ if(!f.includes(x)) f.push(x); });
+    if(a.walk_rest==="yes") f.push("walk_rest");
+    return f;
+  }
+  function symptomLogic(){ return root.SymptomLogic||null; }
+
+  // 状態の型（患者様の回答だけで決める。症状チェッカーの候補はスタッフ画面の参考にだけ出す）
+  function decideType(a){
+    if(a.symptom==="numb"||a.symptom==="leg") return "nerve";
+    if(a.region==="ankle"&&a.symptom==="toe") return "foot";
+    if(a.cause==="sports") return "tendon";
+    if(a.onset==="1w"&&["trauma","lifting","sleep"].includes(a.cause)) return "acute";
+    if(["knee","hip"].includes(a.region)&&a.age==="60s") return "joint";
+    return "chronic";
+  }
+
+  // 保留・受診の理由（あればフリーパスを出さない）
+  function holdReasons(a){
+    const r=[];
+    if(a.cause==="traffic") r.push(a.traffic_doctor==="no"?"交通事故のあとは、まず整形外科など医療機関を受診してください（自賠責保険の手続きにも診断が必要です）":"交通事故は自賠責保険で施術できることが多いため、料金プランは来院時に手続きと合わせてご案内します");
+    if(a.symptom==="pulse") r.push("ズキズキ脈打つ頭痛は片頭痛の可能性があります。はじめての頭痛・いつもと違う頭痛は、先に医療機関で確認してください");
+    if(a.numb_side==="both") r.push("両側のしびれは、首や腰の神経の確認が必要なことがあります。施術者が検査してからプランを決めます");
+    if(a.weight_bear==="no") r.push("体重をかけられない痛みは、骨折などの確認が必要なことがあります。施術者が確認してからプランを決めます");
+    if(a.walk_rest==="yes") r.push("歩くと脚がしびれて休むと楽になる症状は、医療機関での確認をおすすめします。確認後にプランを決めます");
+    return r;
+  }
+
+  function freqLabel(perWeek){
+    if(perWeek==null) return "未回答";
+    if(perWeek>=3) return "週3回";
+    if(perWeek>=2.5) return "週2〜3回";
+    if(perWeek>=2) return "週2回";
+    if(perWeek>=1.5) return "週1〜2回";
+    if(perWeek>=1) return "週1回";
+    if(perWeek>=0.5) return "2週に1回";
+    return "月1回";
+  }
+
+  // ---------- 症状改善期間（フリーパスとは別に計算） ----------
+  function improvementPlan(a,type){
+    const tp=TYPE_PLAN[type];
+    const factors=[];
+    let k=1;
+    if(a.age==="60s"){ k*=1.3; factors.push("60代以上"); }
+    if((a.onset==="6m"||a.onset==="1y")&&type!=="chronic"){ k*=1.2; factors.push("3ヶ月以上続いている"); }
+    if(Number.isInteger(a.pain)&&a.pain>=7){ k*=1.15; factors.push("痛みが強い（7以上）"); }
+    if(a.life==="high"||a.life==="severe"){ k*=1.15; factors.push("生活への支障が大きい"); }
+    if(a.recur==="monthly"||a.recur==="always"){ k*=1.2; factors.push("くり返している"); }
+    const possible=a.freq!=null?Number(a.freq):null;
+    let ext=1;
+    if(possible!=null&&possible<tp.freq[0]){ ext=Math.min(1.5,Math.sqrt(tp.freq[0]/possible)); factors.push("通える回数に合わせて期間を長めに"); }
+    const phases=tp.weeks.map((w,i)=>{
+      const kk=i<2?k*ext:k;
+      const weeks=Math.max(1,Math.round(w*kk));
+      const rec=tp.freq[i];
+      const perWeek=possible!=null?Math.min(rec,possible):rec;
+      return {...PHASE_INFO[i],weeks,recommendedPerWeek:rec,perWeek,freq:freqLabel(perWeek),treat:[...TREAT[type][i]],home:[...PHASE_INFO[i].home]};
+    });
+    phases.push({...PHASE_INFO[3],weeks:null,recommendedPerWeek:MAINT_FREQ,perWeek:possible!=null?Math.min(MAINT_FREQ,possible):MAINT_FREQ,
+      freq:freqLabel(possible!=null?Math.min(MAINT_FREQ,possible):MAINT_FREQ)+"〜月1回",treat:["体の状態のチェック","メンテナンスの手技・鍼灸"],home:[...PHASE_INFO[3].home]});
+    const totalWeeks=phases.slice(0,3).reduce((t,p)=>t+p.weeks,0);
+    const visits=Math.round(phases.slice(0,3).reduce((t,p)=>t+p.weeks*p.perWeek,0));
+    return {phases,totalWeeks,months:Math.max(1,Math.ceil(totalWeeks/4.345)),visits,factors,possiblePerWeek:possible};
+  }
+
+  // 契約期間の中で通う回数の見込み（改善期間の頻度＋その後はメンテナンスの頻度）
+  function expectedVisits(plan,months){
+    let weeksLeft=months*4.345, v=0;
+    for(const p of plan.phases){
+      const w=p.weeks==null?weeksLeft:Math.min(p.weeks,weeksLeft);
+      v+=w*p.perWeek; weeksLeft-=w;
+      if(weeksLeft<=0) break;
+    }
+    return Math.round(v);
+  }
+
+  // ---------- フリーパス（契約期間は改善期間とは別に計算） ----------
+  function passRecommendation(a,plan,pricing){
+    const P=normalizePricing(pricing);
+    const maintainWanted=["prevent","posture"].includes(a.goal)||["monthly","always","months"].includes(a.recur);
+    const supportMonths=plan.months+(maintainWanted?3:0);
+    const options=PLAN_OPTIONS.map(o=>{
+      const total=P[o.id];
+      const visits=expectedVisits(plan,o.months);
+      return {...o,total,monthly:total!=null?Math.round(total/o.months):null,visits,
+        perVisitEquivalent:total!=null&&visits>0?Math.round(total/visits):null,
+        perVisitTotal:P.perVisit!=null?P.perVisit*visits:null,available:total!=null};
+    });
+    const available=options.filter(o=>o.available);
+    const perVisitVisits=expectedVisits(plan,Math.max(plan.months,1));
+    const perVisitOption={...PER_VISIT,total:P.perVisit,visits:perVisitVisits,perVisitTotal:P.perVisit!=null?P.perVisit*perVisitVisits:null,available:P.perVisit!=null};
+    const reasons=[];
+    let pick=null, choice=null;
+    const possible=plan.possiblePerWeek;
+    if(!available.length){ choice=a.contract==="per"?PER_VISIT.id:HOLD.id; reasons.push("フリーパスの料金がまだ設定されていません"); }
+    else if(possible!=null&&possible<=0.5){ choice=PER_VISIT.id; reasons.push(`通える頻度（${freqLabel(possible)}）だと、通い放題より1回ずつのお支払いのほうが合っています`); }
+    else{
+      pick=available.find(o=>o.months>=supportMonths*0.8)||available[available.length-1];
+      reasons.push(`改善の目安は約${plan.months}ヶ月${maintainWanted?"、くり返さないためのメンテナンスを含めて約"+supportMonths+"ヶ月":""}のため、${pick.label}が合っています`);
+      if(pick.months<supportMonths*0.8) reasons.push(`より長いプランは料金が未設定のため、いちばん長い${pick.label}をご案内しています`);
+      if(P.perVisit!=null&&pick.perVisitTotal!=null){
+        if(pick.perVisitTotal<=pick.total){ reasons.push(`見込みの通院（${pick.visits}回）では都度払い（約¥${fmt(pick.perVisitTotal)}）のほうが安くなります`); choice=PER_VISIT.id; }
+        else reasons.push(`見込みの通院（${pick.visits}回）を都度払いにすると約¥${fmt(pick.perVisitTotal)}。${pick.label}なら1回あたり約¥${fmt(pick.perVisitEquivalent)}です`);
+      }
+      if(!choice) choice=pick.id;
+      if(possible!=null) reasons.push(`通える頻度（${freqLabel(possible)}）で、最初の${plan.phases[0].weeks}週は${plan.phases[0].freq}の通院を目安にしています`);
+    }
+    let respectNote=null;
+    if(a.contract==="per"&&choice!==PER_VISIT.id&&choice!==HOLD.id){
+      respectNote=`「1回ずつ払いたい」とのご希望なので都度払いをおすすめします。${(options.find(o=>o.id===choice)||{}).label}は参考としてご覧ください`;
+      choice=PER_VISIT.id;
+    }
+    if(a.contract==="undecided") reasons.push("ご説明を聞いてから、いちばん納得できる通い方を一緒に決めましょう");
+    if(P.perVisit==null) reasons.push("都度払いの料金は院でご案内します（管理画面で未設定）");
+    const recommended=choice===PER_VISIT.id?perVisitOption:choice===HOLD.id?{...HOLD}:options.find(o=>o.id===choice);
+    return {choice,recommended,options,perVisit:perVisitOption,reasons,respectNote,supportMonths,maintainWanted,reference:pick&&pick.id!==choice?pick.id:null};
+  }
+  function fmt(n){ return n==null?"—":Math.round(n).toLocaleString("ja-JP"); }
+
+  // 月別ロードマップ（契約期間と改善期間の長いほう＋1ヶ月、最大12ヶ月）
+  function roadmap(plan,months){
+    const n=Math.min(12,Math.max(months||0,plan.months+1));
+    const bounds=[]; let s=0;
+    plan.phases.forEach(p=>{ const e=p.weeks==null?Infinity:s+p.weeks; bounds.push({p,s,e}); s=e; });
+    const out=[];
+    for(let m=1;m<=n;m++){
+      const ms=(m-1)*4.345, me=m*4.345;
+      const inMonth=bounds.filter(b=>b.s<me&&b.e>ms);
+      const visits=inMonth.reduce((t,b)=>t+(Math.min(b.e,me)-Math.max(b.s,ms))*b.p.perWeek,0);
+      const main=inMonth.reduce((x,b)=>{ const w=Math.min(b.e,me)-Math.max(b.s,ms); return !x||w>x.w?{b,w}:x; },null);
+      out.push({month:m,phase:main.b.p.name,phases:inMonth.map(b=>b.p.name),visits:Math.round(visits),freq:main.b.p.freq,goal:main.b.p.goal});
+    }
+    return out;
+  }
+  // 再評価の時期（初期の終わり・改善期の終わり・安定期の終わり）
+  function reevaluations(plan){
+    let w=0; const out=[];
+    plan.phases.slice(0,3).forEach(p=>{ w+=p.weeks; out.push({week:w,label:`${p.name}の終わり（約${w}週後）`}); });
+    return out;
+  }
+  function painLabel(v){
+    if(!Number.isInteger(v)) return "未回答";
+    if(v===0) return "痛みなし"; if(v<=3) return "軽い"; if(v<=6) return "中くらい"; return "強い";
+  }
+  function bodyIssues(a,type,plan){
+    const out=[];
+    if(type==="acute") out.push("急な痛みで、炎症が起きている時期の可能性");
+    if(type==="nerve") out.push("神経への負担（しびれ・放散痛）");
+    if(type==="chronic") out.push("筋肉の緊張・姿勢のくせがたまっている");
+    if(type==="joint") out.push("関節の動きの低下・まわりの筋力の低下");
+    if(type==="tendon") out.push("使いすぎによる腱・付着部の負担");
+    if(type==="foot") out.push("足の形・使い方による負担");
+    if(a.desk==="gt5"||a.desk==="2to5") out.push("デスクワーク・スマホによる姿勢の負担");
+    if(["monthly","always"].includes(a.recur)) out.push("くり返しやすい体の状態（再発予防が大切）");
+    if(a.life==="high"||a.life==="severe") out.push("生活への影響が大きい");
+    if(plan&&plan.possiblePerWeek!=null&&plan.possiblePerWeek<plan.phases[0].recommendedPerWeek) out.push("すすめる通院回数より通える回数が少ない（おうちでのケアが大切）");
+    return out;
+  }
+
+  // ---------- まとめ：判定 ----------
+  function evaluate(answers,pricing){
+    const a=pruneAnswers(answers);
+    const complete=isComplete(a);
+    const summary=QUESTIONS.filter(q=>computePath(a).includes(q.id)).map(q=>({id:q.id,label:shortLabel(q.id),value:labelFor(q.id,a[q.id],a)}));
+    const base={rulesVersion:RULES_VERSION,complete,answers:a,summary,region:a.region||null,regionLabel:regionLabel(a.region),
+      pain:Number.isInteger(a.pain)?a.pain:null,painLabel:painLabel(a.pain),goal:has(a,"goal")?labelFor("goal",a.goal,a):"未回答"};
+    if(!complete) return {...base,status:"incomplete"};
+    const rf=(a.redflags||[]).map(v=>RED_FLAGS.find(r=>r.v===v)).filter(Boolean);
+    if(rf.length) return {...base,status:"refer",redFlags:rf.map(r=>r.label),
+      message:"施術の前に、医療機関（整形外科・内科など）の受診をおすすめします。胸の痛み・突然の激しい頭痛・まひ・尿や便の異常があるときは、すぐに救急を受診してください。",
+      recommended:{...REFER},reasons:["危険なサインに当てはまるため、フリーパスなどの料金プランはご案内しません"]};
+    const S=symptomLogic();
+    let cond=null;
+    if(S&&S.evaluate){ const sr=S.evaluate({region:(REGIONS.find(r=>r.v===a.region)||{}).sym,factors:toSymptomFactors(a),redFlags:[]}); cond=sr.candidates[0]||null; }
+    const type=decideType(a);
+    const plan=improvementPlan(a,type);
+    const holds=holdReasons(a);
+    const treatments=[...new Set(plan.phases.slice(0,3).flatMap(p=>p.treat))].slice(0,8);
+    const common={...base,type,typeLabel:TYPE_PLAN[type].label,issues:bodyIssues(a,type,plan),treatments,plan,
+      reevaluations:reevaluations(plan),staffCandidate:cond?{id:cond.id,name:cond.name,level:cond.level,care:cond.care,tests:cond.tests}:null};
+    if(holds.length){
+      return {...common,status:"hold",recommended:{...HOLD},reasons:holds,pass:null,roadmap:roadmap(plan,plan.months)};
+    }
+    const pass=passRecommendation(a,plan,pricing);
+    const contractMonths=(PLAN_OPTIONS.find(o=>o.id===pass.choice)||{}).months||0;
+    return {...common,status:pass.choice===HOLD.id?"hold":"ok",recommended:pass.recommended,reasons:pass.reasons,pass,
+      roadmap:roadmap(plan,Math.max(contractMonths,(PLAN_OPTIONS.find(o=>o.id===pass.reference)||{}).months||0))};
+  }
+  function shortLabel(id){
+    return {region:"気になるところ",redflags:"確認事項",age:"年代",pain:"痛みの強さ",symptom:"症状",numb_side:"しびれ",walk_rest:"歩くとしびれ",weight_bear:"体重をかけると",
+      desk:"デスクワーク・スマホ",head_freq:"頭痛の頻度",onset:"発症の時期",cause:"きっかけ",traffic_doctor:"事故後の受診",recur:"くり返し",life:"生活への影響",goal:"改善目標",event:"目標の日",freq:"通院できる頻度",contract:"お支払いのご希望"}[id]||id;
+  }
+
+  // ---------- 施術者の変更（初回評価のあと） ----------
+  // edits：{phases:[{weeks,freq,goal,treat:[..]}...4つ], recommended:"m3"|"m6"|"m12"|"per_visit"|"hold", reason:"…", reevaluation:"YYYY-MM-DD", note:"…", treatments:[..]}
+  function applyStaffEdits(result,edits,pricing){
+    if(!result||!edits||typeof edits!=="object") return result;
+    const r=JSON.parse(JSON.stringify(result));
+    r.staffEdited=true;
+    if(r.plan&&Array.isArray(edits.phases)){
+      edits.phases.forEach((e,i)=>{
+        const p=r.plan.phases[i]; if(!p||!e) return;
+        if(Number.isInteger(e.weeks)&&e.weeks>0&&i<3) p.weeks=e.weeks;
+        if(typeof e.freq==="string"&&e.freq.trim()) p.freq=e.freq.trim().slice(0,30);
+        if(typeof e.perWeek==="number"&&e.perWeek>=0&&e.perWeek<=7) p.perWeek=e.perWeek;
+        if(typeof e.goal==="string"&&e.goal.trim()) p.goal=e.goal.trim().slice(0,100);
+        if(Array.isArray(e.treat)) p.treat=e.treat.map(t=>String(t).trim()).filter(Boolean).slice(0,10);
+      });
+      r.plan.totalWeeks=r.plan.phases.slice(0,3).reduce((t,p)=>t+p.weeks,0);
+      r.plan.months=Math.max(1,Math.ceil(r.plan.totalWeeks/4.345));
+      r.plan.visits=Math.round(r.plan.phases.slice(0,3).reduce((t,p)=>t+p.weeks*p.perWeek,0));
+      r.reevaluations=reevaluations(r.plan);
+    }
+    if(Array.isArray(edits.treatments)) r.treatments=edits.treatments.map(t=>String(t).trim()).filter(Boolean).slice(0,10);
+    const P=normalizePricing(pricing);
+    if(typeof edits.recommended==="string"&&r.status!=="refer"){
+      const id=edits.recommended;
+      const opt=PLAN_OPTIONS.find(o=>o.id===id);
+      if(opt&&P[id]!=null){
+        const visits=r.plan?expectedVisits(r.plan,opt.months):null;
+        r.recommended={...opt,total:P[id],monthly:Math.round(P[id]/opt.months),visits,perVisitEquivalent:visits?Math.round(P[id]/visits):null,available:true};
+        r.status="ok";
+      }else if(id===PER_VISIT.id){ r.recommended={...PER_VISIT,total:P.perVisit,available:P.perVisit!=null}; r.status="ok"; }
+      else if(id===HOLD.id){ r.recommended={...HOLD}; r.status="hold"; }
+    }
+    if(typeof edits.reason==="string"&&edits.reason.trim()) r.staffReason=edits.reason.trim().slice(0,600);
+    if(typeof edits.reevaluation==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(edits.reevaluation)) r.reevaluationDate=edits.reevaluation;
+    if(typeof edits.note==="string"&&edits.note.trim()) r.staffNote=edits.note.trim().slice(0,600);
+    if(r.plan){
+      const months=(PLAN_OPTIONS.find(o=>o.id===(r.recommended||{}).id)||{}).months||0;
+      r.roadmap=roadmap(r.plan,months);
+    }
+    return r;
+  }
+
+  // 生成AIに渡す内容（個人を特定する情報は入れない。判定そのものは渡すだけで変えさせない）
+  function aiPayload(result){
+    if(!result||result.status==="incomplete") return null;
+    return {
+      status:result.status,region:result.regionLabel,pain:result.pain,goal:result.goal,typeLabel:result.typeLabel||null,
+      issues:result.issues||[],summary:(result.summary||[]).filter(s=>!["redflags"].includes(s.id)).map(s=>`${s.label}：${s.value}`),
+      improvementMonths:result.plan?result.plan.months:null,
+      phases:result.plan?result.plan.phases.map(p=>({name:p.name,weeks:p.weeks,freq:p.freq,goal:p.goal})):[],
+      recommended:result.recommended?{label:result.recommended.label,total:result.recommended.total??null,monthly:result.recommended.monthly??null}:null,
+      ruleReasons:result.reasons||[],
+    };
+  }
+  // ルールで作る説明文（AIを使わないとき・AIが使えないときに出す）
+  function templateExplanation(result){
+    if(!result||result.status==="incomplete") return "";
+    if(result.status==="refer") return result.message;
+    const p=result.plan;
+    const head=`${result.regionLabel}の${result.typeLabel?"「"+result.typeLabel+"」":"症状"}について、改善の目安は約${p.months}ヶ月（${p.totalWeeks}週・${p.visits}回ほど）です。`;
+    const first=`まず${p.phases[0].weeks}週間は${p.phases[0].freq}で「${p.phases[0].goal}」ことを目指し、その後は${p.phases[1].freq}、${p.phases[2].freq}と少しずつ間隔をあけていきます。`;
+    const tail=result.status==="hold"?"料金プランは、施術者が確認してから一緒に決めましょう。":`お支払い方法は「${result.recommended.label}」をおすすめしますが、ご都合に合わせて選べます。`;
+    return head+first+tail;
+  }
+
+  const api={RULES_VERSION,RULES,DEFAULT_PRICING,PLAN_OPTIONS,REGIONS,RED_FLAGS,TYPE_OPTIONS,QUESTIONS,TYPE_PLAN,PHASE_INFO,NONE,
+    normalizePricing,toYen,questionById,optionsOf,resolve,computePath,nextQuestion,questionAfter,questionBefore,isComplete,pruneAnswers,answer,progress,labelFor,shortLabel,
+    toSymptomFactors,decideType,holdReasons,improvementPlan,expectedVisits,passRecommendation,roadmap,reevaluations,painLabel,freqLabel,
+    evaluate,applyStaffEdits,aiPayload,templateExplanation,fmt};
+  root.FreepassLogic=api;
+  if(typeof module!=="undefined"&&module.exports) module.exports=api;
+})(typeof window!=="undefined"?window:globalThis);

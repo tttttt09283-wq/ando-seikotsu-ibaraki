@@ -1,0 +1,243 @@
+// スマートフォン表示テスト（事前アンケート survey.html）
+// 実行：node test/e2e/survey-mobile.mjs [スクリーンショットの保存先]
+// ・Playwright（Chromium）でスマホの画面サイズを再現し、タップで最後まで答えて結果画面を確かめる
+// ・Supabase と /api/freepass-explain は通信をまねる（本番のデータには触れない）
+// ・npm test（node --test test/*.test.js）には含めない（ブラウザが必要なため）
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { join, extname, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+
+const require = createRequire(import.meta.url);
+const { chromium, devices } = require("playwright");
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const SHOTS = process.argv[2] || null;
+
+const server = createServer(async (req, res) => {
+  const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  try {
+    const body = await readFile(join(ROOT, path === "/" ? "survey.html" : path));
+    res.writeHead(200, { "Content-Type": { ".html": "text/html; charset=utf-8", ".js": "text/javascript" }[extname(path)] || "application/octet-stream" });
+    res.end(body);
+  } catch { res.writeHead(404); res.end(); }
+});
+await new Promise((r) => server.listen(0, r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+
+const TOKEN = "a".repeat(64);
+let submitted = [];
+async function mock(page, { pricing = { m3: 38000, m6: 72600, m12: null, perVisit: null, aiExplain: false }, saved = null } = {}) {
+  await page.route("**/rest/v1/rpc/**", async (route) => {
+    const name = route.request().url().split("/rpc/")[1];
+    if (name === "public_freepass_config") return route.fulfill({ json: pricing });
+    if (name === "public_submit_patient_survey") { submitted.push(route.request().postDataJSON()); return route.fulfill({ json: { code: "TEST23", token: TOKEN } }); }
+    if (name === "public_patient_survey") return route.fulfill({ json: saved });
+    return route.fulfill({ status: 404, body: "" });
+  });
+  await page.route("**/api/freepass-explain", (route) =>
+    route.fulfill({ json: { reason: "くり返しを防ぐため、フリーパス 6ヶ月をおすすめします。", explanation: "最初は集中して通い、その後は間隔をあけていきます。ご自身で選べます。" } }));
+}
+
+// 1画面1問・横にはみ出さない・ボタンが大きい
+async function checkScreen(page, label) {
+  await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished.catch(() => null)))); // 切り替えのアニメーションが終わってから測る
+  const m = await page.evaluate(() => {
+    const qs = document.querySelectorAll("#stage h1.q");
+    const btns = [...document.querySelectorAll("#stage button.opt, #stage .pain button")].map((b) => b.getBoundingClientRect());
+    return {
+      questions: qs.length,
+      scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth,
+      minH: btns.length ? Math.min(...btns.map((r) => r.height)) : null,
+      minW: btns.length ? Math.min(...btns.map((r) => r.width)) : null,
+      overflowRight: btns.some((r) => r.right > window.innerWidth + 0.5 || r.left < -0.5),
+      nextButtons: [...document.querySelectorAll("#stage button")].filter((b) => /^次へ$/.test(b.textContent.trim())).length,
+    };
+  });
+  assert.equal(m.questions, 1, `${label}：質問は1画面に1つ`);
+  assert.ok(m.scrollW <= m.innerW, `${label}：横にはみ出さない（${m.scrollW} > ${m.innerW}）`);
+  if (m.minH != null) {
+    assert.ok(m.minH >= 44 && m.minW >= 44, `${label}：ボタンが小さい（${m.minW}×${m.minH}）`);
+    assert.ok(!m.overflowRight, `${label}：ボタンが画面の外`);
+  }
+  assert.equal(m.nextButtons, 0, `${label}：「次へ」ボタンは出さない`);
+}
+async function tap(page, text) {
+  await page.locator("#stage button", { hasText: text }).first().click();
+  await page.waitForTimeout(260); // 選んだ表示→次の質問へ
+}
+async function title(page) { return (await page.locator("#stage h1.q").textContent()).trim(); }
+async function bar(page) { return parseFloat(await page.locator("#bar").evaluate((e) => e.style.width)); }
+
+const results = [];
+async function scenario(name, fn) {
+  try { await fn(); results.push(["✓", name]); } catch (e) { results.push(["✗", name, e.message]); }
+}
+
+const browser = await chromium.launch();
+const DEVICES = [
+  ["iPhone SE", devices["iPhone SE"]],
+  ["iPhone 14", devices["iPhone 14"]],
+  ["Pixel 7", devices["Pixel 7"]],
+  ["幅320px", { viewport: { width: 320, height: 640 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }],
+];
+
+for (const [dname, dev] of DEVICES) {
+  await scenario(`${dname}：腰・慢性・再発予防 → 6ヶ月（回答の修正で分岐が変わる）`, async () => {
+    const ctx = await browser.newContext({ ...dev, locale: "ja-JP" });
+    const page = await ctx.newPage();
+    await mock(page);
+    submitted = [];
+    await page.goto(BASE + "/survey.html");
+    await page.locator("#start").click();
+    await checkScreen(page, "部位");
+    assert.equal(await title(page), "いちばん気になるところは？");
+    if (SHOTS && dname === "iPhone 14") await page.screenshot({ path: `${SHOTS}/1-question-region.png` });
+    await tap(page, "腰");
+    await checkScreen(page, "危険なサイン");
+    await tap(page, "どれも当てはまらない");
+    const b1 = await bar(page);
+    await tap(page, "40〜50代");
+    // 痛み 0〜10
+    await checkScreen(page, "痛み");
+    assert.equal(await page.locator("#stage .pain button").count(), 11);
+    if (SHOTS && dname === "iPhone 14") await page.screenshot({ path: `${SHOTS}/2-question-pain.png` });
+    await page.locator("#stage .pain button", { hasText: /^6$/ }).click(); await page.waitForTimeout(260);
+    assert.match(await title(page), /腰の、どんな症状/);
+    // 戻る → 痛みの回答が選ばれたまま
+    await page.locator("#back").click(); await page.waitForTimeout(100);
+    assert.equal(await page.locator('#stage .pain button[aria-pressed="true"]').textContent(), "6");
+    await page.locator("#stage .pain button", { hasText: /^6$/ }).click(); await page.waitForTimeout(260);
+    // 脚のしびれ → 片側・両側の質問が出る
+    await tap(page, "お尻〜脚にしびれ");
+    assert.match(await title(page), /片側/);
+    // 戻って症状を変える → しびれの質問はスキップ
+    await page.locator("#back").click(); await page.waitForTimeout(100);
+    await tap(page, "前かがみ・動き始め");
+    assert.match(await title(page), /いつから/);
+    assert.ok((await bar(page)) > b1, "進捗が増える");
+    await tap(page, "半年以上");
+    await tap(page, "思い当たらない");
+    await tap(page, "数ヶ月に1回");
+    await tap(page, "家事・仕事が少しつらい");
+    await tap(page, "くり返さない体に");
+    if (SHOTS && dname === "iPhone 14") await page.screenshot({ path: `${SHOTS}/3-question-freq.png` });
+    await tap(page, "週2回");
+    await tap(page, "定額の通い放題");
+    // 結果
+    await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
+    await page.locator(".code", { hasText: "TEST23" }).waitFor();
+    const heads = await page.locator("#stage .card h2").allTextContents();
+    for (const h of ["身体チェック結果", "現在の痛みレベル", "身体の課題", "改善目標", "推奨施術候補", "改善計画期間", "通院頻度", "おすすめのお支払い方法", "提案理由", "通い方を比べる", "月別治療ロードマップ", "再評価の時期"]) {
+      assert.ok(heads.some((x) => x.includes(h)), `結果に「${h}」`);
+    }
+    for (const ph of ["初期", "改善期", "安定期", "メンテナンス期"]) assert.ok(await page.locator(".ph .t", { hasText: ph }).count() > 0, ph);
+    assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 6ヶ月");
+    assert.ok((await page.locator(".rec .price").textContent()).includes("¥72,600"));
+    assert.ok((await page.locator(".rec .price").textContent()).includes("¥12,100"));
+    const href = await page.locator("#linebook").getAttribute("href");
+    assert.ok(href.startsWith("https://liff.line.me/") && href.includes("sv=TEST23") && href.includes("src=survey"), href);
+    const sw = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    assert.ok(sw[0] <= sw[1], `結果画面が横にはみ出さない ${sw}`);
+    assert.equal(submitted.length, 1);
+    assert.ok(!JSON.stringify(submitted[0]).includes("token"), "送る内容に鍵は含めない");
+    if (SHOTS && dname === "iPhone 14") await page.screenshot({ path: `${SHOTS}/4-result-full.png`, fullPage: true });
+    // 結果から「修正」：部位を膝に変える → 膝の質問だけ答えて結果へ戻る
+    await page.locator('#stage .edit[data-q="region"]').click(); await page.waitForTimeout(100);
+    await tap(page, "膝");
+    assert.match(await title(page), /膝の、どんな症状/);
+    await tap(page, "階段・立ち上がり");
+    assert.match(await title(page), /体重/);
+    await tap(page, "問題なくかけられる");
+    await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
+    assert.ok((await page.locator(".kv").textContent()).includes("膝"));
+    await page.locator(".code", { hasText: "TEST23" }).waitFor();
+    assert.equal(submitted.length, 2, "回答を変えたら保存し直す");
+    await ctx.close();
+  });
+}
+
+await scenario("iPhone 14：危険なサイン → 受診のご案内（フリーパスを出さない）", async () => {
+  const ctx = await browser.newContext({ ...devices["iPhone 14"], locale: "ja-JP" });
+  const page = await ctx.newPage(); await mock(page);
+  await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
+  await tap(page, "腰");
+  await page.locator("#stage button.opt", { hasText: "尿や便" }).click(); await page.waitForTimeout(50);
+  // 複数選択のときだけ「選んだ内容で次へ」
+  await page.locator("#multigo").click(); await page.waitForTimeout(260);
+  await page.locator(".alert h2").waitFor();
+  assert.ok((await page.locator(".alert").textContent()).includes("医療機関"));
+  assert.equal(await page.locator(".rec").count(), 0);
+  assert.equal(await page.locator("#linebook").count(), 0);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/5-result-refer.png`, fullPage: true });
+  await ctx.close();
+});
+
+await scenario("iPhone 14：交通事故 → 判定保留", async () => {
+  const ctx = await browser.newContext({ ...devices["iPhone 14"], locale: "ja-JP" });
+  const page = await ctx.newPage(); await mock(page);
+  await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
+  for (const t of ["首・肩", "どれも当てはまらない", "20〜30代"]) await tap(page, t);
+  await page.locator("#stage .pain button", { hasText: /^4$/ }).click(); await page.waitForTimeout(260);
+  for (const t of ["首を動かす", "2〜5時間", "1週間以内", "交通事故", "受診した", "仕事・家事に支障"]) await tap(page, t);
+  await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
+  assert.equal((await page.locator(".rec .name").textContent()).trim(), "判定保留");
+  assert.ok((await page.locator(".rec").textContent()).includes("自賠責"));
+  await ctx.close();
+});
+
+await scenario("iPhone SE：AIの説明文（管理画面で ON）と都度払いの希望", async () => {
+  const ctx = await browser.newContext({ ...devices["iPhone SE"], locale: "ja-JP" });
+  const page = await ctx.newPage(); await mock(page, { pricing: { m3: 38000, m6: 72600, m12: 132000, perVisit: 5500, aiExplain: true } });
+  await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
+  for (const t of ["腰", "どれも当てはまらない", "40〜50代"]) await tap(page, t);
+  await page.locator("#stage .pain button", { hasText: /^5$/ }).click(); await page.waitForTimeout(260);
+  for (const t of ["前かがみ", "1ヶ月以内", "思い当たらない", "今回がはじめて", "家事・仕事が少しつらい", "まず痛みをとりたい", "週2回", "1回ずつ払いたい"]) await tap(page, t);
+  await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
+  assert.equal((await page.locator(".rec .name").textContent()).trim(), "都度払い");
+  await page.locator(".ai small", { hasText: "AIが作成" }).waitFor();
+  assert.ok((await page.locator(".cmp").textContent()).includes("（参考）"));
+  await ctx.close();
+});
+
+await scenario("iPhone 14：施術者が変更した結果を患者様が見る（?t=）", async () => {
+  const ctx = await browser.newContext({ ...devices["iPhone 14"], locale: "ja-JP" });
+  const page = await ctx.newPage();
+  // 実際に判定を作ってから保存された形にする
+  const tmp = await browser.newPage(); await tmp.goto(BASE + "/survey.html");
+  const saved = await tmp.evaluate(() => {
+    const F = window.FreepassLogic; let a = {};
+    const picks = { region: "knee", redflags: [], age: "60s", pain: 7, symptom: "stairs", weight_bear: "pain", onset: "1y", cause: "none", recur: "always", life: "high", goal: "daily", freq: "2", contract: "undecided" };
+    let q; while ((q = F.nextQuestion(a))) a = F.answer(a, q, picks[q]);
+    const r = F.evaluate(a); delete r.answers;
+    return { code: "TEST23", answers: a, result: r, staff_plan: { phases: [{ weeks: 3, freq: "週3回", perWeek: 3 }], recommended: "m3", reason: "まず3ヶ月で集中して、再評価で見直します", reevaluation: "2026-12-22", note: "膝のストレッチを毎日" }, staff_updated_at: "2026-12-05T10:00:00Z" };
+  });
+  await tmp.close();
+  await mock(page, { saved });
+  await page.goto(BASE + "/survey.html?t=" + TOKEN);
+  await page.locator(".staff", { hasText: "施術者が初回の評価" }).waitFor();
+  assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 3ヶ月");
+  assert.ok((await page.locator(".rec").textContent()).includes("まず3ヶ月で集中して"));
+  assert.ok((await page.locator("#stage").textContent()).includes("次回の再評価：2026-12-22"));
+  assert.ok((await page.locator(".ph .t", { hasText: "初期" }).textContent()).includes("3週・週3回"));
+  assert.equal(await page.locator("#stage .edit").count(), 0, "保存済みの結果では回答の修正ボタンを出さない");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/6-result-staff-edited.png`, fullPage: true });
+  await ctx.close();
+});
+
+await scenario("動きを減らす設定（prefers-reduced-motion）でも動く", async () => {
+  const ctx = await browser.newContext({ ...devices["Pixel 7"], reducedMotion: "reduce" });
+  const page = await ctx.newPage(); await mock(page);
+  await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
+  await tap(page, "膝");
+  assert.equal(await title(page), "当てはまるものはありますか？");
+  await ctx.close();
+});
+
+await browser.close();
+server.close();
+for (const r of results) console.log(r.join(" "));
+const failed = results.filter((r) => r[0] === "✗").length;
+console.log(`\n${results.length - failed} / ${results.length} 合格`);
+process.exit(failed ? 1 : 0);

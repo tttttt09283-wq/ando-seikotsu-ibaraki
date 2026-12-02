@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>事前アンケート・フリーパス判定（スタッフ用）｜あんど整骨院</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+  :root{--navy:#1e3a5f;--ink:#1e293b;--sub:#64748b;--line:#e2e8f0;--bg:#eef2f7;--red:#b91c1c;--green:#047857}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.6}
+  header{background:linear-gradient(135deg,#0f2744,#1e4d8c);color:#fff;padding:14px 16px}
+  header h1{margin:0;font-size:18px} header p{margin:2px 0 0;font-size:12.5px;opacity:.85}
+  main{max-width:1100px;margin:0 auto;padding:14px 16px 40px;display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:14px;align-items:start}
+  @media (max-width:860px){main{grid-template-columns:1fr}}
+  .card{background:#fff;border-radius:12px;border:1px solid #f1f5f9;box-shadow:0 1px 4px rgba(0,0,0,.06);padding:14px 16px;margin-bottom:14px}
+  h2{font-size:15px;margin:0 0 10px;color:var(--navy)} h3{font-size:14px;margin:12px 0 6px;color:var(--navy)}
+  label.f{display:grid;grid-template-columns:120px 1fr;gap:8px;align-items:center;font-size:13.5px;font-weight:700;margin-bottom:8px}
+  input[type=text],input[type=number],input[type=date],select,textarea{width:100%;padding:8px 10px;border:1.5px solid var(--line);border-radius:8px;font-size:14px;font-family:inherit;background:#fff}
+  textarea{min-height:70px}
+  .btn{border:none;border-radius:8px;padding:9px 16px;font-weight:800;font-size:13.5px;cursor:pointer;font-family:inherit;background:var(--navy);color:#fff}
+  .btn.s{background:#fff;color:#334155;border:1.5px solid var(--line)} .btn:disabled{background:#cbd5e1;cursor:default}
+  .msg{font-size:12.5px;font-weight:700;margin-left:8px} .msg.ok{color:var(--green)} .msg.ng{color:var(--red)}
+  .muted{font-size:12px;color:var(--sub)}
+  .rules{font-size:12.5px;padding-left:18px;margin:6px 0}
+  .list{max-height:520px;overflow:auto}
+  .row{display:grid;grid-template-columns:70px 1fr auto;gap:8px;padding:8px 6px;border-bottom:1px solid #f1f5f9;cursor:pointer;font-size:13px;align-items:center}
+  .row:hover,.row.sel{background:#eff6ff}
+  .code{font-family:ui-monospace,Menlo,monospace;font-weight:900;letter-spacing:1px;color:var(--navy)}
+  .badge{font-size:11px;font-weight:800;border-radius:10px;padding:1px 8px;white-space:nowrap}
+  .b-ok{background:#dbeafe;color:#1e40af}.b-hold{background:#fef3c7;color:#92400e}.b-refer{background:#fee2e2;color:var(--red)}.b-edit{background:#d1fae5;color:var(--green)}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px} .kv dt{color:var(--sub);font-weight:700} .kv dd{margin:0;font-weight:700}
+  .ph{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+  .ph .g{display:grid;grid-template-columns:90px 1fr;gap:6px;align-items:center;font-size:12.5px;font-weight:700;margin-top:4px}
+  .alert{background:#fef2f2;border:1.5px solid #fecaca;color:#7f1d1d;border-radius:10px;padding:10px 12px;font-size:13.5px}
+  .login{max-width:360px;margin:40px auto}
+  .url{font-size:12px;word-break:break-all;background:#f8fafc;border-radius:6px;padding:6px 8px}
+</style>
+</head>
+<body>
+<header><h1>📝 事前アンケート・フリーパス判定（スタッフ用）</h1><p>料金の設定、患者様の回答の確認、初回評価のあとの計画の変更ができます。判定は院内で承認したルール（freepass-logic.js）で行います。</p></header>
+<div id="root"><div class="card login">読み込み中…</div></div>
+<script src="/symptom-logic.js"></script>
+<script src="/freepass-logic.js"></script>
+<script>
+(function(){
+  const F=window.FreepassLogic;
+  const SUPABASE_URL="https://dctlirxcwitcupaewiyt.supabase.co";
+  const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjdGxpcnhjd2l0Y3VwYWV3aXl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzOTI1NTgsImV4cCI6MjA5Nzk2ODU1OH0.ym1WINmz3W7T2HWvtzWkQcKs96RB5JU1JZL7EiMz704";
+  const sbc=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{storage:window.sessionStorage,persistSession:true,autoRefreshToken:true}});
+  const $=id=>document.getElementById(id);
+  const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const st={pricing:F.normalizePricing(null),rows:[],sel:null,edits:null};
+
+  async function token(){ const {data:{session}}=await sbc.auth.getSession(); if(!session) throw new Error("ログインが切れています。ログインし直してください"); return session.access_token; }
+  async function api(path,opt){
+    const t=await token();
+    const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{...(opt||{}),headers:{apikey:SUPABASE_ANON_KEY,Authorization:"Bearer "+t,"Content-Type":"application/json",...((opt||{}).headers||{})}});
+    if(!r.ok){ const tx=await r.text(); throw new Error(r.status+" "+tx.slice(0,200)); }
+    const tx=await r.text(); return tx?JSON.parse(tx):null;
+  }
+
+  async function start(){
+    const {data:{session}}=await sbc.auth.getSession();
+    if(!session) return renderLogin();
+    renderMain();
+    await Promise.all([loadPricing(),loadRows()]);
+  }
+  function renderLogin(){
+    $("root").innerHTML='<div class="card login"><h2>スタッフ ログイン</h2><label class="f">メール<input type="text" id="em" autocomplete="username"></label><label class="f">パスワード<input type="password" id="pw" autocomplete="current-password" style="width:100%;padding:8px 10px;border:1.5px solid #e2e8f0;border-radius:8px"></label><button class="btn" id="li">ログイン</button><span class="msg ng" id="lm"></span><p class="muted">予約管理システムと同じアカウントです。</p></div>';
+    $("li").onclick=async()=>{ const {error}=await sbc.auth.signInWithPassword({email:$("em").value.trim(),password:$("pw").value}); if(error) $("lm").textContent="ログインできませんでした"; else start(); };
+  }
+  function renderMain(){
+    $("root").innerHTML='<main><section><div class="card" id="pricing"></div><div class="card"><h2>回答の一覧</h2><div style="display:flex;gap:6px;margin-bottom:8px"><input type="text" id="q" placeholder="受付番号で探す（例 AB12CD）"><button class="btn s" id="reload">更新</button></div><div class="list" id="rows"><div class="muted">読み込み中…</div></div></div></section><section><div class="card" id="detail"><div class="muted">左の一覧から回答を選んでください。</div></div></section></main>';
+    $("reload").onclick=loadRows; $("q").oninput=renderRows;
+  }
+
+  // ---------- 料金 ----------
+  async function loadPricing(){
+    try{ const r=await api("app_settings?key=eq.freepass_pricing&select=value"); if(r&&r[0]) st.pricing=F.normalizePricing(JSON.parse(r[0].value)); }catch(e){}
+    renderPricing();
+  }
+  function renderPricing(){
+    const p=st.pricing; const v=x=>x==null?"":String(x);
+    $("pricing").innerHTML='<h2>💳 フリーパス料金</h2>'
+      +'<label class="f">3ヶ月<input type="text" inputmode="numeric" id="p_m3" value="'+v(p.m3)+'" placeholder="未設定"></label>'
+      +'<label class="f">6ヶ月<input type="text" inputmode="numeric" id="p_m6" value="'+v(p.m6)+'" placeholder="未設定"></label>'
+      +'<label class="f">12ヶ月<input type="text" inputmode="numeric" id="p_m12" value="'+v(p.m12)+'" placeholder="未設定（候補に出しません）"></label>'
+      +'<label class="f">都度払い（1回）<input type="text" inputmode="numeric" id="p_pv" value="'+v(p.perVisit)+'" placeholder="未設定（比較に使いません）"></label>'
+      +'<div class="muted" style="margin:-2px 0 8px">税込の金額（円）。空にすると「未設定」になり、患者様の画面ではそのプランを候補に出しません。</div>'
+      +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;font-weight:700;margin:6px 0"><input type="checkbox" id="p_ai" '+(p.aiExplain?'checked':'')+' style="margin-top:4px"> 生成AI（Claude）で提案理由・説明文を作る<br><span class="muted" style="font-weight:600">判定はルールのまま。氏名・電話番号は送りません（部位・痛み・期間などの回答と判定だけ）。OFF のときはルールの文章を出します。</span></label>'
+      +'<h3>院内で承認した判定ルール（'+esc(F.RULES_VERSION)+'）</h3><ol class="rules">'+F.RULES.map(r=>'<li>'+esc(r)+'</li>').join("")+'</ol>'
+      +'<label class="f">承認した人<input type="text" id="p_by" value="'+esc(p.rulesApprovedBy)+'"></label><label class="f">承認日<input type="date" id="p_at" value="'+esc(p.rulesApprovedAt)+'"></label>'
+      +'<button class="btn" id="psave">保存</button><span class="msg" id="pmsg"></span>';
+    $("psave").onclick=savePricing;
+  }
+  async function savePricing(){
+    const raw={m3:$("p_m3").value,m6:$("p_m6").value,m12:$("p_m12").value,perVisit:$("p_pv").value};
+    for(const [k,x] of Object.entries(raw)){ if(String(x).trim()!==""&&F.toYen(x)==null){ $("pmsg").className="msg ng"; $("pmsg").textContent="金額は数字で入れてください（"+k+"）"; return; } }
+    const p=F.normalizePricing({...raw,aiExplain:$("p_ai").checked,rulesApprovedBy:$("p_by").value.trim(),rulesApprovedAt:$("p_at").value});
+    try{
+      await api("app_settings?on_conflict=key",{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},body:JSON.stringify({key:"freepass_pricing",value:JSON.stringify(p),updated_at:new Date().toISOString()})});
+      st.pricing=p; renderPricing(); $("pmsg").className="msg ok"; $("pmsg").textContent="✓ 保存しました（患者様の画面にすぐ反映されます）"; if(st.sel) renderDetail();
+    }catch(e){ $("pmsg").className="msg ng"; $("pmsg").textContent="⚠ 保存できませんでした："+e.message; }
+  }
+
+  // ---------- 回答 ----------
+  async function loadRows(){
+    try{ st.rows=await api("patient_surveys?select=id,code,token,created_at,answers,result,status,recommended,staff_plan,staff_name,staff_updated_at&order=created_at.desc&limit=100")||[]; }
+    catch(e){ $("rows").innerHTML='<div class="alert">読み込めませんでした：'+esc(e.message)+'<br>sql/2026-12-01_patient_surveys.sql が適用済みか確認してください。</div>'; return; }
+    renderRows();
+  }
+  const STATUS={ok:["判定済み","b-ok"],hold:["判定保留","b-hold"],refer:["受診案内","b-refer"]};
+  function renderRows(){
+    const q=($("q").value||"").trim().toUpperCase();
+    const rows=st.rows.filter(r=>!q||r.code.includes(q));
+    $("rows").innerHTML=rows.length?rows.map(r=>{ const s=STATUS[r.status]||[r.status||"—",""];
+      return '<div class="row'+(st.sel&&st.sel.id===r.id?' sel':'')+'" data-id="'+r.id+'"><span class="code">'+esc(r.code)+'</span><span>'+esc(String(r.created_at).slice(5,16).replace("T"," "))+'　'+esc((r.result||{}).regionLabel||"")+'<br><span class="muted">'+esc(((r.result||{}).recommended||{}).label||"")+'</span></span><span>'+(r.staff_plan?'<span class="badge b-edit">変更済み</span> ':'')+'<span class="badge '+s[1]+'">'+esc(s[0])+'</span></span></div>'; }).join("")
+      :'<div class="muted">まだありません</div>';
+    document.querySelectorAll("#rows .row").forEach(el=>el.onclick=()=>{ st.sel=st.rows.find(r=>String(r.id)===el.getAttribute("data-id")); st.edits=JSON.parse(JSON.stringify(st.sel.staff_plan||{})); renderRows(); renderDetail(); });
+  }
+  function baseResult(r){ return {...r.result,answers:r.answers}; }
+  function renderDetail(){
+    const r=st.sel; if(!r) return;
+    const base=baseResult(r); const view=F.applyStaffEdits(base,st.edits,st.pricing);
+    const e=st.edits; e.phases=e.phases||[];
+    let h='<h2>受付番号 <span class="code">'+esc(r.code)+'</span>　<span class="muted">'+esc(String(r.created_at).slice(0,16).replace("T"," "))+'・ルール '+esc(base.rulesVersion||"")+'</span></h2>';
+    if(base.status==="refer") h+='<div class="alert">⚠ 危険なサイン：'+(base.redFlags||[]).map(esc).join("・")+'<br>患者様には医療機関の受診をご案内しています（フリーパスは提案していません）。</div>';
+    h+='<h3>回答</h3><dl class="kv">'+(base.summary||[]).map(s=>'<dt>'+esc(s.label)+'</dt><dd>'+esc(s.value)+'</dd>').join("")+'</dl>';
+    if(base.staffCandidate) h+='<h3>症状チェッカーの参考（患者様には出していません）</h3><div style="font-size:13px"><b>'+esc(base.staffCandidate.name)+'</b>（可能性 '+esc(base.staffCandidate.level)+'）<br>検査：'+(base.staffCandidate.tests||[]).map(esc).join("／")+'<br>方向性：'+esc(base.staffCandidate.care||"")+'</div>';
+    if(base.status!=="refer"&&base.plan){
+      h+='<h3>ルールの判定</h3><div style="font-size:13px">'+esc(base.typeLabel)+'・改善 約'+base.plan.months+'ヶ月（'+base.plan.totalWeeks+'週）・おすすめ <b>'+esc((base.recommended||{}).label)+'</b><ul style="margin:4px 0;padding-left:18px">'+(base.reasons||[]).map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul></div>';
+      h+='<h3>初回評価のあとの変更（4つの時期）</h3>';
+      view.plan.phases.forEach((p,i)=>{ const pe=e.phases[i]||{};
+        h+='<div class="ph"><b>'+esc(p.name)+'</b>'
+          +(i<3?'<div class="g">期間（週）<input type="number" min="1" max="52" data-ph="'+i+'" data-k="weeks" value="'+esc(pe.weeks!=null?pe.weeks:p.weeks)+'"></div>':'')
+          +'<div class="g">通院頻度<input type="text" data-ph="'+i+'" data-k="freq" value="'+esc(pe.freq!=null?pe.freq:p.freq)+'"></div>'
+          +'<div class="g">週あたり回数<input type="number" step="0.25" min="0" max="7" data-ph="'+i+'" data-k="perWeek" value="'+esc(pe.perWeek!=null?pe.perWeek:p.perWeek)+'"></div>'
+          +'<div class="g">目標<input type="text" data-ph="'+i+'" data-k="goal" value="'+esc(pe.goal!=null?pe.goal:p.goal)+'"></div>'
+          +'<div class="g">施術（／区切り）<input type="text" data-ph="'+i+'" data-k="treat" value="'+esc((pe.treat||p.treat).join("／"))+'"></div></div>';
+      });
+      const opts=[["","ルールのまま（"+((base.recommended||{}).label||"")+"）"],["m3","フリーパス 3ヶ月"],["m6","フリーパス 6ヶ月"],["m12","フリーパス 12ヶ月"],["per_visit","都度払い"],["hold","判定保留"]];
+      h+='<label class="f">おすすめ<select id="e_rec">'+opts.map(o=>'<option value="'+o[0]+'"'+((e.recommended||"")===o[0]?' selected':'')+(o[0]&&o[0].startsWith("m")&&st.pricing[o[0]]==null?' disabled':'')+'>'+esc(o[1])+(o[0]&&o[0].startsWith("m")&&st.pricing[o[0]]==null?'（料金未設定）':'')+'</option>').join("")+'</select></label>'
+        +'<label class="f">施術者からの提案理由<textarea id="e_reason" placeholder="患者様の画面に「施術者より」として出ます">'+esc(e.reason||"")+'</textarea></label>'
+        +'<label class="f">次回の再評価日<input type="date" id="e_reeval" value="'+esc(e.reevaluation||"")+'"></label>'
+        +'<label class="f">患者様へのメモ<textarea id="e_note">'+esc(e.note||"")+'</textarea></label>'
+        +'<label class="f">担当<input type="text" id="e_staff" value="'+esc(r.staff_name||"")+'"></label>'
+        +'<div><button class="btn" id="esave">変更を保存</button> <button class="btn s" id="ereset">ルールの判定に戻す</button><span class="msg" id="emsg"></span></div>'
+        +'<h3>変更後（患者様に出る内容）</h3><div style="font-size:13px">改善計画 約'+view.plan.months+'ヶ月（'+view.plan.totalWeeks+'週・'+view.plan.visits+'回）・おすすめ <b>'+esc((view.recommended||{}).label)+'</b>'+(view.recommended&&view.recommended.total?'（'+'¥'+F.fmt(view.recommended.total)+(view.recommended.monthly?'・月額 ¥'+F.fmt(view.recommended.monthly):'')+'）':'')
+        +'<br>ロードマップ：'+view.roadmap.map(m=>m.month+'月目 '+m.phase).join("／")+'<br>再評価：'+view.reevaluations.map(x=>x.label).join("／")+'</div>';
+    }
+    h+='<h3>患者様の結果ページ</h3><div class="url" id="purl">'+esc(location.origin+"/survey.html?t="+r.token)+'</div><button class="btn s" id="copy" style="margin-top:6px">URLをコピー（LINEで送る用）</button><span class="msg" id="cmsg"></span>';
+    $("detail").innerHTML=h;
+    document.querySelectorAll("#detail [data-ph]").forEach(inp=>inp.onchange=()=>{
+      const i=+inp.getAttribute("data-ph"), k=inp.getAttribute("data-k"); e.phases[i]=e.phases[i]||{};
+      let v=inp.value;
+      if(k==="weeks") v=parseInt(v,10); else if(k==="perWeek") v=parseFloat(v); else if(k==="treat") v=v.split(/[／\/]/).map(s=>s.trim()).filter(Boolean);
+      e.phases[i][k]=v; renderDetail();
+    });
+    if($("e_rec")) $("e_rec").onchange=()=>{ const v=$("e_rec").value; if(v) e.recommended=v; else delete e.recommended; renderDetail(); };
+    ["reason","reeval","note"].forEach(k=>{ const el=$("e_"+k); if(el) el.oninput=()=>{ e[k==="reeval"?"reevaluation":k]=el.value; }; });
+    if($("esave")) $("esave").onclick=saveEdits;
+    if($("ereset")) $("ereset").onclick=()=>{ st.edits={}; renderDetail(); };
+    $("copy").onclick=()=>{ (navigator.clipboard?navigator.clipboard.writeText($("purl").textContent):Promise.reject()).then(()=>{ $("cmsg").className="msg ok"; $("cmsg").textContent="✓ コピーしました"; }).catch(()=>{ $("cmsg").className="msg ng"; $("cmsg").textContent="コピーできませんでした"; }); };
+  }
+  async function saveEdits(){
+    const r=st.sel; const e=st.edits;
+    const clean=JSON.parse(JSON.stringify(e)); if(clean.phases&&!clean.phases.some(Boolean)) delete clean.phases;
+    const empty=!Object.keys(clean).length;
+    try{
+      const body={staff_plan:empty?null:clean,staff_name:($("e_staff").value||"").trim()||null,staff_updated_at:empty?null:new Date().toISOString()};
+      await api("patient_surveys?id=eq."+r.id,{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify(body)});
+      Object.assign(r,body); renderRows(); renderDetail(); $("emsg").className="msg ok"; $("emsg").textContent="✓ 保存しました（患者様の結果ページに反映されます）";
+    }catch(err){ $("emsg").className="msg ng"; $("emsg").textContent="⚠ 保存できませんでした："+err.message; }
+  }
+  start();
+})();
+</script>
+</body>
+</html>
