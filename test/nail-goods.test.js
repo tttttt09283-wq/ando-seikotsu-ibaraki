@@ -120,12 +120,12 @@ test("昨対比・費用対効果は数字が入っている月だけで計算�
 
 test("以前の保存データ（門真だけ）をセンター別に直す", () => {
   const list = NG.migrateCenters({ center: "門真巻き爪センター", nail: { "2026-11": { total: 40, newCount: 5 }, "2026-01": { total: 1 } } });
-  assert.equal(list.length, 6);
+  assert.equal(list.length, 7);
   const kad = list.find((c) => c.id === "kadoma");
   assert.equal(kad.nail["2026-11"].total, 40); // 手で入れた月は残す
   assert.equal(kad.nail["2026-01"].total, 24); // 分析表の月は分析表の数字
   const kept = NG.migrateCenters({ centers: [{ id: "kadoma", name: "門真", nail: {} }] });
-  assert.equal(kept.length, 6);
+  assert.equal(kept.length, 7);
   assert.deepEqual(kept[0].nail, {});
 });
 
@@ -315,4 +315,13 @@ test("全センター合計の広告費/新規・仕入れ率は、その費用�
   assert.equal(all.metrics.adPerNew, 10000);  // 5万 ÷ 5人（20人は入れない）
   assert.equal(all.metrics.stockRate, 10);    // 2万 ÷ 20万
   assert.equal(all.metrics.salesPerCost, 200000 / 70000);
+});
+
+test("香里園を追加：保存済みのデータにも自動で加わり、スプレッドシートが登録されている", () => {
+  const k = NG.SEED_CENTERS.find((c) => c.id === "kourien");
+  assert.equal(k.name, "香里園巻き爪センター");
+  assert.equal(k.staff, "岩永");
+  assert.equal(NG.sheetIdOf(k.sheetUrl), "1H9TW11tr7JA785TrOi0yI_zsVJssDniuASM8uhL7-7E");
+  const list = NG.migrateCenters({ centers: [{ id: "kadoma", name: "門真", nail: {} }] });
+  assert.ok(list.some((c) => c.id === "kourien" && NG.sheetIdOf(c.sheetUrl)));
 });

@@ -1,6 +1,6 @@
 // 巻き爪 × 物販（インソール・室内サンダル）の数値管理ロジック
 // 画面（nail-goods.html）から切り離した純粋な関数。テストは test/nail-goods.test.js。
-// 各センターの巻き爪分析表（門真・茨木・津田・交野・枚方・枚方市駅前）の項目・指標をそのまま使う。
+// 各センターの巻き爪分析表（門真・茨木・津田・交野・枚方・枚方市駅前・香里園）の項目・指標をそのまま使う。
 (function(root){
   // ===== 巻き爪分析表の指標（分析表「打込み方」シートの◎指標数値／◎理想・優良者） =====
   // higher=true は高いほど良い、false は低いほど良い
@@ -128,6 +128,8 @@
       "2026-09":{days:26,"newCount":4,"web":2,"nobori":1,"inStore":1,"revisit":0,"total":9,"four":2,"second":2,"cont":5,"cured":0,"avgVisits":2.1,"sales":116000,"lastYearSales":67650,"inquiry":4,"drop":0,"adCost":50000},
       "2026-10":{days:26,"newCount":1,"inStore":1,"revisit":0,"total":10,"four":0,"cont":9,"cured":0,"avgVisits":1,"sales":126000,"lastYearSales":17600,"inquiry":2,"drop":1,"adCost":50000,"stockCost":70000},
     }},
+    // 香里園：2026年11月開始。分析表はGoogleスプレッドシート（11月は営業25日・問合せ1件で、まだ来院・売上なし）
+    {id:"kourien",name:"香里園巻き爪センター",staff:"岩永",source:"香里園巻き爪分析表（スプレッドシート）",sheetUrl:"https://docs.google.com/spreadsheets/d/1H9TW11tr7JA785TrOi0yI_zsVJssDniuASM8uhL7-7E/edit",nail:{}},
   ];
   // 以前の版との互換（門真の実績）
   const SEED_NAIL_2026=SEED_CENTERS[0].nail;
