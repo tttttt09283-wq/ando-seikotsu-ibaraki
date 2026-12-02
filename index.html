@@ -17955,13 +17955,22 @@ function AttendancePunchPanel({currentUser,isAdmin}){
   }
   function exportCSV(){
     const headers=["スタッフ","日付","出勤","退勤","休憩の時刻","休憩(時間)","実働(時間)","早朝の理由","休憩なしの理由"];
-    const sorted=[...monthRecords].sort((a,b)=>a.date.localeCompare(b.date)||(a.staff_id-b.staff_id));
-    const rows=sorted.map(r=>{
+    // 名前ごとにまとめる（スタッフ順→日付順）。人ごとの最後に合計の行、人の間に空の行
+    const sorted=[...monthRecords].sort((a,b)=>(a.staff_id-b.staff_id)||a.date.localeCompare(b.date)||String(a.clock_in||"").localeCompare(String(b.clock_in||"")));
+    const rows=[];
+    let cur=null, days=new Set(), brk=0, work=0;
+    const flush=()=>{ if(cur==null) return; const s=STAFF_ACCOUNTS.find(x=>x.id===cur)||{name:"不明"};
+      rows.push([`${s.name} 合計`,`出勤 ${days.size}日`,"","","",brk.toFixed(2),work.toFixed(2),"",""]); rows.push(["","","","","","","","",""]); };
+    sorted.forEach(r=>{
+      if(r.staff_id!==cur){ flush(); cur=r.staff_id; days=new Set(); brk=0; work=0; }
       const s=STAFF_ACCOUNTS.find(x=>x.id===r.staff_id)||{name:"不明"};
       const h=hoursOf(r);
       const breakTimes=breaksOf(r).map(b=>`${fmtTime(b.start)}〜${b.end?fmtTime(b.end):"休憩中"}`).join(" / ");
-      return[s.name,r.date,fmtTime(r.clock_in),fmtTime(r.clock_out),breakTimes,breakHoursOf(r).toFixed(2),h!=null?h.toFixed(2):"",r.early_reason||"",r.break_reason||""];
+      days.add(r.date); brk+=breakHoursOf(r); if(h!=null) work+=h;
+      rows.push([s.name,r.date,fmtTime(r.clock_in),fmtTime(r.clock_out),breakTimes,breakHoursOf(r).toFixed(2),h!=null?h.toFixed(2):"",r.early_reason||"",r.break_reason||""]);
     });
+    flush();
+    if(rows.length&&rows[rows.length-1].every(v=>v==="")) rows.pop();
     downloadCSV("勤怠記録_"+(rangeMode==="date"?fromD+"〜"+toD:(fromM===toM?fromM:fromM+"〜"+toM))+".csv",toCSV(rows,headers));
   }
 
