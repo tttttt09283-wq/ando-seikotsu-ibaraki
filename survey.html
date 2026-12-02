@@ -135,6 +135,15 @@
   const $=id=>document.getElementById(id);
   const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const yen=n=>n==null?"未設定":"¥"+F.fmt(n);
+  const DEMO=params.get("demo")==="1"; // デモ：回答を保存しない・AIを呼ばない・予約に進まない
+  const DEMO_CASES=[
+    {label:"肩：腕が上がらず夜うずく（40代女性）",a:{region:"neck_shoulder",redflags:[],age:"40s",sex:"female",pregnant:"no",pain:6,symptom:"arm",detail:["night","behind","armup"],desk:"lt2",onset:"3m",cause:"none",recur:"first",life:"high",goal:"daily",freq:"2",contract:"undecided"}},
+    {label:"腰：何年も続く重だるさ（40代男性）",a:{region:"low_back",redflags:[],age:"40s",sex:"male",pain:5,symptom:"sit",detail:["sit","morning"],onset:"1y",cause:"none",recur:"always",life:"some",goal:"prevent",freq:"2",contract:"pass"}},
+    {label:"膝：階段と立ち上がりがつらい（60代女性）",a:{region:"knee",redflags:[],age:"60s",sex:"female",pain:7,symptom:"stairs",detail:["stairs","start"],weight_bear:"pain",onset:"1y",cause:"none",recur:"always",life:"high",goal:"prevent",freq:"2",contract:"pass"}},
+    {label:"腰：歩くと脚がしびれる（判定保留の例）",a:{region:"low_back",redflags:[],age:"60s",sex:"male",pain:6,symptom:"leg",numb_side:"one",walk_rest:"yes",detail:["extend"],onset:"6m",cause:"none",recur:"months",life:"high",goal:"daily",freq:"1",contract:"undecided"}},
+    {label:"危険なサインがある例（受診のご案内）",a:{region:"low_back",redflags:["rf_bladder"]}},
+  ];
+  const pvYen=n=>n==null?"未設定":"¥"+F.fmt(n)+(st.pricing.perVisitFrom?"〜":"");
   const store={get(k,s){ try{ return JSON.parse((s?sessionStorage:localStorage).getItem(k)||"null"); }catch(e){ return null; } },
                set(k,v,s){ try{ (s?sessionStorage:localStorage).setItem(k,JSON.stringify(v)); }catch(e){} },
                del(k,s){ try{ (s?sessionStorage:localStorage).removeItem(k); }catch(e){} }};
@@ -150,7 +159,7 @@
   // ---------- 画面の切り替え ----------
   function show(html,dir){
     const stage=$("stage");
-    stage.innerHTML='<div class="screen'+(dir<0?' back-anim':'')+'">'+html+'</div>';
+    stage.innerHTML=(DEMO?'<div style="background:#fef3c7;color:#92400e;border-radius:10px;padding:6px 10px;font-size:12.5px;font-weight:800;margin-top:6px">🎬 デモ表示：回答は保存されません</div>':'')+'<div class="screen'+(dir<0?' back-anim':'')+'">'+html+'</div>';
     window.scrollTo(0,0);
   }
   function setTop(){
@@ -179,7 +188,9 @@
     if(saved&&saved.answers&&saved.answers.region) h+='<button type="button" class="resume" id="resume">続きから答える</button>';
     if(last&&last.token) h+='<button type="button" class="resume" id="lastres">前回の結果を見る（受付番号 '+esc(last.code)+'）</button>';
     h+='<p class="note">※ このアンケートは診断ではありません。結果はルールにもとづく目安です。氏名・電話番号はお聞きしません。</p>';
+    if(DEMO) h+='<div class="card"><h2>🎬 見本の患者様で結果を見る（デモ）</h2>'+DEMO_CASES.map((c,i)=>'<button type="button" class="resume" data-demo="'+i+'">'+esc(c.label)+'</button>').join("")+'</div>';
     show(h,1);
+    document.querySelectorAll("[data-demo]").forEach(b=>b.onclick=()=>{ st.answers=F.pruneAnswers(DEMO_CASES[+b.getAttribute("data-demo")].a); st.submitted=null; st.ai=null; goResult(1); });
     $("start").onclick=()=>{ st.answers={}; st.submitted=null; st.ai=null; goQuestion(F.nextQuestion({}),1); };
     if($("resume")) $("resume").onclick=()=>{ st.answers=F.pruneAnswers(saved.answers); goQuestion(F.nextQuestion(st.answers)||saved.qid||"region",1); };
     if($("lastres")) $("lastres").onclick=()=>openSaved(last.token);
@@ -261,6 +272,7 @@
   }
   function submitAndExplain(){
     const r=st.result; const key=JSON.stringify(st.answers);
+    if(DEMO){ st.submitted={key,code:"DEMO"}; return; } // デモは保存しない・AIも呼ばない
     if(!st.submitted||st.submitted.key!==key){
       st.submitted={key,code:null};
       rpc("public_submit_patient_survey",{p_answers:st.answers,p_result:slim(r),p_line_uid:null,p_store_id:1}).then(x=>{
@@ -318,6 +330,8 @@
     else{ h+='<div><span class="painnum">'+r.pain+'</span> / 10　<b>'+esc(r.painLabel)+'</b></div><div class="meter" aria-hidden="true">';
       for(let i=1;i<=10;i++) h+='<span style="background:'+(i<=r.pain?'hsl('+(120-i*12)+',70%,55%)':'#e2e8f0')+'"></span>'; h+='</div>'; }
     h+='</div>';
+    // 近い症状のパターン
+    h+=matchHtml(r);
     // 3 課題 4 目標
     h+='<div class="card"><h2>🔍 身体の課題</h2>'+(r.issues.length?'<ul class="list">'+r.issues.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>':'<div class="muted">来院時に施術者が確認します</div>')
       +'<h2 style="margin-top:14px">🎯 改善目標</h2><div style="font-weight:800">'+esc(r.goal)+'</div></div>';
@@ -339,12 +353,31 @@
     if(r.staffNote) h+='<div class="card"><h2>🩺 施術者からのメモ</h2><div>'+esc(r.staffNote)+'</div></div>';
     // 11 予約
     h+='<div class="card"><h2>📩 受付番号</h2>'+(code?'<div class="code">'+esc(code)+'</div><div class="muted">ご予約・ご来院のときにお伝えください。施術者がこの結果を見てご説明します。</div>':'<div class="muted">保存中…（通信できないときは、来院時に画面をお見せください）</div>')+'</div>';
-    h+='<div class="actions"><a class="big line" id="linebook" href="'+esc(bookingUrl(code))+'">LINEで予約する</a>'+editButtons()+'</div>';
+    h+='<div class="actions">'+(DEMO?'<button type="button" class="big line" id="linebook" disabled style="opacity:.6">LINEで予約する（デモでは押せません）</button>':'<a class="big line" id="linebook" href="'+esc(bookingUrl(code))+'">LINEで予約する</a>')+editButtons()+'</div>';
     h+='<p class="note">※ 判定は院内で決めたルールにもとづく目安で、診断ではありません。お支払い方法はご自身で選べます。契約を急がせることはありません。</p>';
     show(h,dir); bindResult();
   }
+  function matchHtml(r){
+    const m=r.match; if(!m&&!r.confirmed) return "";
+    let h='<div class="card"><h2>🩺 あなたの症状に近いパターン</h2>';
+    if(r.confirmed){
+      h+='<div class="staff" style="margin-top:0"><small style="display:block;font-weight:800;color:#047857">施術者が確認しました</small><b>'+esc(r.confirmed.name)+'</b><br>'+esc(r.confirmed.desc)+'</div>';
+      if(!m) return h+'</div>';
+      h+='<div class="muted" style="margin:10px 0 4px">アンケートからの目安</div>';
+    }
+    const t=m.top[0];
+    const badge={high:"#2563eb",mid:"#d97706",low:"#64748b"}[m.confidence];
+    h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:17px;color:var(--navy)">'+esc(t.name)+'</b><span style="font-size:12px;font-weight:900;color:#fff;background:'+badge+';border-radius:999px;padding:2px 10px">'+esc(m.confidenceLabel)+'</span></div>'
+      +'<p style="margin:6px 0;font-size:14px">'+esc(t.desc)+'</p>'
+      +(t.hits.length?'<div class="muted">当てはまった特徴：'+t.hits.map(esc).join("・")+'</div>':'');
+    const others=m.top.slice(1).filter(x=>x.pct>=8);
+    if(others.length) h+='<div style="margin-top:10px;font-size:13.5px"><b>ほかに考えられるもの</b><ul class="list" style="margin-top:2px">'+others.map(x=>'<li>'+esc(x.name)+'</li>').join("")+'</ul></div>';
+    h+='<div class="muted" style="margin-top:8px">来院時に施術者が検査（'+t.tests.slice(0,2).map(esc).join("・")+' など）で確かめます。これは診断ではありません。</div>';
+    return h+'</div>';
+  }
   function editButtons(){
     if(st.saved) return '<button type="button" class="big ghost" id="again">もう一度アンケートに答える</button>';
+    if(DEMO) return '<button type="button" class="big ghost" id="edit">回答を修正する</button><button type="button" class="big ghost" id="demotop">デモの最初に戻る</button>';
     return '<button type="button" class="big ghost" id="edit">回答を修正する</button>';
   }
   function recommendHtml(r){
@@ -356,7 +389,7 @@
       h+='<div class="name">'+esc(rec.label)+'</div>';
       if(rec.months){ h+='<div class="price"><div><span>総額（税込）</span><b>'+yen(rec.total)+'</b></div><div><span>月額にすると</span><b>'+yen(rec.monthly)+'</b></div>'
         +(rec.perVisitEquivalent?'<div><span>1回あたり（約'+rec.visits+'回）</span><b>'+yen(rec.perVisitEquivalent)+'</b></div>':'')+'</div>'; }
-      else if(rec.id==="per_visit") h+='<div class="price"><div><span>1回</span><b>'+yen(rec.total)+'</b></div></div>';
+      else if(rec.id==="per_visit") h+='<div class="price"><div><span>1回</span><b>'+pvYen(rec.total)+'</b></div></div>';
     }
     h+='<h2 style="margin-top:12px">💡 提案理由</h2>';
     if(r.staffReason) h+='<div class="staff"><small style="display:block;font-weight:800;color:#047857">施術者より</small>'+esc(r.staffReason)+'</div>';
@@ -369,13 +402,14 @@
       h+='<h2 style="margin-top:14px">⚖️ 通い方を比べる</h2><div class="cmpwrap"><table class="cmp"><thead><tr><th>プラン</th><th>総額</th><th>月額</th><th>見込み回数</th><th>1回あたり</th></tr></thead><tbody>';
       pass.options.forEach(o=>{ h+='<tr class="'+(rec.id===o.id?'on':'')+'"><td>'+esc(o.label)+(pass.reference===o.id?'（参考）':'')+'</td><td>'+yen(o.total)+'</td><td>'+yen(o.monthly)+'</td><td>'+o.visits+'回</td><td>'+yen(o.perVisitEquivalent)+'</td></tr>'; });
       const pv=pass.perVisit;
-      h+='<tr class="'+(rec.id==="per_visit"?'on':'')+'"><td>都度払い</td><td>'+(pv.perVisitTotal!=null?'約'+yen(pv.perVisitTotal):'—')+'</td><td>—</td><td>'+pv.visits+'回</td><td>'+yen(pv.total)+'</td></tr>';
+      h+='<tr class="'+(rec.id==="per_visit"?'on':'')+'"><td>都度払い</td><td>'+(pv.perVisitTotal!=null?'約'+pvYen(pv.perVisitTotal):'—')+'</td><td>—</td><td>'+pv.visits+'回</td><td>'+pvYen(pv.total)+'</td></tr>';
       h+='</tbody></table></div><div class="muted">見込み回数は、改善計画とお答えいただいた通える頻度からの目安です。「未設定」のプランは院でご案内します。</div>';
     }
     return h+'</div>';
   }
   function bindResult(){
     if($("edit")) $("edit").onclick=()=>{ st.returnToResult=true; goQuestion("region",-1); };
+    if($("demotop")) $("demotop").onclick=()=>{ st.answers={}; renderIntro(); };
     if($("again")) $("again").onclick=()=>{ st.saved=null; st.answers={}; st.submitted=null; st.ai=null; goQuestion("region",1); };
     document.querySelectorAll("#stage .edit[data-q]").forEach(b=>{ b.onclick=()=>{ st.returnToResult=true; goQuestion(b.getAttribute("data-q"),-1); }; });
   }

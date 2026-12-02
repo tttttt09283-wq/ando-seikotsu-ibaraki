@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { sanitizePayload, checkAiText } from "../lib/freepass-ai.js";
+import { VIGNETTES, HOLDOUT } from "./fixtures/symptom-vignettes.js";
 
 const ctx = {};
 vm.runInNewContext(readFileSync(new URL("../symptom-logic.js", import.meta.url), "utf8"), ctx);
@@ -25,7 +26,7 @@ function run(picks, pricing) {
   }
   return { answers: a, seen, result: F.evaluate(a, pricing) };
 }
-const BASE = { region: "low_back", redflags: [], age: "40s", pain: 5, symptom: "flex", onset: "1m", cause: "none", recur: "first", life: "some", goal: "pain", freq: "2", contract: "pass" };
+const BASE = { region: "low_back", redflags: [], age: "40s", sex: "male", pain: 5, detail: [], symptom: "flex", onset: "1m", cause: "none", recur: "first", life: "some", goal: "pain", freq: "2", contract: "pass" };
 
 test("データ：選択肢の値が重ならない・部位ごとに専用の質問がある", () => {
   for (const q of F.QUESTIONS) {
@@ -39,7 +40,7 @@ test("データ：選択肢の値が重ならない・部位ごとに専用の�
 
 test("分岐：腰・しびれなしの基本の流れ", () => {
   const { seen, result } = run(BASE);
-  assert.deepEqual(seen, ["region", "redflags", "age", "pain", "symptom", "onset", "cause", "recur", "life", "goal", "freq", "contract"]);
+  assert.deepEqual(seen, ["region", "redflags", "age", "sex", "pain", "symptom", "detail", "onset", "cause", "recur", "life", "goal", "freq", "contract"]);
   assert.equal(result.status, "ok");
   assert.equal(result.complete, true);
 });
@@ -63,7 +64,7 @@ test("分岐：部位ごとに専用の質問が出て、関係のない質問�
   assert.ok(!head.seen.includes("cause"));
   // しびれ → 片側・両側、腰の脚のしびれ → 間欠性跛行
   const leg = run({ ...BASE, symptom: "leg", numb_side: "one", walk_rest: "no" });
-  assert.deepEqual(leg.seen.slice(4, 7), ["symptom", "numb_side", "walk_rest"]);
+  assert.deepEqual(leg.seen.slice(5, 9), ["symptom", "numb_side", "walk_rest", "detail"]);
   // スポーツが目標 → 目標の日
   const sp = run({ ...BASE, goal: "sports", event: "3m" });
   assert.ok(sp.seen.includes("event"));
@@ -97,6 +98,9 @@ test("回答を変えたら、それ以降の分岐と回答を計算し直す�
   a = F.answer(a, "symptom", "numb");
   assert.equal(F.nextQuestion(a), "numb_side");
   a = F.answer(a, "numb_side", "one");
+  // 部位を変えたら、膝の「当てはまること」は首・肩の選択肢に無いので消え、首・肩の見分けの質問が出る
+  assert.equal(F.nextQuestion(a), "detail");
+  a = F.answer(a, "detail", ["radiate"]);
   assert.equal(F.nextQuestion(a), "desk");
   // 交通事故に変えると、くり返し・目標・頻度・支払いの質問は出なくなり、回答も消える
   a = F.answer(a, "desk", "lt2");
@@ -112,7 +116,7 @@ test("回答を変えたら、それ以降の分岐と回答を計算し直す�
 
 test("戻る：前の質問・次の質問", () => {
   const { answers } = run(BASE);
-  assert.equal(F.questionBefore(answers, "pain"), "age");
+  assert.equal(F.questionBefore(answers, "pain"), "sex");
   assert.equal(F.questionAfter(answers, "pain"), "symptom");
   assert.equal(F.questionBefore(answers, "region"), null);
   assert.equal(F.questionAfter(answers, "contract"), null);
@@ -138,7 +142,7 @@ test("未回答を勝手に補完しない", () => {
 test("進み具合は0〜1で、答えるほど増える", () => {
   let a = {};
   let last = -1;
-  for (const q of ["region", "redflags", "age", "pain", "symptom", "onset", "cause", "recur", "life", "goal", "freq", "contract"]) {
+  for (const q of ["region", "redflags", "age", "sex", "pain", "symptom", "detail", "onset", "cause", "recur", "life", "goal", "freq", "contract"]) {
     const p = F.progress(a);
     assert.ok(p >= last && p <= 1, `${q} ${p}`);
     last = p;
@@ -296,4 +300,85 @@ test("生成AI：渡すのは匿名の内容だけで、判定と食い違う文
   assert.ok(!checkAiText(p, { reason: "6ヶ月がおすすめです。", explanation: "今なら¥50,000です。" }));
   assert.ok(!checkAiText(p, { reason: "", explanation: "説明" }));
   assert.ok(!checkAiText(p, null));
+});
+
+// ===== 近い症状のパターン（精度） =====
+function accuracy(cases) {
+  let top1 = 0, top3 = 0;
+  const highWrong = [];
+  for (const v of cases) {
+    const m = F.matchSymptoms(v.a);
+    const ids = m.top.map((x) => x.id);
+    if (ids[0] === v.expect) top1++;
+    else if (m.confidence === "high") highWrong.push(v.name);
+    if (ids.includes(v.expect)) top3++;
+  }
+  return { top1, top3, n: cases.length, highWrong };
+}
+
+test("近い症状：典型的な症例で上位1つが9割以上・上位3つに全部入る", () => {
+  const r = accuracy(VIGNETTES);
+  assert.ok(r.top1 / r.n >= 0.9, `上位1つ ${r.top1}/${r.n}`);
+  assert.equal(r.top3, r.n, `上位3つ ${r.top3}/${r.n}`);
+});
+
+test("近い症状：調整に使っていない症例でも上位1つが8割以上", () => {
+  const r = accuracy(HOLDOUT);
+  assert.ok(r.top1 / r.n >= 0.8, `上位1つ ${r.top1}/${r.n}`);
+  assert.ok(r.top3 / r.n >= 0.9, `上位3つ ${r.top3}/${r.n}`);
+});
+
+test("近い症状：「近い」と言い切るときは外さない（あいまいなときは「やや近い」「いくつか」）", () => {
+  const r = accuracy([...VIGNETTES, ...HOLDOUT]);
+  assert.deepEqual(r.highWrong, []);
+});
+
+test("近い症状：首・肩を選んだら肩の状態（五十肩・腱板・肩こり）も候補に入る", () => {
+  const m = F.matchSymptoms({ region: "neck_shoulder", age: "40s", sex: "female", symptom: "arm", detail: ["night", "behind"], onset: "3m", cause: "none" });
+  assert.equal(m.top[0].id, "frozen");
+  // 患者様向けの名前と説明（診断名として言い切らない）
+  assert.ok(m.top[0].name.includes("五十肩"));
+  assert.ok(m.top[0].desc.includes("近い"));
+  const pct = m.top.reduce((t, x) => t + x.pct, 0);
+  assert.ok(pct <= 101 && pct >= 90, `確からしさの合計 ${pct}`);
+});
+
+test("近い症状：答えが足りないときは出さない（勝手に補完しない）", () => {
+  assert.equal(F.matchSymptoms({ region: "knee" }), null);
+  assert.equal(F.matchSymptoms({}), null);
+  // どの状態にも患者様向けの説明がある
+  const ctx2 = {};
+  vm.runInNewContext(readFileSync(new URL("../symptom-logic.js", import.meta.url), "utf8"), ctx2);
+  for (const c of ctx2.SymptomLogic.CONDITIONS) {
+    assert.ok(F.PATIENT_INFO[c.id] && F.PATIENT_INFO[c.id].name && F.PATIENT_INFO[c.id].desc, c.id);
+    assert.ok(F.PRIOR[c.id] > 0, c.id);
+  }
+});
+
+test("結果に近い症状が入り、はっきりしているときはその型で計画を立てる", () => {
+  const r = run({ ...BASE, region: "neck_shoulder", symptom: "arm", desk: "lt2", detail: ["night", "behind", "armup"], onset: "3m" }).result;
+  assert.equal(r.match.top[0].id, "frozen");
+  assert.equal(r.match.confidence, "high");
+  assert.equal(r.type, "joint");
+});
+
+test("妊娠中・産後：質問が出て、電気・EMSを計画に入れない", () => {
+  const { seen, result } = run({ ...BASE, sex: "female", age: "20s", pregnant: "yes" });
+  assert.ok(seen.includes("pregnant"));
+  for (const p of result.plan.phases) assert.ok(!p.treat.some((t) => /EMS|電気|物理療法/.test(t)), p.name);
+  // 男性・60代には聞かない
+  assert.ok(!run({ ...BASE, age: "60s" }).seen.includes("pregnant"));
+});
+
+test("施術者が確かめた状態を記録できる（一致率の見直し用）", () => {
+  const base = run(BASE).result;
+  const e = F.applyStaffEdits(base, { confirmedCondition: "facet" });
+  assert.equal(e.confirmed.id, "facet");
+  assert.ok(e.confirmed.name.includes("関節"));
+  assert.equal(F.applyStaffEdits(base, { confirmedCondition: "nope" }).confirmed, undefined);
+});
+
+test("料金：都度払いの「〜円から」", () => {
+  assert.equal(F.normalizePricing({ perVisit: 3600, perVisitFrom: true }).perVisitFrom, true);
+  assert.equal(F.normalizePricing({ perVisit: 3600 }).perVisitFrom, false);
 });

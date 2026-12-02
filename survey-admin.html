@@ -88,6 +88,7 @@
       +'<label class="f">6ヶ月<input type="text" inputmode="numeric" id="p_m6" value="'+v(p.m6)+'" placeholder="未設定"></label>'
       +'<label class="f">12ヶ月<input type="text" inputmode="numeric" id="p_m12" value="'+v(p.m12)+'" placeholder="未設定（候補に出しません）"></label>'
       +'<label class="f">都度払い（1回）<input type="text" inputmode="numeric" id="p_pv" value="'+v(p.perVisit)+'" placeholder="未設定（比較に使いません）"></label>'
+      +'<label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:700;margin:-2px 0 6px 128px"><input type="checkbox" id="p_pvfrom" '+(p.perVisitFrom?'checked':'')+'> 都度払いは「〜円から」（施術内容で変わる）</label>'
       +'<div class="muted" style="margin:-2px 0 8px">税込の金額（円）。空にすると「未設定」になり、患者様の画面ではそのプランを候補に出しません。</div>'
       +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;font-weight:700;margin:6px 0"><input type="checkbox" id="p_ai" '+(p.aiExplain?'checked':'')+' style="margin-top:4px"> 生成AI（Claude）で提案理由・説明文を作る<br><span class="muted" style="font-weight:600">判定はルールのまま。氏名・電話番号は送りません（部位・痛み・期間などの回答と判定だけ）。OFF のときはルールの文章を出します。</span></label>'
       +'<h3>院内で承認した判定ルール（'+esc(F.RULES_VERSION)+'）</h3><ol class="rules">'+F.RULES.map(r=>'<li>'+esc(r)+'</li>').join("")+'</ol>'
@@ -98,7 +99,7 @@
   async function savePricing(){
     const raw={m3:$("p_m3").value,m6:$("p_m6").value,m12:$("p_m12").value,perVisit:$("p_pv").value};
     for(const [k,x] of Object.entries(raw)){ if(String(x).trim()!==""&&F.toYen(x)==null){ $("pmsg").className="msg ng"; $("pmsg").textContent="金額は数字で入れてください（"+k+"）"; return; } }
-    const p=F.normalizePricing({...raw,aiExplain:$("p_ai").checked,rulesApprovedBy:$("p_by").value.trim(),rulesApprovedAt:$("p_at").value});
+    const p=F.normalizePricing({...raw,aiExplain:$("p_ai").checked,perVisitFrom:$("p_pvfrom").checked,rulesApprovedBy:$("p_by").value.trim(),rulesApprovedAt:$("p_at").value});
     try{
       await api("app_settings?on_conflict=key",{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},body:JSON.stringify({key:"freepass_pricing",value:JSON.stringify(p),updated_at:new Date().toISOString()})});
       st.pricing=p; renderPricing(); $("pmsg").className="msg ok"; $("pmsg").textContent="✓ 保存しました（患者様の画面にすぐ反映されます）"; if(st.sel) renderDetail();
@@ -115,9 +116,15 @@
   function renderRows(){
     const q=($("q").value||"").trim().toUpperCase();
     const rows=st.rows.filter(r=>!q||r.code.includes(q));
-    $("rows").innerHTML=rows.length?rows.map(r=>{ const s=STATUS[r.status]||[r.status||"—",""];
+    // 一致率：施術者が判断を記録した回答のうち、アンケートの1番目・上位3つに入っていた割合
+    const judged=st.rows.filter(r=>r.staff_plan&&r.staff_plan.confirmedCondition&&r.result&&r.result.match);
+    const hit1=judged.filter(r=>r.result.match.top[0].id===r.staff_plan.confirmedCondition).length;
+    const hit3=judged.filter(r=>r.result.match.top.some(t=>t.id===r.staff_plan.confirmedCondition)).length;
+    const pct=(n)=>judged.length?Math.round(n/judged.length*100)+"%":"—";
+    const acc='<div style="background:#f8fafc;border-radius:8px;padding:8px 10px;font-size:12.5px;margin-bottom:8px"><b>近い症状の一致率</b>（施術者が判断を記録した '+judged.length+' 件・最新100件の中）：1番目が一致 <b>'+pct(hit1)+'</b>／上位3つに入る <b>'+pct(hit3)+'</b>'+(judged.length<20?'<br><span class="muted">20件ほどたまると傾向が見えてきます。</span>':'')+'</div>';
+    $("rows").innerHTML=acc+(rows.length?rows.map(r=>{ const s=STATUS[r.status]||[r.status||"—",""];
       return '<div class="row'+(st.sel&&st.sel.id===r.id?' sel':'')+'" data-id="'+r.id+'"><span class="code">'+esc(r.code)+'</span><span>'+esc(String(r.created_at).slice(5,16).replace("T"," "))+'　'+esc((r.result||{}).regionLabel||"")+'<br><span class="muted">'+esc(((r.result||{}).recommended||{}).label||"")+'</span></span><span>'+(r.staff_plan?'<span class="badge b-edit">変更済み</span> ':'')+'<span class="badge '+s[1]+'">'+esc(s[0])+'</span></span></div>'; }).join("")
-      :'<div class="muted">まだありません</div>';
+      :'<div class="muted">まだありません</div>');
     document.querySelectorAll("#rows .row").forEach(el=>el.onclick=()=>{ st.sel=st.rows.find(r=>String(r.id)===el.getAttribute("data-id")); st.edits=JSON.parse(JSON.stringify(st.sel.staff_plan||{})); renderRows(); renderDetail(); });
   }
   function baseResult(r){ return {...r.result,answers:r.answers}; }
@@ -128,7 +135,7 @@
     let h='<h2>受付番号 <span class="code">'+esc(r.code)+'</span>　<span class="muted">'+esc(String(r.created_at).slice(0,16).replace("T"," "))+'・ルール '+esc(base.rulesVersion||"")+'</span></h2>';
     if(base.status==="refer") h+='<div class="alert">⚠ 危険なサイン：'+(base.redFlags||[]).map(esc).join("・")+'<br>患者様には医療機関の受診をご案内しています（フリーパスは提案していません）。</div>';
     h+='<h3>回答</h3><dl class="kv">'+(base.summary||[]).map(s=>'<dt>'+esc(s.label)+'</dt><dd>'+esc(s.value)+'</dd>').join("")+'</dl>';
-    if(base.staffCandidate) h+='<h3>症状チェッカーの参考（患者様には出していません）</h3><div style="font-size:13px"><b>'+esc(base.staffCandidate.name)+'</b>（可能性 '+esc(base.staffCandidate.level)+'）<br>検査：'+(base.staffCandidate.tests||[]).map(esc).join("／")+'<br>方向性：'+esc(base.staffCandidate.care||"")+'</div>';
+    if(base.match) h+='<h3>近い症状のパターン（アンケートからの目安・'+esc(base.match.confidenceLabel)+'）</h3><ol style="font-size:13px;margin:0;padding-left:20px">'+base.match.top.map(t=>'<li><b>'+esc(t.staffName)+'</b> '+t.pct+'%'+(t.hits.length?'<br><span class="muted">当てはまり：'+t.hits.map(esc).join("・")+'</span>':'')+'<br><span class="muted">検査：'+(t.tests||[]).map(esc).join("／")+'</span></li>').join("")+'</ol>';
     if(base.status!=="refer"&&base.plan){
       h+='<h3>ルールの判定</h3><div style="font-size:13px">'+esc(base.typeLabel)+'・改善 約'+base.plan.months+'ヶ月（'+base.plan.totalWeeks+'週）・おすすめ <b>'+esc((base.recommended||{}).label)+'</b><ul style="margin:4px 0;padding-left:18px">'+(base.reasons||[]).map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul></div>';
       h+='<h3>初回評価のあとの変更（4つの時期）</h3>';
@@ -141,6 +148,9 @@
           +'<div class="g">施術（／区切り）<input type="text" data-ph="'+i+'" data-k="treat" value="'+esc((pe.treat||p.treat).join("／"))+'"></div></div>';
       });
       const opts=[["","ルールのまま（"+((base.recommended||{}).label||"")+"）"],["m3","フリーパス 3ヶ月"],["m6","フリーパス 6ヶ月"],["m12","フリーパス 12ヶ月"],["per_visit","都度払い"],["hold","判定保留"]];
+      const S=window.SymptomLogic;
+      h+='<label class="f">施術者の判断（近い状態）<select id="e_conf"><option value="">（未記入）</option>'+S.REGIONS.map(g=>'<optgroup label="'+esc(g.label)+'">'+S.CONDITIONS.filter(c=>c.region===g.id).map(c=>'<option value="'+c.id+'"'+(e.confirmedCondition===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join("")+'</optgroup>').join("")+'</select></label>'
+        +'<div class="muted" style="margin:-4px 0 8px">初回の検査で確かめた状態を選ぶと、患者様の画面に「施術者が確認しました」と出ます。アンケートの目安がどれだけ当たっているか（一致率）の記録にもなり、判定の見直しに使います。</div>';
       h+='<label class="f">おすすめ<select id="e_rec">'+opts.map(o=>'<option value="'+o[0]+'"'+((e.recommended||"")===o[0]?' selected':'')+(o[0]&&o[0].startsWith("m")&&st.pricing[o[0]]==null?' disabled':'')+'>'+esc(o[1])+(o[0]&&o[0].startsWith("m")&&st.pricing[o[0]]==null?'（料金未設定）':'')+'</option>').join("")+'</select></label>'
         +'<label class="f">施術者からの提案理由<textarea id="e_reason" placeholder="患者様の画面に「施術者より」として出ます">'+esc(e.reason||"")+'</textarea></label>'
         +'<label class="f">次回の再評価日<input type="date" id="e_reeval" value="'+esc(e.reevaluation||"")+'"></label>'
@@ -158,6 +168,7 @@
       if(k==="weeks") v=parseInt(v,10); else if(k==="perWeek") v=parseFloat(v); else if(k==="treat") v=v.split(/[／\/]/).map(s=>s.trim()).filter(Boolean);
       e.phases[i][k]=v; renderDetail();
     });
+    if($("e_conf")) $("e_conf").onchange=()=>{ const v=$("e_conf").value; if(v) e.confirmedCondition=v; else delete e.confirmedCondition; renderDetail(); };
     if($("e_rec")) $("e_rec").onchange=()=>{ const v=$("e_rec").value; if(v) e.recommended=v; else delete e.recommended; renderDetail(); };
     ["reason","reeval","note"].forEach(k=>{ const el=$("e_"+k); if(el) el.oninput=()=>{ e[k==="reeval"?"reevaluation":k]=el.value; }; });
     if($("esave")) $("esave").onclick=saveEdits;
