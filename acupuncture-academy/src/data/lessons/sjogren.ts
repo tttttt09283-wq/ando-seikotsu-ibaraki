@@ -12,7 +12,7 @@ const base = { chapterId: "c10", status: "published" as const, reviewStatus: "un
 export const sjogrenDisease: Lesson = {
   ...base,
   id: "c10-l4",
-  number: 4,
+  number: 5,
   title: "シェーグレン症候群①：病気を理解する",
   summary: "自己免疫で涙や唾液が減る仕組み、乾燥以外の全身の症状、診断と医療の治療を学び、患者さんの困りごとを理解する。",
   minutes: 30,
@@ -146,7 +146,7 @@ export const sjogrenDisease: Lesson = {
 export const sjogrenAcupuncture: Lesson = {
   ...base,
   id: "c10-l5",
-  number: 5,
+  number: 6,
   title: "シェーグレン症候群②：鍼灸の考え方と取穴",
   summary: "研究の現状を踏まえた鍼灸の位置づけ、東洋医学的な見方（燥・陰虚・五液）、評価とアプローチの流れ、取穴の例と安全管理を学ぶ。",
   minutes: 30,

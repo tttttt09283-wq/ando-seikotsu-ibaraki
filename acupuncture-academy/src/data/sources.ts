@@ -43,6 +43,38 @@ export const sources: Source[] = [
     checked: false,
   },
   {
+    id: "mhlw-6",
+    title: "厚生労働省 指定難病 6 パーキンソン病（概要・診断基準・重症度分類）",
+    publisher: "厚生労働省",
+    note: "医療費助成の目安（ホーン・ヤール3度以上かつ生活機能障害度2度以上）の照合先（検索結果での確認のみ。本文は要確認）",
+    checked: false,
+  },
+  {
+    id: "jsn-pd-2018",
+    title: "パーキンソン病診療ガイドライン2018",
+    publisher: "日本神経学会 監修（医学書院）",
+    note: "治療・運動合併症の照合先。より新しい版の有無は日本神経学会の公開情報で確認する（要確認）",
+    checked: false,
+  },
+  {
+    id: "mds-pd-2015",
+    title: "Postuma RB, et al. MDS clinical diagnostic criteria for Parkinson's disease. Mov Disord. 2015;30:1591-1601.",
+    note: "パーキンソニズム＝運動緩慢＋（静止時振戦または筋強剛）の定義（要確認）",
+    checked: false,
+  },
+  {
+    id: "rct-pd-sleep-2024",
+    title: "パーキンソン病の睡眠に対する鍼と偽鍼の無作為化比較試験（JAMA Network Open, 2024, PMC11208974）",
+    note: "78例。睡眠の尺度（PDSS）が本物の鍼・偽鍼の両群で改善と報告。偽鍼の特許に関する利益相反の記載あり（要確認）",
+    checked: false,
+  },
+  {
+    id: "review-pd-nonmotor-2022",
+    title: "パーキンソン病の非運動症状に対する鍼のレビュー（2022, PMC9582755）",
+    note: "便秘・疲労・睡眠などの試験をまとめたもの。小規模な試験が多く、質の高い大規模試験が必要とされる（要確認）",
+    checked: false,
+  },
+  {
     id: "nanbyou-53",
     title: "難病情報センター「シェーグレン症候群（指定難病53）」",
     publisher: "難病医学研究財団／難病情報センター",
