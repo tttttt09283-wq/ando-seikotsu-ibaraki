@@ -1,4 +1,4 @@
--- 患者様向けアンケート（1画面1問）とフリーパス判定（未適用：Supabase の SQL Editor で実行）
+-- 患者様向けアンケート（1画面1問）とフリーパス判定（適用済み 2026-12-02）
 -- ・patient_surveys：アンケートの回答と、ルールで出した判定（result）、施術者が初回評価のあとに変えた内容（staff_plan）
 -- ・患者様（ログインなし）は表を直接読めない・書けない。下の関数だけを使う
 --     public_freepass_config()            … 料金（app_settings の freepass_pricing）だけを返す
