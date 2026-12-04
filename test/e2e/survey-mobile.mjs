@@ -138,10 +138,10 @@ for (const [dname, dev] of DEVICES) {
     await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
     await page.locator(".code", { hasText: "TEST23" }).waitFor();
     const heads = await page.locator("#stage .card h2").allTextContents();
-    for (const h of ["身体チェック結果", "現在の痛みレベル", "症状に近いパターン", "身体の課題", "改善目標", "推奨施術候補", "改善計画期間", "通院頻度", "おすすめのお支払い方法", "提案理由", "通い方を比べる", "月別治療ロードマップ", "再評価の時期"]) {
+    for (const h of ["整骨院で一度", "身体チェック結果", "現在の痛みレベル", "可能性のある症状", "おすすめの施術", "身体の課題", "改善目標", "推奨施術候補", "改善計画期間", "通院頻度", "おすすめのお支払い方法", "提案理由", "通い方を比べる", "月別治療ロードマップ", "再評価の時期"]) {
       assert.ok(heads.some((x) => x.includes(h)), `結果に「${h}」`);
     }
-    assert.ok((await page.locator(".card", { hasText: "症状に近いパターン" }).textContent()).includes("腰"));
+    assert.ok((await page.locator(".card", { hasText: "🩺 可能性のある症状" }).textContent()).includes("腰"));
     for (const ph of ["初期", "改善期", "安定期", "メンテナンス期"]) assert.ok(await page.locator(".ph .t", { hasText: ph }).count() > 0, ph);
     assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 6ヶ月");
     assert.ok((await page.locator(".rec .price").textContent()).includes("¥72,600"));
@@ -170,7 +170,7 @@ for (const [dname, dev] of DEVICES) {
   });
 }
 
-await scenario("iPhone 14：危険なサイン → 受診のご案内（フリーパスを出さない）", async () => {
+await scenario("iPhone 14：危険なサイン → 最後まで答えて、結果で救急をご案内（フリーパスを出さない）", async () => {
   const ctx = await browser.newContext({ ...devices["iPhone 14"], locale: "ja-JP" });
   const page = await ctx.newPage(); await mock(page);
   await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
@@ -178,10 +178,21 @@ await scenario("iPhone 14：危険なサイン → 受診のご案内（フリ�
   await page.locator("#stage button.opt", { hasText: "尿や便" }).click(); await page.waitForTimeout(50);
   // 複数選択のときだけ「選んだ内容で次へ」
   await page.locator("#multigo").click(); await page.waitForTimeout(260);
-  await page.locator(".alert h2").waitFor();
-  assert.ok((await page.locator(".alert").textContent()).includes("医療機関"));
+  // 質問は止まらずに続き、救急の案内が上に出る
+  assert.equal(await title(page), "年代を教えてください");
+  assert.ok((await page.locator("#stage").textContent()).includes("119番"));
+  for (const t of ["60代以上", "男性"]) await tap(page, t);
+  await page.locator("#stage .pain button", { hasText: /^8$/ }).click(); await page.waitForTimeout(260);
+  for (const t of ["お尻〜脚にしびれ", "両側", "いいえ"]) await tap(page, t);
+  await page.locator("#stage button.opt", { hasText: "脚に力が入りにくい" }).click();
+  await page.locator("#multigo").click(); await page.waitForTimeout(260);
+  for (const t of ["1週間以内", "思い当たらない", "今回がはじめて", "眠れない", "まず痛みをとりたい", "週1回", "説明を聞いてから"]) await tap(page, t);
+  await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
+  const tri = await page.locator("#stage .card").first().textContent();
+  assert.ok(tri.includes("すぐに救急") && tri.includes("119"), tri);
   assert.equal(await page.locator(".rec").count(), 0);
   assert.equal(await page.locator("#linebook").count(), 0);
+  assert.ok((await page.locator("#stage").textContent()).includes("可能性があります"));
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/5-result-refer.png`, fullPage: true });
   await ctx.close();
 });
@@ -246,8 +257,10 @@ await scenario("iPhone 14：デモ（見本の患者様・保存しない）", a
   assert.ok((await page.locator("#stage").textContent()).includes("デモ表示"));
   await page.locator("[data-demo]", { hasText: "肩：腕が上がらず" }).click();
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
-  const card = await page.locator(".card", { hasText: "症状に近いパターン" }).textContent();
-  assert.ok(card.includes("五十肩") && card.includes("近い"), card);
+  const card = await page.locator(".card", { hasText: "🩺 可能性のある症状" }).textContent();
+  assert.ok(card.includes("五十肩") && card.includes("可能性があります") && card.includes("体の仕組み"), card);
+  const care = await page.locator(".card", { hasText: "おすすめの施術" }).textContent();
+  assert.ok(care.includes("鍼灸") && care.includes("必要な期間の目安"), care);
   assert.ok((await page.locator(".cmp").textContent()).includes("¥3,600〜"), "都度払いは〜円から");
   assert.equal(await page.locator("#linebook").isDisabled(), true);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/8-demo-shoulder.png`, fullPage: true });
@@ -255,7 +268,7 @@ await scenario("iPhone 14：デモ（見本の患者様・保存しない）", a
   await page.locator("[data-demo]", { hasText: "膝：階段" }).click();
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
   assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 12ヶ月");
-  assert.ok((await page.locator(".card", { hasText: "症状に近いパターン" }).textContent()).includes("膝の軟骨"));
+  assert.ok((await page.locator(".card", { hasText: "🩺 可能性のある症状" }).textContent()).includes("膝の軟骨"));
   await page.waitForTimeout(300);
   assert.equal(submitted.length, 0, "デモは保存しない");
   await ctx.close();

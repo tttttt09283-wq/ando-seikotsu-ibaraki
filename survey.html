@@ -141,7 +141,8 @@
     {label:"腰：何年も続く重だるさ（40代男性）",a:{region:"low_back",redflags:[],age:"40s",sex:"male",pain:5,symptom:"sit",detail:["sit","morning"],onset:"1y",cause:"none",recur:"always",life:"some",goal:"prevent",freq:"2",contract:"pass"}},
     {label:"膝：階段と立ち上がりがつらい（60代女性）",a:{region:"knee",redflags:[],age:"60s",sex:"female",pain:7,symptom:"stairs",detail:["stairs","start"],weight_bear:"pain",onset:"1y",cause:"none",recur:"always",life:"high",goal:"prevent",freq:"2",contract:"pass"}},
     {label:"腰：歩くと脚がしびれる（判定保留の例）",a:{region:"low_back",redflags:[],age:"60s",sex:"male",pain:6,symptom:"leg",numb_side:"one",walk_rest:"yes",detail:["extend"],onset:"6m",cause:"none",recur:"months",life:"high",goal:"daily",freq:"1",contract:"undecided"}},
-    {label:"危険なサインがある例（受診のご案内）",a:{region:"low_back",redflags:["rf_bladder"]}},
+    {label:"危険なサインがある例（すぐ救急）",a:{region:"low_back",redflags:["rf_bladder"],age:"60s",sex:"male",pain:8,symptom:"leg",numb_side:"both",walk_rest:"no",detail:["weak"],onset:"1w",cause:"none",recur:"first",life:"severe",goal:"pain",freq:"1",contract:"undecided"}},
+    {label:"首・肩こりと頭痛（30代女性・デスクワーク）",a:{region:"neck_shoulder",redflags:[],age:"20s",sex:"female",pregnant:"no",pain:5,symptom:"stiff",detail:["headache"],desk:"gt5",onset:"1y",cause:"none",recur:"always",life:"some",goal:"posture",freq:"1",contract:"pass"}},
   ];
   const pvYen=n=>n==null?"未設定":"¥"+F.fmt(n)+(st.pricing.perVisitFrom?"〜":"");
   const store={get(k,s){ try{ return JSON.parse((s?sessionStorage:localStorage).getItem(k)||"null"); }catch(e){ return null; } },
@@ -206,7 +207,10 @@
     setTop();
     const q=F.questionById(st.qid); const a=st.answers;
     const title=F.resolve(q.title,a), sub=F.resolve(q.sub,a);
-    let h='<h1 class="q" id="qt" tabindex="-1">'+esc(title)+'</h1>'+(sub?'<p class="qsub">'+esc(sub)+'</p>':'');
+    let h='';
+    const emer=(a.redflags||[]).some(v=>(F.RED_FLAGS.find(r=>r.v===v)||{}).level==="emergency");
+    if(emer&&q.id!=="redflags") h+='<div style="background:#fef2f2;border:2px solid #fecaca;color:#7f1d1d;border-radius:12px;padding:10px 12px;margin-top:8px;font-size:13.5px;font-weight:700">⚠ 選んだ症状は、すぐに救急の受診が必要なことがあります。つらいときは回答をやめて <a href="tel:119" style="color:#b91c1c">119番</a> へ。迷ったら <a href="tel:%237119" style="color:#b91c1c">#7119</a> に相談してください。</div>';
+    h+='<h1 class="q" id="qt" tabindex="-1">'+esc(title)+'</h1>'+(sub?'<p class="qsub">'+esc(sub)+'</p>':'');
     const cur=a[q.id];
     if(q.type==="pain"){
       h+='<div class="pain" role="group" aria-label="痛みの強さ">';
@@ -315,10 +319,11 @@
       show(h,dir); $("cont").onclick=()=>goQuestion(F.nextQuestion(st.answers),1); return;
     }
     if(st.saved&&st.saved.staffUpdatedAt) h+='<div class="staff">🩺 施術者が初回の評価をもとに内容を更新しました（'+esc(String(st.saved.staffUpdatedAt).slice(0,10))+'）</div>';
+    // 0 受診の目安（すぐ救急／まず検査／整骨院で）
+    h+=triageHtml(r);
     if(r.status==="refer"){
-      h+='<div class="card alert"><h2>⚠ まず医療機関の受診をおすすめします</h2><p style="margin:0 0 8px">'+esc(r.message)+'</p>'
-        +'<div class="muted" style="color:#7f1d1d">当てはまった項目：'+r.redFlags.map(esc).join("・")+'</div>'
-        +'<p style="margin:10px 0 0;font-size:13.5px">受診のあとで、施術を受けてよいと言われたら当院へご相談ください。そのときに改善計画とお支払い方法をご案内します。</p></div>';
+      h+=matchHtml(r)+careHtml(r);
+      h+='<div class="card"><div class="muted">危険なサインに当てはまるため、料金プランはご案内していません。医療機関で問題がないと言われたら、上の施術を目安にご相談ください。</div></div>';
       h+='<div class="actions"><a class="big line" href="'+LINE_OFFICIAL+'" target="_blank" rel="noopener">LINEで院に相談する</a>'+editButtons()+'</div>';
       show(h,dir); bindResult(); return;
     }
@@ -337,7 +342,7 @@
       +'<h2 style="margin-top:14px">🎯 改善目標</h2><div style="font-weight:800">'+esc(r.goal)+'</div></div>';
     // 5 施術 6 頻度 7 期間（4つの時期）
     const p=r.plan;
-    h+='<div class="card"><h2>💆 推奨施術候補</h2><div class="tags">'+r.treatments.map(t=>'<span>'+esc(t)+'</span>').join("")+'</div><div class="muted" style="margin-top:6px">最終的な施術内容は、初回の評価で施術者が決めます。</div></div>';
+    h+=r.care?careHtml(r):'<div class="card"><h2>💆 推奨施術候補</h2><div class="tags">'+r.treatments.map(t=>'<span>'+esc(t)+'</span>').join("")+'</div><div class="muted" style="margin-top:6px">可能性のある症状がしぼりきれないため、初回の検査のあとに施術者が整体・矯正・鍼灸から選びます。</div></div>';
     h+='<div class="card"><h2>🗓 改善計画期間 <span style="margin-left:auto;font-size:13px">約'+p.months+'ヶ月（'+p.totalWeeks+'週・'+p.visits+'回ほど）</span></h2><div class="phases">'
       +p.phases.map((ph,i)=>'<div class="ph" style="--c:'+PHASE_COLORS[i]+'"><div class="t"><span>'+esc(ph.name)+'</span><small>'+(ph.weeks?ph.weeks+'週・':'')+esc(ph.freq)+'</small></div><div class="g">'+esc(ph.goal)+'</div><div class="tr">施術：'+ph.treat.map(esc).join("／")+'</div><div class="tr">おうちで：'+ph.home.map(esc).join("／")+'</div></div>').join("")
       +'</div><h2 style="margin-top:14px">🚶 通院頻度</h2><ul class="list">'+p.phases.map(ph=>'<li>'+esc(ph.name)+'：'+esc(ph.freq)+'</li>').join("")+'</ul>'
@@ -359,7 +364,7 @@
   }
   function matchHtml(r){
     const m=r.match; if(!m&&!r.confirmed) return "";
-    let h='<div class="card"><h2>🩺 あなたの症状に近いパターン</h2>';
+    let h='<div class="card"><h2>🩺 可能性のある症状</h2><div class="muted" style="margin:-6px 0 8px">診断ではありません。アンケートの答えから考えられる可能性です。</div>';
     if(r.confirmed){
       h+='<div class="staff" style="margin-top:0"><small style="display:block;font-weight:800;color:#047857">施術者が確認しました</small><b>'+esc(r.confirmed.name)+'</b><br>'+esc(r.confirmed.desc)+'</div>';
       if(!m) return h+'</div>';
@@ -367,13 +372,35 @@
     }
     const t=m.top[0];
     const badge={high:"#2563eb",mid:"#d97706",low:"#64748b"}[m.confidence];
-    h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:17px;color:var(--navy)">'+esc(t.name)+'</b><span style="font-size:12px;font-weight:900;color:#fff;background:'+badge+';border-radius:999px;padding:2px 10px">'+esc(m.confidenceLabel)+'</span></div>'
+    h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:17px;color:var(--navy)">「'+esc(t.name)+'」の可能性があります</b><span style="font-size:12px;font-weight:900;color:#fff;background:'+badge+';border-radius:999px;padding:2px 10px">'+esc(m.confidenceLabel)+'</span></div>'
       +'<p style="margin:6px 0;font-size:14px">'+esc(t.desc)+'</p>'
       +(t.hits.length?'<div class="muted">当てはまった特徴：'+t.hits.map(esc).join("・")+'</div>':'');
     const others=m.top.slice(1).filter(x=>x.pct>=8);
-    if(others.length) h+='<div style="margin-top:10px;font-size:13.5px"><b>ほかに考えられるもの</b><ul class="list" style="margin-top:2px">'+others.map(x=>'<li>'+esc(x.name)+'</li>').join("")+'</ul></div>';
+    const body=(F.CARE[t.id]||{}).body;
+    if(body) h+='<div style="margin-top:10px;background:#f0f9ff;border-radius:10px;padding:10px 12px;font-size:14px"><b style="color:#0369a1">🦴 体の仕組み</b><br>'+esc(body)+'</div>';
+    if(others.length) h+='<div style="margin-top:10px;font-size:13.5px"><b>ほかに考えられる可能性</b><ul class="list" style="margin-top:2px">'+others.map(x=>'<li>'+esc(x.name)+'</li>').join("")+'</ul></div>';
     h+='<div class="muted" style="margin-top:8px">来院時に施術者が検査（'+t.tests.slice(0,2).map(esc).join("・")+' など）で確かめます。これは診断ではありません。</div>';
     return h+'</div>';
+  }
+  function triageHtml(r){
+    const t=r.triage; if(!t) return "";
+    const c={emergency:["#b91c1c","#fef2f2","#fecaca","🚑"],hospital:["#b45309","#fffbeb","#fde68a","🏥"],clinic:["#047857","#ecfdf5","#a7f3d0","✅"]}[t.level];
+    let h='<div class="card" style="border:2px solid '+c[2]+';background:'+c[1]+'"><h2 style="color:'+c[0]+'">'+c[3]+' '+esc(t.title)+'</h2><p style="margin:0 0 6px;font-size:14px">'+esc(t.lead)+'</p>';
+    if(t.reasons.length) h+='<ul class="list">'+t.reasons.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>';
+    if(t.depts.length) h+='<div style="margin-top:6px;font-size:13.5px"><b>受診先の目安：</b>'+t.depts.map(esc).join("／")+'</div>';
+    if(t.level==="emergency") h+='<div class="actions" style="margin-top:10px"><a class="big" style="background:#b91c1c" href="tel:119">119番に電話する</a><a class="big ghost" href="tel:%237119">救急安心センター（#7119）に相談</a></div>';
+    return h+'</div>';
+  }
+  function careHtml(r){
+    const c=r.care; if(!c) return "";
+    const pre=r.status==="refer"||(r.triage&&r.triage.level==="hospital")?"医療機関で問題がなければ、":"";
+    const blk=(a,label)=>'<div style="border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px"><div style="font-size:12px;font-weight:900;color:var(--sub)">'+label+'</div><div style="font-size:17px;font-weight:900;color:var(--navy)">'+esc(a.full)+'</div><div style="font-size:13.5px;margin-top:4px">'+esc(a.effect)+'</div><div class="tags" style="margin-top:6px">'+a.menus.map(m=>'<span>'+esc(m)+'</span>').join("")+'</div></div>';
+    let h='<div class="card"><h2>💆 おすすめの施術（推奨施術候補）</h2><div style="font-size:14px">'+esc(pre)+'<b>'+esc(c.main.name)+'</b>'+(c.sub?'を中心に<b>'+esc(c.sub.name)+'</b>を組み合わせる':'')+'のがおすすめです。</div>'
+      +'<div style="background:#fff7ed;border-radius:10px;padding:10px 12px;margin-top:8px;font-size:14px"><b>この施術を選ぶ理由</b><br>'+esc(c.why)+'</div>'
+      +blk(c.main,"中心にする施術")+(c.sub?blk(c.sub,"組み合わせる施術"):"");
+    if(c.months) h+='<div style="margin-top:10px;font-size:14px"><b>必要な期間の目安：</b>約'+c.months+'ヶ月（'+c.weeks+'週）。最初は'+esc(c.firstFreq)+'の通院がおすすめです。</div>';
+    if(c.notes.length) h+='<ul class="list" style="margin-top:6px;font-size:13px">'+c.notes.map(n=>'<li>'+esc(n)+'</li>').join("")+'</ul>';
+    return h+'<div class="muted" style="margin-top:6px">最終的な施術内容は、初回の検査のあとに施術者がご説明して一緒に決めます。</div></div>';
   }
   function editButtons(){
     if(st.saved) return '<button type="button" class="big ghost" id="again">もう一度アンケートに答える</button>';

@@ -134,6 +134,8 @@
     const e=st.edits; e.phases=e.phases||[];
     let h='<h2>受付番号 <span class="code">'+esc(r.code)+'</span>　<span class="muted">'+esc(String(r.created_at).slice(0,16).replace("T"," "))+'・ルール '+esc(base.rulesVersion||"")+'</span></h2>';
     if(base.status==="refer") h+='<div class="alert">⚠ 危険なサイン：'+(base.redFlags||[]).map(esc).join("・")+'<br>患者様には医療機関の受診をご案内しています（フリーパスは提案していません）。</div>';
+    if(base.triage) h+='<div style="margin:6px 0;font-size:13px;padding:8px 10px;border-radius:8px;background:'+({emergency:"#fef2f2",hospital:"#fffbeb",clinic:"#ecfdf5"}[base.triage.level])+'"><b>受診の目安：'+esc(base.triage.title)+'</b>'+(base.triage.depts.length?'（'+base.triage.depts.map(esc).join("／")+'）':'')+(base.triage.reasons.length?'<br>'+base.triage.reasons.map(esc).join('<br>'):'')+'</div>';
+    if(base.care) h+='<div style="font-size:13px;margin-bottom:6px"><b>おすすめの施術：</b>'+esc(base.care.main.full)+(base.care.sub?' ＋ '+esc(base.care.sub.full):'')+'／約'+esc(base.care.months)+'ヶ月</div>';
     h+='<h3>回答</h3><dl class="kv">'+(base.summary||[]).map(s=>'<dt>'+esc(s.label)+'</dt><dd>'+esc(s.value)+'</dd>').join("")+'</dl>';
     if(base.match) h+='<h3>近い症状のパターン（アンケートからの目安・'+esc(base.match.confidenceLabel)+'）</h3><ol style="font-size:13px;margin:0;padding-left:20px">'+base.match.top.map(t=>'<li><b>'+esc(t.staffName)+'</b> '+t.pct+'%'+(t.hits.length?'<br><span class="muted">当てはまり：'+t.hits.map(esc).join("・")+'</span>':'')+'<br><span class="muted">検査：'+(t.tests||[]).map(esc).join("／")+'</span></li>').join("")+'</ol>';
     if(base.status!=="refer"&&base.plan){
