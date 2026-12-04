@@ -124,12 +124,12 @@
   const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const DEMO=params.get("demo")==="1"; // デモ：回答を保存しない・AIを呼ばない・予約に進まない
   const DEMO_CASES=[
-    {label:"肩：腕が上がらず夜うずく（40代女性）",a:{region:"neck_shoulder",redflags:[],age:"40s",sex:"female",pregnant:"no",pain:6,symptom:"arm",detail:["night","behind","armup"],desk:"lt2",onset:"3m",cause:"none",recur:"first",life:"high",goal:"daily",freq:"2",contract:"undecided"}},
-    {label:"腰：何年も続く重だるさ（40代男性）",a:{region:"low_back",redflags:[],age:"40s",sex:"male",pain:5,symptom:"sit",detail:["sit","morning"],onset:"1y",cause:"none",recur:"always",life:"some",goal:"prevent",freq:"2",contract:"pass"}},
-    {label:"膝：階段と立ち上がりがつらい（60代女性）",a:{region:"knee",redflags:[],age:"60s",sex:"female",pain:7,symptom:"stairs",detail:["stairs","start"],weight_bear:"pain",onset:"1y",cause:"none",recur:"always",life:"high",goal:"prevent",freq:"2",contract:"pass"}},
-    {label:"腰：歩くと脚がしびれる（判定保留の例）",a:{region:"low_back",redflags:[],age:"60s",sex:"male",pain:6,symptom:"leg",numb_side:"one",walk_rest:"yes",detail:["extend"],onset:"6m",cause:"none",recur:"months",life:"high",goal:"daily",freq:"1",contract:"undecided"}},
-    {label:"危険なサインがある例（すぐ救急）",a:{region:"low_back",redflags:["rf_bladder"],age:"60s",sex:"male",pain:8,symptom:"leg",numb_side:"both",walk_rest:"no",detail:["weak"],onset:"1w",cause:"none",recur:"first",life:"severe",goal:"pain",freq:"1",contract:"undecided"}},
-    {label:"首・肩こりと頭痛（30代女性・デスクワーク）",a:{region:"neck_shoulder",redflags:[],age:"20s",sex:"female",pregnant:"no",pain:5,symptom:"stiff",detail:["headache"],desk:"gt5",onset:"1y",cause:"none",recur:"always",life:"some",goal:"posture",freq:"1",contract:"pass"}},
+    {label:"肩：腕が上がらず夜うずく（40代女性）",a:{region:"neck_shoulder",redflags:[],age:"40s",sex:"female",pregnant:"no",pain:6,symptom:"arm",detail:["night","behind","armup"],desk:"lt2",onset:"3m",cause:"none",recur:"first",life:"high",goal:"daily",freq:"2",attitude:"follow"}},
+    {label:"腰：何年も続く重だるさ（40代男性）",a:{region:"low_back",redflags:[],age:"40s",sex:"male",pain:5,symptom:"sit",detail:["sit","morning"],onset:"1y",cause:"none",recur:"always",life:"some",goal:"prevent",freq:"2",attitude:"keep"}},
+    {label:"膝：階段と立ち上がりがつらい（60代女性）",a:{region:"knee",redflags:[],age:"60s",sex:"female",pain:7,symptom:"stairs",detail:["stairs","start"],weight_bear:"pain",onset:"1y",cause:"none",recur:"always",life:"high",goal:"prevent",freq:"2",attitude:"keep"}},
+    {label:"腰：歩くと脚がしびれる（判定保留の例）",a:{region:"low_back",redflags:[],age:"60s",sex:"male",pain:6,symptom:"leg",numb_side:"one",walk_rest:"yes",detail:["extend"],onset:"6m",cause:"none",recur:"months",life:"high",goal:"daily",freq:"1",attitude:"follow"}},
+    {label:"危険なサインがある例（すぐ救急）",a:{region:"low_back",redflags:["rf_bladder"],age:"60s",sex:"male",pain:8,symptom:"leg",numb_side:"both",walk_rest:"no",detail:["weak"],onset:"1w",cause:"none",recur:"first",life:"severe",goal:"pain",freq:"1",attitude:"follow"}},
+    {label:"首・肩こりと頭痛（30代女性・デスクワーク）",a:{region:"neck_shoulder",redflags:[],age:"20s",sex:"female",pregnant:"no",pain:5,symptom:"stiff",detail:["headache"],desk:"gt5",onset:"1y",cause:"none",recur:"always",life:"some",goal:"posture",freq:"1",attitude:"keep"}},
   ];
   const store={get(k,s){ try{ return JSON.parse((s?sessionStorage:localStorage).getItem(k)||"null"); }catch(e){ return null; } },
                set(k,v,s){ try{ (s?sessionStorage:localStorage).setItem(k,JSON.stringify(v)); }catch(e){} },
@@ -323,7 +323,7 @@
     // 5 施術 6 頻度 7 期間（4つの時期）
     const p=r.plan;
     h+=r.care?careHtml(r):'<div class="card"><h2>💆 推奨施術候補</h2><div class="tags">'+r.treatments.map(t=>'<span>'+esc(t)+'</span>').join("")+'</div><div class="muted" style="margin-top:6px">可能性のある症状がしぼりきれないため、初回の検査のあとに施術者が整体・矯正・鍼灸から選びます。</div></div>';
-    h+='<div class="card"><h2>🗓 改善計画期間 <span style="margin-left:auto;font-size:13px">約'+p.months+'ヶ月（'+p.totalWeeks+'週・'+p.visits+'回ほど）</span></h2><div class="phases">'
+    h+='<div class="card"><h2>🗓 改善計画期間 <span style="margin-left:auto;font-size:13px">約'+p.months+'ヶ月（'+p.totalWeeks+'週・'+p.visits+'回ほど）</span></h2>'+(r.visitNote?'<div style="background:#f5f3ff;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:14px"><b style="color:#6d28d9">🗣 通院について</b><br>'+esc(r.visitNote)+'</div>':'')+'<div class="phases">'
       +p.phases.map((ph,i)=>'<div class="ph" style="--c:'+PHASE_COLORS[i]+'"><div class="t"><span>'+esc(ph.name)+'</span><small>'+(ph.weeks?ph.weeks+'週・':'')+esc(ph.freq)+'</small></div><div class="g">'+esc(ph.goal)+'</div><div class="tr">施術：'+ph.treat.map(esc).join("／")+'</div><div class="tr">おうちで：'+ph.home.map(esc).join("／")+'</div></div>').join("")
       +'</div><h2 style="margin-top:14px">🚶 通院頻度</h2><ul class="list">'+p.phases.map(ph=>'<li>'+esc(ph.name)+'：'+esc(ph.freq)+'</li>').join("")+'</ul>'
       +(p.factors.length?'<div class="muted" style="margin-top:6px">期間を調整した理由：'+p.factors.map(esc).join("・")+'</div>':'')+'</div>';

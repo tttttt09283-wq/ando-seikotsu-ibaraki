@@ -138,7 +138,12 @@ for (const [dname, dev] of DEVICES) {
     await tap(page, "くり返さない体に");
     if (SHOTS && dname === "iPhone 14") await page.screenshot({ path: `${SHOTS}/3-question-freq.png` });
     await tap(page, "週2回");
-    await tap(page, "定額の通い放題");
+    // 通院への考え（6つから1つ）
+    assert.equal(await title(page), "通院への考えを教えてください");
+    assert.equal(await page.locator("#stage button.opt").count(), 6);
+    await checkScreen(page, "通院への考え");
+    if (SHOTS && dname === "iPhone 14") await page.screenshot({ path: `${SHOTS}/11-question-attitude.png` });
+    await tap(page, "時間がかかってもいい状態");
     // 結果
     await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
     await page.locator(".code", { hasText: "TEST23" }).waitFor();
@@ -148,6 +153,7 @@ for (const [dname, dev] of DEVICES) {
     }
     assert.ok((await page.locator(".card", { hasText: "🩺 可能性のある症状" }).textContent()).includes("腰"));
     for (const ph of ["初期", "改善期", "安定期", "メンテナンス期"]) assert.ok(await page.locator(".ph .t", { hasText: ph }).count() > 0, ph);
+    assert.ok((await page.locator(".card", { hasText: "改善計画期間" }).textContent()).includes("通院について"));
     // お支払い方法のカード（プラン・金額・比較表）は出さない
     await noPayment(page, "結果");
     const href = await page.locator("#linebook").getAttribute("href");
@@ -190,7 +196,7 @@ await scenario("iPhone 14：危険なサイン → 最後まで答えて、結�
   for (const t of ["お尻〜脚にしびれ", "両側", "いいえ"]) await tap(page, t);
   await page.locator("#stage button.opt", { hasText: "脚に力が入りにくい" }).click();
   await page.locator("#multigo").click(); await page.waitForTimeout(260);
-  for (const t of ["1週間以内", "思い当たらない", "今回がはじめて", "眠れない", "まず痛みをとりたい", "週1回", "説明を聞いてから"]) await tap(page, t);
+  for (const t of ["1週間以内", "思い当たらない", "今回がはじめて", "眠れない", "まず痛みをとりたい", "週1回", "先生の指示に従う"]) await tap(page, t);
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
   const tri = await page.locator("#stage .card").first().textContent();
   assert.ok(tri.includes("すぐに救急") && tri.includes("119"), tri);
@@ -221,7 +227,7 @@ await scenario("iPhone SE：料金の設定がどうでも、お支払い方法�
   await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
   for (const t of ["腰", "どれも当てはまらない", "40〜50代", "男性"]) await tap(page, t);
   await page.locator("#stage .pain button", { hasText: /^5$/ }).click(); await page.waitForTimeout(260);
-  for (const t of ["前かがみ", "どれも当てはまらない", "1ヶ月以内", "思い当たらない", "今回がはじめて", "家事・仕事が少しつらい", "まず痛みをとりたい", "週2回", "1回ずつ払いたい"]) await tap(page, t);
+  for (const t of ["前かがみ", "どれも当てはまらない", "1ヶ月以内", "思い当たらない", "今回がはじめて", "家事・仕事が少しつらい", "まず痛みをとりたい", "週2回", "一回でよくなると思っている"]) await tap(page, t);
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
   await page.waitForTimeout(300);
   await noPayment(page, "AI ON");
@@ -236,7 +242,7 @@ await scenario("iPhone 14：施術者が変更した結果を患者様が見る�
   const tmp = await browser.newPage(); await tmp.goto(BASE + "/survey.html");
   const saved = await tmp.evaluate(() => {
     const F = window.FreepassLogic; let a = {};
-    const picks = { region: "knee", redflags: [], age: "60s", sex: "female", detail: ["stairs", "start"], pain: 7, symptom: "stairs", weight_bear: "pain", onset: "1y", cause: "none", recur: "always", life: "high", goal: "daily", freq: "2", contract: "undecided" };
+    const picks = { region: "knee", redflags: [], age: "60s", sex: "female", detail: ["stairs", "start"], pain: 7, symptom: "stairs", weight_bear: "pain", onset: "1y", cause: "none", recur: "always", life: "high", goal: "daily", freq: "2", attitude: "follow" };
     let q; while ((q = F.nextQuestion(a))) a = F.answer(a, q, picks[q]);
     const r = F.evaluate(a); delete r.answers;
     return { code: "TEST23", answers: a, result: r, staff_plan: { phases: [{ weeks: 3, freq: "週3回", perWeek: 3 }], recommended: "m3", reason: "まず3ヶ月で集中して、再評価で見直します", reevaluation: "2026-12-22", note: "膝のストレッチを毎日" }, staff_updated_at: "2026-12-05T10:00:00Z" };
