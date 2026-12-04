@@ -70,13 +70,18 @@ test("分岐：部位ごとに専用の質問が出て、関係のない質問�
   assert.ok(sp.seen.includes("event"));
 });
 
-test("分岐：危険なサインがあれば、残りの質問をせずに受診のご案内", () => {
-  const { seen, result } = run({ region: "low_back", redflags: ["rf_bladder"] });
-  assert.deepEqual(seen, ["region", "redflags"]);
+test("分岐：危険なサインがあっても最後まで質問が進み、結果で受診をご案内する", () => {
+  const { seen, result } = run({ ...BASE, redflags: ["rf_bladder"] });
+  // 危険なサインのあとも同じ質問が続く（アンケートを途中で止めない）
+  assert.deepEqual(seen, run(BASE).seen);
   assert.equal(result.status, "refer");
   assert.equal(result.recommended.id, "refer");
-  assert.equal(result.pass, undefined);
-  assert.ok(result.message.includes("医療機関"));
+  assert.equal(result.pass, null);
+  assert.equal(result.triage.level, "emergency");
+  assert.ok(result.triage.title.includes("救急"));
+  assert.ok(result.triage.depts.some((d) => d.includes("救急")));
+  // 可能性のある症状・体の仕組みは出す（料金プランは出さない）
+  assert.ok(result.match && result.match.top.length > 0);
   // 部位で出す危険なサインが変わる（頭痛の急な激痛は腰では出さない）
   const rf = F.questionById("redflags");
   assert.ok(F.optionsOf(rf, { region: "head" }).some((o) => o.v === "rf_thunder"));
@@ -109,9 +114,10 @@ test("回答を変えたら、それ以降の分岐と回答を計算し直す�
   assert.equal(a.freq, undefined);
   assert.equal(a.contract, undefined);
   assert.equal(F.nextQuestion(a), "traffic_doctor");
-  // 危険なサインを選び直すと、ほかの回答はすべて流れから外れる
+  // 危険なサインを選び直しても、ほかの回答は残る（最後まで質問を続けるため）
   const b = F.answer(run(BASE).answers, "redflags", ["rf_fever"]);
-  assert.deepEqual(Object.keys(b).sort(), ["redflags", "region"]);
+  assert.equal(b.freq, "2");
+  assert.deepEqual(plain(b.redflags), ["rf_fever"]);
 });
 
 test("戻る：前の質問・次の質問", () => {
@@ -281,7 +287,7 @@ test("施術者の変更：時期・頻度・おすすめ・理由・再評価�
   assert.equal(bad.plan.phases[0].weeks, base.plan.phases[0].weeks);
   assert.equal(bad.reevaluationDate, undefined);
   // 受診のご案内は変えられない
-  const refer = run({ region: "low_back", redflags: ["rf_fever"] }).result;
+  const refer = run({ ...BASE, redflags: ["rf_fever"] }).result;
   assert.equal(F.applyStaffEdits(refer, { recommended: "m3" }).recommended.id, "refer");
 });
 
@@ -291,7 +297,7 @@ test("生成AI：渡すのは匿名の内容だけで、判定と食い違う文
   assert.equal(p.recommended.label, "フリーパス 6ヶ月");
   assert.ok(!JSON.stringify(p).includes("redflags"));
   // 受診のご案内はAIに書かせない
-  assert.equal(sanitizePayload(plain(F.aiPayload(run({ region: "low_back", redflags: ["rf_fever"] }).result))), null);
+  assert.equal(sanitizePayload(plain(F.aiPayload(run({ ...BASE, redflags: ["rf_fever"] }).result))), null);
   assert.equal(F.aiPayload(F.evaluate({ region: "knee" })), null);
   // 合っている文章
   assert.ok(checkAiText(p, { reason: "くり返しを防ぐために、フリーパス 6ヶ月をおすすめします。", explanation: "総額¥72,600（月額12,100円）です。ご自身で選べます。" }));
@@ -338,7 +344,7 @@ test("近い症状：首・肩を選んだら肩の状態（五十肩・腱板�
   assert.equal(m.top[0].id, "frozen");
   // 患者様向けの名前と説明（診断名として言い切らない）
   assert.ok(m.top[0].name.includes("五十肩"));
-  assert.ok(m.top[0].desc.includes("近い"));
+  assert.ok(m.top[0].desc.includes("可能性"));
   const pct = m.top.reduce((t, x) => t + x.pct, 0);
   assert.ok(pct <= 101 && pct >= 90, `確からしさの合計 ${pct}`);
 });
@@ -381,4 +387,67 @@ test("施術者が確かめた状態を記録できる（一致率の見直し�
 test("料金：都度払いの「〜円から」", () => {
   assert.equal(F.normalizePricing({ perVisit: 3600, perVisitFrom: true }).perVisitFrom, true);
   assert.equal(F.normalizePricing({ perVisit: 3600 }).perVisitFrom, false);
+});
+
+// ===== 受診の判断（すぐ救急／まず検査／整骨院で）と施術の選び方 =====
+test("受診の判断：救急・まず検査・整骨院の3つに分かれる", () => {
+  // 救急：胸の痛み（背中）、突然の激しい頭痛
+  const chest = run({ ...BASE, region: "back", symptom: "stiff", desk: "lt2", redflags: ["rf_chest"] }).result;
+  assert.equal(chest.triage.level, "emergency");
+  assert.ok(chest.triage.lead.includes("119"));
+  // まず検査：発熱 → 内科
+  const fever = run({ ...BASE, redflags: ["rf_fever"] }).result;
+  assert.equal(fever.triage.level, "hospital");
+  assert.ok(fever.triage.depts.includes("内科"));
+  // まず検査：歩くと脚がしびれ休むと楽（狭窄の疑い）→ 判定保留
+  const sten = run({ ...BASE, age: "60s", symptom: "leg", numb_side: "one", walk_rest: "yes" }).result;
+  assert.equal(sten.triage.level, "hospital");
+  assert.equal(sten.status, "hold");
+  // まず検査：膝が引っかかる（半月板の可能性）
+  const men = run({ ...BASE, region: "knee", age: "20s", symptom: "lock", weight_bear: "pain", detail: ["lock", "swell"], cause: "sports", onset: "1m", event: "none" }).result;
+  assert.equal(men.match.top[0].id, "meniscus");
+  assert.equal(men.triage.level, "hospital");
+  // 整骨院：慢性腰痛
+  const lbp = run({ ...BASE, symptom: "sit", detail: ["sit"], onset: "1y" }).result;
+  assert.equal(lbp.triage.level, "clinic");
+  assert.equal(lbp.status, "ok");
+});
+
+test("施術の選び方：可能性のある症状から整体・矯正・鍼灸を決め、期間も出す", () => {
+  const lbp = run({ ...BASE, symptom: "sit", detail: ["sit"], onset: "1y" }).result;
+  assert.equal(lbp.match.top[0].id, "chronic_lbp");
+  assert.equal(lbp.care.main.key, "kyosei");
+  assert.equal(lbp.care.sub.key, "seitai");
+  assert.ok(lbp.care.main.menus.includes("骨盤矯正"));
+  assert.ok(lbp.care.body.includes("非特異的腰痛"));
+  assert.equal(lbp.care.months, lbp.plan.months);
+  assert.ok(lbp.treatments.includes("骨盤矯正"));
+  // 五十肩 → 鍼灸が中心
+  const fz = run({ ...BASE, region: "neck_shoulder", symptom: "arm", desk: "lt2", detail: ["night", "behind", "armup"], onset: "3m" }).result;
+  assert.equal(fz.care.main.key, "shinkyu");
+  assert.ok(fz.care.notes.some((n) => n.includes("同意書")));
+  // 肩こり → 整体が中心
+  const sh = run({ ...BASE, region: "neck_shoulder", sex: "female", pregnant: "no", symptom: "stiff", desk: "2to5", detail: [], onset: "1y" }).result;
+  assert.equal(sh.care.main.key, "seitai");
+});
+
+test("施術の選び方：妊娠中・産後は電気（ハイボルテージ）を外す", () => {
+  const r = run({ ...BASE, sex: "female", age: "20s", pregnant: "yes", symptom: "sit", detail: ["sit", "start", "point"], onset: "3m" }).result;
+  assert.equal(r.match.top[0].id, "si_joint");
+  assert.equal(r.care.main.key, "kyosei");
+  for (const k of ["main", "sub"]) assert.ok(!r.care[k].menus.some((m) => /ハイボルテージ/.test(m)), k);
+  assert.ok(r.care.notes.some((n) => n.includes("妊娠中")));
+});
+
+test("施術の選び方：全部の状態に、理由と体の仕組みがある", () => {
+  const ctx3 = {};
+  vm.runInNewContext(readFileSync(new URL("../symptom-logic.js", import.meta.url), "utf8"), ctx3);
+  for (const c of ctx3.SymptomLogic.CONDITIONS) {
+    const k = F.CARE[c.id];
+    assert.ok(k && k.why && k.body, c.id);
+    assert.ok(F.APPROACH_INFO[k.main] && (!k.sub || F.APPROACH_INFO[k.sub]), c.id);
+  }
+  // 可能性がしぼれないときは施術を決めつけない
+  const low = F.matchSymptoms({ region: "neck_shoulder", age: "20s", sex: "female", symptom: "numb", numb_side: "one", desk: "gt5", detail: ["armup"], onset: "3m", cause: "none" });
+  assert.equal(low.confidence, "low");
 });

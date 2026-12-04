@@ -54,22 +54,24 @@
     {v:"head",label:"頭痛",icon:"🤕",sym:"head"},
   ];
   // 危険なサイン（regions を書いたものはその部位のときだけ出す）
+  // level：emergency＝すぐに救急、hospital＝整骨院の前に医療機関で検査。dept：受診先の目安。why：体の中で起きているかもしれないこと
   const RED_FLAGS=[
-    {v:"rf_trauma",label:"ケガのあと形が変わった・強く腫れている・体重をかけられない"},
-    {v:"rf_fever",label:"熱がある・体がとてもだるい"},
-    {v:"rf_night",label:"じっとしていても、夜中もずっと強く痛む"},
-    {v:"rf_weight",label:"理由のわからない体重の減少"},
-    {v:"rf_palsy",label:"手足の力がどんどん入らなくなる"},
-    {v:"rf_both",label:"両手・両脚にしびれが広がっている"},
-    {v:"rf_bladder",label:"尿や便が出にくい・もれる・股のまわりがしびれる",regions:["low_back","hip","back"]},
-    {v:"rf_chest",label:"胸の痛み・息苦しさ・冷や汗",regions:["back","neck_shoulder"]},
-    {v:"rf_thunder",label:"突然の激しい頭痛（今までで一番）",regions:["head","neck_shoulder"]},
-    {v:"rf_neuro",label:"ろれつが回らない・顔のゆがみ・ものが二重に見える",regions:["head","neck_shoulder"]},
+    {v:"rf_trauma",label:"ケガのあと形が変わった・強く腫れている・体重をかけられない",level:"hospital",dept:"整形外科",why:"骨折や靭帯が切れているなど、レントゲン・MRIで確かめる必要があるケガの可能性があります"},
+    {v:"rf_fever",label:"熱がある・体がとてもだるい",level:"hospital",dept:"内科",why:"体の中の炎症や感染が痛みの原因になっている可能性があります"},
+    {v:"rf_night",label:"じっとしていても、夜中もずっと強く痛む",level:"hospital",dept:"整形外科・内科",why:"姿勢や動きで変わらない痛みは、筋肉や関節以外（内臓・骨の病気など）が原因のことがあります"},
+    {v:"rf_weight",label:"理由のわからない体重の減少",level:"hospital",dept:"内科",why:"体重の減少と痛みが重なるときは、内科の病気が隠れていないか確かめる必要があります"},
+    {v:"rf_palsy",label:"手足の力がどんどん入らなくなる",level:"emergency",dept:"救急・整形外科・脳神経外科",why:"神経が強く圧迫されている、または脳・脊髄の病気の可能性があり、早い治療が必要です"},
+    {v:"rf_both",label:"両手・両脚にしびれが広がっている",level:"hospital",dept:"整形外科（脊椎）・脳神経内科",why:"首や腰の脊髄、または全身の神経の病気を確かめる必要があります"},
+    {v:"rf_bladder",label:"尿や便が出にくい・もれる・股のまわりがしびれる",regions:["low_back","hip","back"],level:"emergency",dept:"救急・整形外科",why:"腰の神経の束（馬尾）が強く圧迫されている可能性があり、すぐに治療が必要です"},
+    {v:"rf_chest",label:"胸の痛み・息苦しさ・冷や汗",regions:["back","neck_shoulder"],level:"emergency",dept:"救急（循環器内科）",why:"心臓や大きな血管の病気で、背中や肩に痛みが出ることがあります"},
+    {v:"rf_thunder",label:"突然の激しい頭痛（今までで一番）",regions:["head","neck_shoulder"],level:"emergency",dept:"救急（脳神経外科）",why:"脳の血管の病気（くも膜下出血など）の可能性があります"},
+    {v:"rf_neuro",label:"ろれつが回らない・顔のゆがみ・ものが二重に見える",regions:["head","neck_shoulder"],level:"emergency",dept:"救急（脳神経外科）",why:"脳の血管がつまる・破れるなどの可能性があります"},
   ];
   const NONE="none";
   const has=(a,id)=>a[id]!==undefined&&a[id]!==null;
   const isIn=(a,id,vals)=>vals.includes(a[id]);
-  const noRedFlag=a=>Array.isArray(a.redflags)&&a.redflags.length===0;
+  // 危険なサインの質問に答えたら、当てはまるものがあっても最後まで質問を続ける（結果で「すぐ病院へ／まず検査／整骨院で」を判断する）
+  const noRedFlag=a=>Array.isArray(a.redflags);
 
   // 部位ごとの専用の質問（症状のタイプ）
   const TYPE_OPTIONS={
@@ -429,41 +431,162 @@
   };
   // 患者様向けの名前と説明（診断名として断定しない）
   const PATIENT_INFO={
-    stiff_neck:{name:"首まわりの筋肉の緊張（首こり・ストレートネック傾向）",desc:"長い時間うつむく姿勢が続き、首を支える筋肉が疲れて硬くなっている状態に近いです。"},
-    shoulder_stiff:{name:"肩まわりの筋肉の緊張（肩こり）",desc:"首から肩・肩甲骨まわりの筋肉がこわばり、血の巡りが悪くなっている状態に近いです。"},
-    neck_sprain:{name:"寝違え（首の筋肉・関節の急な痛み）",desc:"寝ている間の姿勢などで、首の筋肉や関節に急に負担がかかった状態に近いです。"},
-    cervical_radic:{name:"首の神経への負担（頚椎からくる腕のしびれ）",desc:"首の骨のあいだで神経が刺激され、腕や手に響いている状態に近いです。"},
-    tos:{name:"首の付け根〜鎖骨まわりでの神経・血管の圧迫",desc:"なで肩や猫背で、腕へ向かう神経や血管が首の付け根で圧迫されている状態に近いです。"},
-    whiplash:{name:"むち打ち（首の捻挫）",desc:"事故の衝撃で、首の筋肉や靭帯が引き伸ばされた状態に近いです。"},
-    frozen:{name:"五十肩（肩の関節が硬くなる状態）",desc:"肩の関節を包む組織に炎症が起き、動かせる範囲が狭くなっている状態に近いです。"},
-    rotator:{name:"肩のインナーマッスル（腱板）の傷み",desc:"腕を持ち上げる肩の深い筋肉の腱が傷み、力が入りにくくなっている状態に近いです。"},
-    impinge:{name:"腕を上げるときの肩の挟まり（インピンジメント）",desc:"腕を上げる途中で、肩の中の腱が骨のあいだに挟まって痛む状態に近いです。"},
-    back_myofascial:{name:"背中の筋肉・筋膜の痛み",desc:"姿勢や動きのくせで、背中の筋肉や膜が硬くなり痛みが出ている状態に近いです。"},
-    intercostal:{name:"肋骨に沿った神経の痛み（肋間神経痛）",desc:"肋骨のあいだを通る神経が刺激されて、痛みが走る状態に近いです。"},
-    chronic_lbp:{name:"慢性的な腰の筋肉の疲れ（慢性腰痛）",desc:"腰痛の多くはこのタイプです。筋肉の疲れや姿勢のくせが重なり、重だるさや痛みが続いている状態に近いです。"},
-    acute_lbp:{name:"ぎっくり腰（急性の腰痛）",desc:"重い物を持つなどのきっかけで、腰の筋肉や関節に急に負担がかかった状態に近いです。"},
-    disc_hernia:{name:"腰の神経への負担（椎間板ヘルニアの傾向）",desc:"背骨のクッションが神経に触れて、お尻や脚に痛み・しびれが響いている状態に近いです。"},
+    stiff_neck:{name:"首まわりの筋肉の緊張（首こり・ストレートネック傾向）",desc:"長い時間うつむく姿勢が続き、首を支える筋肉が疲れて硬くなっている状態の可能性があります。"},
+    shoulder_stiff:{name:"肩まわりの筋肉の緊張（肩こり）",desc:"首から肩・肩甲骨まわりの筋肉がこわばり、血の巡りが悪くなっている状態の可能性があります。"},
+    neck_sprain:{name:"寝違え（首の筋肉・関節の急な痛み）",desc:"寝ている間の姿勢などで、首の筋肉や関節に急に負担がかかった状態の可能性があります。"},
+    cervical_radic:{name:"首の神経への負担（頚椎からくる腕のしびれ）",desc:"首の骨のあいだで神経が刺激され、腕や手に響いている状態の可能性があります。"},
+    tos:{name:"首の付け根〜鎖骨まわりでの神経・血管の圧迫",desc:"なで肩や猫背で、腕へ向かう神経や血管が首の付け根で圧迫されている状態の可能性があります。"},
+    whiplash:{name:"むち打ち（首の捻挫）",desc:"事故の衝撃で、首の筋肉や靭帯が引き伸ばされた状態の可能性があります。"},
+    frozen:{name:"五十肩（肩の関節が硬くなる状態）",desc:"肩の関節を包む組織に炎症が起き、動かせる範囲が狭くなっている状態の可能性があります。"},
+    rotator:{name:"肩のインナーマッスル（腱板）の傷み",desc:"腕を持ち上げる肩の深い筋肉の腱が傷み、力が入りにくくなっている状態の可能性があります。"},
+    impinge:{name:"腕を上げるときの肩の挟まり（インピンジメント）",desc:"腕を上げる途中で、肩の中の腱が骨のあいだに挟まって痛む状態の可能性があります。"},
+    back_myofascial:{name:"背中の筋肉・筋膜の痛み",desc:"姿勢や動きのくせで、背中の筋肉や膜が硬くなり痛みが出ている状態の可能性があります。"},
+    intercostal:{name:"肋骨に沿った神経の痛み（肋間神経痛）",desc:"肋骨のあいだを通る神経が刺激されて、痛みが走る状態の可能性があります。"},
+    chronic_lbp:{name:"慢性的な腰の筋肉の疲れ（慢性腰痛）",desc:"腰痛の多くはこのタイプです。筋肉の疲れや姿勢のくせが重なり、重だるさや痛みが続いている状態の可能性があります。"},
+    acute_lbp:{name:"ぎっくり腰（急性の腰痛）",desc:"重い物を持つなどのきっかけで、腰の筋肉や関節に急に負担がかかった状態の可能性があります。"},
+    disc_hernia:{name:"腰の神経への負担（椎間板ヘルニアの傾向）",desc:"背骨のクッションが神経に触れて、お尻や脚に痛み・しびれが響いている状態の可能性があります。"},
     stenosis:{name:"腰の神経の通り道が狭くなる状態（脊柱管狭窄の傾向）",desc:"歩くと脚がしびれ、少し休むと楽になる特徴があります。医療機関での確認もおすすめします。"},
-    facet:{name:"腰の小さな関節の痛み（椎間関節性の腰痛）",desc:"背骨どうしをつなぐ小さな関節に負担がかかり、反ったときに痛む状態に近いです。"},
-    si_joint:{name:"骨盤の関節の痛み（仙腸関節の痛み）",desc:"骨盤のつなぎ目に負担がかかり、お尻の上や腰骨の下が痛む状態に近いです。産後にも多いです。"},
-    hip_oa:{name:"股関節の軟骨のすり減り（変形性股関節症の傾向）",desc:"股関節の軟骨が少しずつすり減り、歩き始めや階段で痛む状態に近いです。"},
-    piriformis:{name:"お尻の深い筋肉による神経の圧迫（梨状筋症候群）",desc:"お尻の奥の筋肉が硬くなり、その下を通る神経を圧迫している状態に近いです。"},
+    facet:{name:"腰の小さな関節の痛み（椎間関節性の腰痛）",desc:"背骨どうしをつなぐ小さな関節に負担がかかり、反ったときに痛む状態の可能性があります。"},
+    si_joint:{name:"骨盤の関節の痛み（仙腸関節の痛み）",desc:"骨盤のつなぎ目に負担がかかり、お尻の上や腰骨の下が痛む状態の可能性があります。産後にも多いです。"},
+    hip_oa:{name:"股関節の軟骨のすり減り（変形性股関節症の傾向）",desc:"股関節の軟骨が少しずつすり減り、歩き始めや階段で痛む状態の可能性があります。"},
+    piriformis:{name:"お尻の深い筋肉による神経の圧迫（梨状筋症候群）",desc:"お尻の奥の筋肉が硬くなり、その下を通る神経を圧迫している状態の可能性があります。"},
     knee_oa:{name:"膝の軟骨のすり減り（変形性膝関節症の傾向）",desc:"年齢とともに増え、女性に多い状態です。立ち上がりや階段で痛みやすくなります。"},
-    meniscus:{name:"膝のクッション（半月板）の傷み",desc:"膝の中のクッションが傷み、引っかかりや動かなくなる感じが出る状態に近いです。"},
-    knee_ligament:{name:"膝の靭帯の傷み",desc:"膝を支える靭帯が傷み、ぐらつきや腫れが出ている状態に近いです。"},
-    pes:{name:"膝の内側の腱の炎症（鵞足炎）",desc:"膝の内側の少し下に付く腱が、使いすぎで炎症を起こしている状態に近いです。"},
-    jumper:{name:"お皿の下の腱の炎症（ジャンパー膝）",desc:"ジャンプやダッシュの繰り返しで、お皿の下の腱が傷んでいる状態に近いです。"},
-    ankle_sprain:{name:"足首の捻挫",desc:"足首をひねって、外側の靭帯が引き伸ばされた状態に近いです。"},
-    plantar:{name:"足の裏の膜の炎症（足底腱膜炎）",desc:"かかとから足指へ張る膜に負担がたまり、朝の一歩目に痛む状態に近いです。"},
-    achilles:{name:"アキレス腱の炎症",desc:"走る・跳ぶの繰り返しで、アキレス腱に負担がたまっている状態に近いです。"},
-    bunion:{name:"外反母趾・足の形による痛み",desc:"親指の付け根が外へ出っ張り、靴に当たって痛む状態に近いです。"},
-    tennis:{name:"肘の外側の腱の炎症（テニス肘）",desc:"物をつかむ・ひねる動作で、肘の外側の腱に負担がたまっている状態に近いです。"},
-    dequervain:{name:"手首の親指側の腱鞘炎",desc:"親指を動かす腱とその通り道がこすれて炎症を起こしている状態に近いです。産後にも多いです。"},
-    trigger:{name:"指の腱鞘炎（ばね指）",desc:"指を曲げ伸ばしする腱の通り道が狭くなり、引っかかる状態に近いです。"},
-    carpal:{name:"手首での神経の圧迫（手根管症候群）",desc:"手首のトンネルで神経が圧迫され、夜や明け方に指がしびれる状態に近いです。"},
-    tension_ha:{name:"首・肩のこりからくる頭痛（緊張型頭痛）",desc:"首や肩の筋肉の緊張が続き、頭全体が締めつけられるように痛む状態に近いです。"},
+    meniscus:{name:"膝のクッション（半月板）の傷み",desc:"膝の中のクッションが傷み、引っかかりや動かなくなる感じが出る状態の可能性があります。"},
+    knee_ligament:{name:"膝の靭帯の傷み",desc:"膝を支える靭帯が傷み、ぐらつきや腫れが出ている状態の可能性があります。"},
+    pes:{name:"膝の内側の腱の炎症（鵞足炎）",desc:"膝の内側の少し下に付く腱が、使いすぎで炎症を起こしている状態の可能性があります。"},
+    jumper:{name:"お皿の下の腱の炎症（ジャンパー膝）",desc:"ジャンプやダッシュの繰り返しで、お皿の下の腱が傷んでいる状態の可能性があります。"},
+    ankle_sprain:{name:"足首の捻挫",desc:"足首をひねって、外側の靭帯が引き伸ばされた状態の可能性があります。"},
+    plantar:{name:"足の裏の膜の炎症（足底腱膜炎）",desc:"かかとから足指へ張る膜に負担がたまり、朝の一歩目に痛む状態の可能性があります。"},
+    achilles:{name:"アキレス腱の炎症",desc:"走る・跳ぶの繰り返しで、アキレス腱に負担がたまっている状態の可能性があります。"},
+    bunion:{name:"外反母趾・足の形による痛み",desc:"親指の付け根が外へ出っ張り、靴に当たって痛む状態の可能性があります。"},
+    tennis:{name:"肘の外側の腱の炎症（テニス肘）",desc:"物をつかむ・ひねる動作で、肘の外側の腱に負担がたまっている状態の可能性があります。"},
+    dequervain:{name:"手首の親指側の腱鞘炎",desc:"親指を動かす腱とその通り道がこすれて炎症を起こしている状態の可能性があります。産後にも多いです。"},
+    trigger:{name:"指の腱鞘炎（ばね指）",desc:"指を曲げ伸ばしする腱の通り道が狭くなり、引っかかる状態の可能性があります。"},
+    carpal:{name:"手首での神経の圧迫（手根管症候群）",desc:"手首のトンネルで神経が圧迫され、夜や明け方に指がしびれる状態の可能性があります。"},
+    tension_ha:{name:"首・肩のこりからくる頭痛（緊張型頭痛）",desc:"首や肩の筋肉の緊張が続き、頭全体が締めつけられるように痛む状態の可能性があります。"},
     migraine:{name:"片頭痛の傾向",desc:"ズキズキ脈打つ痛みが特徴です。はじめての頭痛やいつもと違う頭痛は、医療機関で確認してください。"},
   };
+  // ---------- 施術の選び方（整体・矯正・鍼灸）と体の仕組み ----------
+  // 院のメニュー：整体＝手技療法（マッサージ）・ストレッチ／矯正＝姿勢矯正・骨盤矯正／鍼灸＝鍼・鍼治療ハイボルテージ（いずれも index.html の自費メニュー）
+  const APPROACH_INFO={
+    seitai:{key:"seitai",name:"整体",full:"整体（手技療法・ストレッチ）",menus:["手技療法（マッサージ）","ストレッチ"],
+      effect:"硬くなった筋肉や筋膜を手でゆるめ、血の巡りをよくします。動かせる範囲が広がり、痛みのもとになる物質が流れやすくなります。"},
+    kyosei:{key:"kyosei",name:"矯正",full:"矯正（姿勢矯正・骨盤矯正）",menus:["姿勢矯正","骨盤矯正"],
+      effect:"背骨や骨盤のかたむき・ねじれを整え、特定の筋肉や関節にかかっていた負担を減らします。よい姿勢を保てる体にして、くり返しを防ぎます。"},
+    shinkyu:{key:"shinkyu",name:"鍼灸",full:"鍼灸（鍼・鍼治療ハイボルテージ）",menus:["鍼","鍼治療・ハイボルテージ"],
+      effect:"手では届きにくい深い筋肉や神経のまわりに直接はたらきかけ、痛みの信号をしずめて血の巡りを上げます。炎症や神経の痛みに向いています。"},
+  };
+  // main：いちばんおすすめ、sub：組み合わせるとよいもの、why：この状態にその施術を選ぶ理由
+  // body：体の仕組み（なぜ起きるか）、medical：first＝整骨院の前に医療機関で検査、parallel＝整骨院で見ながら必要なら医療機関も
+  const CARE={
+    stiff_neck:{main:"kyosei",sub:"seitai",why:"頭が前に出る姿勢（ストレートネック傾向）が根本にあるため、首の骨の並びを整える矯正を中心に、硬くなった筋肉を整体でゆるめます。",
+      body:"頭の重さは体重の約1割（4〜6kg）。うつむくと首の筋肉には何倍もの負担がかかり、首のカーブが減って筋肉が休めなくなります。"},
+    shoulder_stiff:{main:"seitai",sub:"kyosei",why:"こり固まった僧帽筋や肩甲骨まわりの筋肉を整体でゆるめ、猫背・巻き肩の姿勢を矯正して、こりにくい状態を保ちます。",
+      body:"首から肩・背中に広がる僧帽筋は、腕と頭の重さを支え続けています。同じ姿勢が続くと筋肉が縮んだまま血の巡りが悪くなり、疲れた物質がたまって重だるさ・痛みになります。"},
+    neck_sprain:{main:"shinkyu",sub:"seitai",why:"急な痛みの時期は強く押さず、鍼灸で深い筋肉の緊張と痛みをしずめ、落ち着いてきたら整体で動きを取り戻します。",
+      body:"寝ている間に首が不自然な角度のまま固まると、首の筋肉や小さな関節が軽く傷つき、守ろうとして筋肉がさらに縮こまって動かせなくなります。",ju:true},
+    cervical_radic:{main:"shinkyu",sub:"kyosei",why:"神経のまわりの炎症と痛みには鍼灸が向いています。首を反らす負担を減らすため、姿勢の矯正を組み合わせます。",
+      body:"首の骨のあいだから腕へ向かう神経が出ています。骨の変形や椎間板のふくらみで神経の出口が狭くなると、腕や手にしびれ・痛みが走ります。",medical:"parallel"},
+    tos:{main:"kyosei",sub:"shinkyu",why:"なで肩・猫背で鎖骨まわりのすき間が狭くなっているため、姿勢の矯正でスペースを広げ、鍼灸で首の付け根の筋肉をゆるめます。",
+      body:"腕へ向かう神経と血管は、首の付け根の筋肉や鎖骨・肋骨のすき間を通ります。姿勢がくずれるとそのすき間が狭くなり、腕を上げたときにしびれやだるさが出ます。"},
+    whiplash:{main:"shinkyu",sub:"seitai",why:"痛みの強い時期は鍼灸で炎症と筋肉の緊張をしずめ、回復に合わせて整体で動きを戻します（自賠責保険が使えることが多いです）。",
+      body:"追突の衝撃で首がむちのようにしなり、首の筋肉や靭帯が引き伸ばされます。数日たってから痛みや頭痛が強くなることもあります。",medical:"first"},
+    frozen:{main:"shinkyu",sub:"seitai",why:"夜もうずく炎症の時期は鍼灸で痛みをしずめ、痛みが落ち着いたら整体で固まった関節の動きを少しずつ広げます。",
+      body:"肩の関節を包む袋（関節包）に炎症が起き、やがて縮んで硬くなります。そのため腕が上がらない・背中に回らない状態になり、時期に合わせた施術が大切です。"},
+    rotator:{main:"shinkyu",sub:"seitai",why:"傷んだ腱のまわりの痛みと炎症には鍼灸を中心に、まわりの筋肉の負担を整体で減らします。力が入らないときは整形外科で画像の確認もおすすめします。",
+      body:"腕を持ち上げるときに働く肩の深い筋肉（腱板）の腱は、年齢とともに傷みやすく、60代に多いです。傷むと腕を上げる力が弱くなり、夜に痛むこともあります。",medical:"parallel"},
+    impinge:{main:"kyosei",sub:"seitai",why:"腕を上げるときに肩甲骨がうまく動かないことが原因になりやすいため、姿勢と肩甲骨の位置を矯正で整え、整体で動きをよくします。",
+      body:"腕を上げると、肩の中の腱が骨と骨のすき間を通ります。猫背や肩甲骨の動きの悪さでそのすき間が狭くなると、腱が挟まって痛みます。"},
+    back_myofascial:{main:"seitai",sub:"kyosei",why:"背中の筋肉と筋膜のこわばりを整体でゆるめ、背中が丸くなる姿勢を矯正して負担がかからないようにします。",
+      body:"背骨を支える筋肉は、同じ姿勢や片寄った使い方が続くと硬くなり、筋肉を包む膜（筋膜）どうしが張りついて、動くたびに痛みが出ます。"},
+    intercostal:{main:"shinkyu",sub:"seitai",why:"肋骨に沿った神経の痛みには鍼灸が向いています。背中や胸まわりの筋肉の緊張を整体でゆるめます。",
+      body:"肋骨のあいだには神経が通っています。姿勢や筋肉の緊張で刺激されると、肋骨に沿ってピリッと走る痛みになります。帯状疱疹の前ぶれのこともあるので、発疹が出たら医療機関へ。"},
+    chronic_lbp:{main:"kyosei",sub:"seitai",why:"骨盤のかたむきや姿勢のくせで腰に負担が集中しているため、骨盤矯正を中心に、硬くなった腰まわりの筋肉を整体でゆるめます。",
+      body:"腰痛の多くは、画像では原因が見つからない「非特異的腰痛」です。骨盤のかたむきや股関節の硬さで腰の筋肉ばかりが働き、疲れがたまって重だるさが続きます。"},
+    acute_lbp:{main:"shinkyu",sub:"seitai",why:"動けないほどの急な痛みには、鍼灸（ハイボルテージ）で痛みと筋肉の過剰な緊張をすばやくしずめ、落ち着いたら整体で動きを戻します（ケガとして保険が使えることがあります）。",
+      body:"重い物を持つなどのきっかけで、腰の筋肉や関節が軽く傷つき、体を守ろうとして筋肉が一気に固まります。これが「ぎっくり腰」の強い痛みと動けなさです。",ju:true},
+    disc_hernia:{main:"shinkyu",sub:"kyosei",why:"神経まわりの痛み・しびれには鍼灸を中心に、前かがみの負担を減らす姿勢・骨盤の矯正を組み合わせます。力が入らないときは整形外科も受診してください。",
+      body:"背骨の骨と骨のあいだにはクッション（椎間板）があります。前かがみや座る姿勢で圧がかかり、中身が後ろへ飛び出すと、脚へ向かう神経に触れて痛み・しびれが出ます。",medical:"parallel"},
+    stenosis:{main:"shinkyu",sub:"seitai",why:"医療機関で確認したうえで、鍼灸で神経まわりの血の巡りを上げ、整体で腰とお尻の筋肉の緊張をゆるめます。",
+      body:"年齢とともに背骨の中の神経の通り道（脊柱管）が狭くなります。立ったり歩いたりすると神経が圧迫されて脚がしびれ、前かがみで休むと通り道が広がって楽になります。",medical:"first"},
+    facet:{main:"kyosei",sub:"shinkyu",why:"反り腰で背骨の小さな関節に負担が集中しているため、骨盤と背骨の並びを矯正し、関節まわりの痛みを鍼灸でしずめます。",
+      body:"背骨どうしは後ろ側の小さな関節（椎間関節）でつながっています。反り腰になるとこの関節どうしが押しつけられ、反ったときに腰の片側が痛みます。"},
+    si_joint:{main:"kyosei",sub:"seitai",why:"骨盤のつなぎ目のずれ・動きの悪さが原因のため、骨盤矯正がいちばん合っています。まわりの筋肉を整体でゆるめます。",
+      body:"骨盤の後ろには、背骨の土台（仙骨）と骨盤をつなぐ仙腸関節があります。産後やかたよった姿勢でこの関節がゆるんだり固まったりすると、お尻の上が痛みます。"},
+    hip_oa:{main:"seitai",sub:"shinkyu",why:"股関節まわりの筋肉をゆるめて動きを保つ整体を中心に、痛みには鍼灸を組み合わせます。体重をかけられないほどなら整形外科で確認を。",
+      body:"股関節の骨の表面をおおう軟骨が少しずつすり減ると、関節が硬くなり、歩き始めや立ち上がりで痛みます。日本では女性に多く、生まれつきの形が影響することもあります。",medical:"parallel"},
+    piriformis:{main:"shinkyu",sub:"seitai",why:"お尻の奥の筋肉は手が届きにくいため、鍼灸で直接ゆるめ、整体とストレッチで硬くなりにくくします。",
+      body:"お尻の奥にある梨状筋のすぐ下を、脚へ向かう坐骨神経が通っています。長く座るなどで梨状筋が硬くなると神経を圧迫し、お尻から脚に響きます。"},
+    knee_oa:{main:"shinkyu",sub:"kyosei",why:"膝の痛みには鍼灸を中心に、O脚や骨盤・股関節のかたむきで膝の内側に負担が集まらないよう、矯正で脚全体のバランスを整えます。",
+      body:"膝の軟骨は年齢とともにすり減り、日本では40歳以上の女性の約6割にX線で変化が見られます。軟骨が減ると骨どうしの間が狭くなり、立ち上がり・階段で痛みます。"},
+    meniscus:{main:"shinkyu",sub:"seitai",why:"引っかかりや動かなくなる症状があるときは、まず整形外科でMRIなどの確認を。そのうえで鍼灸で痛みをしずめ、整体で膝まわりの筋肉を整えます。",
+      body:"膝の骨と骨のあいだには、C字形のクッション（半月板）があります。ひねる動きで傷つくと、めくれた部分が挟まって引っかかったり、急に動かなくなったりします。",medical:"first"},
+    knee_ligament:{main:"shinkyu",sub:"seitai",why:"ぐらつきがあるときは靭帯が切れていないか整形外科で確認を。そのうえで鍼灸で腫れと痛みをしずめ、整体で筋力・動きを取り戻します。",
+      body:"膝は4本の主な靭帯で支えられています。スポーツでひねったりぶつけたりして靭帯が伸びたり切れたりすると、膝がぐらつき、腫れます。",medical:"first",ju:true},
+    pes:{main:"shinkyu",sub:"seitai",why:"腱の付け根の炎症には鍼灸が向いています。太ももの内側・裏側の筋肉の硬さを整体とストレッチでゆるめます。",
+      body:"膝の内側の少し下には、太ももの3つの筋肉の腱がまとまって付いています（鵞足）。膝の曲げ伸ばしをくり返すと、ここがこすれて炎症を起こします。"},
+    jumper:{main:"shinkyu",sub:"seitai",why:"お皿の下の腱の炎症には鍼灸を中心に、太もも前の筋肉の硬さを整体とストレッチでゆるめて腱を引っぱる力を減らします。",
+      body:"太もも前の大きな筋肉は、お皿の下の腱（膝蓋腱）を通してすねの骨につながっています。ジャンプやダッシュのたびに腱が強く引っぱられ、傷みます。成長期に多いです。"},
+    ankle_sprain:{main:"shinkyu",sub:"seitai",why:"腫れと痛みの時期は鍼灸（ハイボルテージ）で炎症をしずめ、回復期は整体で足首の動きとバランスを取り戻します（ケガとして保険が使えることがあります）。",
+      body:"足首を内側にひねると、外くるぶしの靭帯が引き伸ばされます。しっかり治さないと靭帯がゆるんだままになり、捻挫をくり返しやすくなります。",ju:true},
+    plantar:{main:"shinkyu",sub:"seitai",why:"かかとの付け根の炎症には鍼灸が向いています。ふくらはぎと足裏の硬さを整体とストレッチでゆるめます。",
+      body:"足の裏には、かかとから指の付け根まで弓のように張る膜（足底腱膜）があります。立ち仕事や体重の負担で付け根に小さな傷がたまり、寝ている間に縮むため朝の一歩目が痛みます。"},
+    achilles:{main:"shinkyu",sub:"seitai",why:"腱の炎症には鍼灸を中心に、ふくらはぎの硬さを整体とストレッチでゆるめて腱の負担を減らします。",
+      body:"ふくらはぎの筋肉はアキレス腱を通してかかとの骨につながっています。走る・跳ぶをくり返すと、ふくらはぎが硬いほど腱が強く引っぱられて傷みます。"},
+    bunion:{main:"kyosei",sub:"seitai",why:"足のアーチと足指の使い方を整える矯正（インソール・足の調整）を中心に、足まわりの筋肉を整体でゆるめます。",
+      body:"足には縦と横のアーチがあり、体重を分散しています。横のアーチがつぶれると親指が外側へ曲がり、付け根の骨が出っ張って靴に当たって痛みます。"},
+    tennis:{main:"shinkyu",sub:"seitai",why:"肘の外側の腱の付け根の痛みには鍼灸が向いています。前腕の筋肉の硬さを整体でゆるめます。",
+      body:"手首を反らす筋肉は肘の外側の骨に付いています。物をつかむ・ひねる動作をくり返すと、この付け根に小さな傷がたまって痛みます。"},
+    dequervain:{main:"shinkyu",sub:"seitai",why:"腱とその通り道の炎症には鍼灸を中心に、前腕・親指まわりの筋肉を整体でゆるめます。",
+      body:"親指を動かす2本の腱は、手首の親指側にあるトンネルを通ります。抱っこやスマホなどで親指を使いすぎると、腱とトンネルがこすれて腫れ、痛みます。"},
+    trigger:{main:"shinkyu",sub:"seitai",why:"指の付け根の腱の通り道の炎症には鍼灸が向いています。改善しにくいときは整形外科の治療も選べます。",
+      body:"指を曲げる腱は、指の付け根のトンネル（腱鞘）を通ります。腱や腱鞘が厚くなると引っかかり、無理に伸ばすとカクッと跳ねるように動きます。",medical:"parallel"},
+    carpal:{main:"shinkyu",sub:"seitai",why:"手首での神経の圧迫には鍼灸を中心に、手首・前腕の筋肉を整体でゆるめます。親指の付け根がやせてきたら整形外科へ。",
+      body:"手首の手のひら側には、骨と靭帯でできたトンネル（手根管）があり、指へ向かう神経が通っています。ここが狭くなると神経が圧迫され、夜や明け方に指がしびれます。",medical:"parallel"},
+    tension_ha:{main:"seitai",sub:"kyosei",why:"首・肩・頭の筋肉の緊張をゆるめる整体を中心に、うつむき姿勢を矯正して頭痛が起きにくい状態にします。",
+      body:"首の後ろや頭をおおう筋肉が長い時間緊張すると、血の巡りが悪くなって神経が刺激され、頭全体が締めつけられるように痛みます。"},
+    migraine:{main:"seitai",sub:"shinkyu",why:"片頭痛の診断と薬は医療機関で。そのうえで、首・肩のこりや生活のリズムを整える整体・鍼灸で、頭痛が起きにくい体づくりをお手伝いします。",
+      body:"片頭痛は、脳の血管が広がり、まわりの神経に炎症が起きて、ズキズキ脈打つ痛みになると考えられています。光や音がつらい・吐き気をともなうことがあります。",medical:"first"},
+  };
+  // 状態から施術のおすすめ（整体・矯正・鍼灸）を作る
+  function careFor(condId,a,plan){
+    const c=CARE[condId]; if(!c) return null;
+    const S=symptomLogic(); const cond=S&&S.CONDITIONS?S.CONDITIONS.find(x=>x.id===condId):null;
+    const preg=a&&a.pregnant==="yes";
+    const menu=k=>{ const m=APPROACH_INFO[k].menus.filter(x=>!(preg&&/ハイボルテージ/.test(x))); return {...APPROACH_INFO[k],menus:m}; };
+    const notes=[];
+    const acuteTrauma=a&&["trauma","lifting","sleep","sports"].includes(a.cause)&&(a.onset==="1w"||a.onset==="1m");
+    if(c.ju&&acuteTrauma) notes.push("ケガ（捻挫・打撲など）の場合は健康保険が使えることがあります。来院時にいつ・どうして痛めたかをお聞きします。");
+    if(cond&&cond.ins&&cond.ins.acu) notes.push("医師の同意書があれば、鍼灸を保険で受けられる症状です。");
+    if(a&&a.cause==="traffic") notes.push("交通事故は自賠責保険で施術を受けられることが多いです。");
+    if(preg) notes.push("妊娠中・産後は電気を使わず、体調に合わせた姿勢と施術を選びます。");
+    return {main:menu(c.main),sub:c.sub?menu(c.sub):null,why:c.why,body:c.body,notes,
+      months:plan?plan.months:null,weeks:plan?plan.totalWeeks:null,firstFreq:plan?plan.phases[0].freq:null};
+  }
+
+  // ---------- 受診の判断（すぐ病院／まず検査／整骨院で見る） ----------
+  function triage(a,match){
+    const rf=(a.redflags||[]).map(v=>RED_FLAGS.find(r=>r.v===v)).filter(Boolean);
+    const reasons=[]; const depts=[];
+    const add=(why,dept)=>{ if(why&&!reasons.includes(why)) reasons.push(why); if(dept&&!depts.includes(dept)) depts.push(dept); };
+    const em=rf.filter(r=>r.level==="emergency");
+    if(em.length){ em.forEach(r=>add(r.label+"：" +r.why,r.dept));
+      return {level:"emergency",title:"すぐに救急を受診してください",lead:"命や体の機能に関わる病気の可能性があります。迷ったら119番、または救急安心センター（#7119）に相談してください。",reasons,depts}; }
+    rf.forEach(r=>add(r.label+"："+r.why,r.dept));
+    if(a.traffic_doctor==="no") add("交通事故のあとは、まず医療機関で診察を受けてください（自賠責保険の手続きにも診断書が必要です）","整形外科");
+    if(a.weight_bear==="no") add("体重をかけられない痛みは、骨折などをレントゲンで確かめる必要があります","整形外科");
+    if(a.walk_rest==="yes") add("歩くと脚がしびれ、休むと楽になる症状は、腰の神経の通り道が狭くなっていないか確かめる必要があります","整形外科");
+    if(a.numb_side==="both") add("両側のしびれは、首や腰の脊髄の確認が必要なことがあります","整形外科（脊椎）");
+    if(a.symptom==="pulse"||(Array.isArray(a.detail)&&a.detail.includes("nausea"))) add("ズキズキする頭痛・吐き気をともなう頭痛は、はじめてのとき・いつもと違うときは医療機関で確かめてください","脳神経内科・頭痛外来");
+    const top=match&&match.top&&match.top[0];
+    if(top&&match.confidence!=="low"&&CARE[top.id]&&CARE[top.id].medical==="first") add(`「${top.name}」の可能性があり、画像検査などで確かめてから施術を決めるのが安心です`,(top.id==="migraine"?"脳神経内科・頭痛外来":"整形外科"));
+    if(reasons.length) return {level:"hospital",title:"まず医療機関で検査を受けてください",lead:"整骨院の施術の前に、医療機関で原因を確かめるのがおすすめです。検査で問題がなければ、下の計画で当院で施術できます。",reasons,depts};
+    const par=top&&CARE[top.id]&&CARE[top.id].medical==="parallel";
+    if(Array.isArray(a.detail)&&a.detail.includes("weak")) add("力が入りにくい場合は、神経や腱の状態を整形外科でも確かめておくと安心です","整形外科");
+    else if(par) add("施術で良くならないとき、しびれや力の弱さが強くなるときは、整形外科でも確かめてください","整形外科");
+    return {level:"clinic",title:"整骨院で一度、体の状態を見せてください",lead:"アンケートからは、整骨院で施術できる体の状態の可能性が高いです。初回に検査をして、可能性のある症状を確かめます。",reasons,depts};
+  }
+
   function answerKeys(a){
     const k=[];
     if(a.symptom) k.push("s:"+a.symptom);
@@ -492,7 +615,7 @@
       return {id:x.id,name:info.name,desc:info.desc,staffName:c.name,pct:Math.round(x.p*100),hits:x.hits.slice(0,4),tests:c.tests,care:c.care}; });
     const p1=list[0].p, p2=list[1]?list[1].p:0;
     const confidence=p1>=0.55&&p1-p2>=0.2?"high":p1>=0.35?"mid":"low";
-    return {version:MATCH_VERSION,confidence,confidenceLabel:{high:"近い",mid:"やや近い",low:"いくつか考えられます"}[confidence],top};
+    return {version:MATCH_VERSION,confidence,confidenceLabel:{high:"可能性が高い",mid:"可能性がある",low:"いくつかの可能性"}[confidence],top};
   }
 
   // 状態の型（患者様の回答だけで決める。症状チェッカーの候補はスタッフ画面の参考にだけ出す）
@@ -657,21 +780,25 @@
       pain:Number.isInteger(a.pain)?a.pain:null,painLabel:painLabel(a.pain),goal:has(a,"goal")?labelFor("goal",a.goal,a):"未回答"};
     if(!complete) return {...base,status:"incomplete"};
     const rf=(a.redflags||[]).map(v=>RED_FLAGS.find(r=>r.v===v)).filter(Boolean);
-    if(rf.length) return {...base,status:"refer",redFlags:rf.map(r=>r.label),
-      message:"施術の前に、医療機関（整形外科・内科など）の受診をおすすめします。胸の痛み・突然の激しい頭痛・まひ・尿や便の異常があるときは、すぐに救急を受診してください。",
-      recommended:{...REFER},reasons:["危険なサインに当てはまるため、フリーパスなどの料金プランはご案内しません"]};
     const match=matchSymptoms(a);
-    // 近い症状のパターンがはっきりしているときは、その状態の型で計画を立てる（あいまいなときは回答から決める）
+    const tri=triage(a,match);
+    // 可能性のある症状がはっきりしているときは、その状態の型で計画を立てる（あいまいなときは回答から決める）
     const S=symptomLogic();
     const mt=match&&match.confidence==="high"&&S&&S.PLAN_TYPE?S.PLAN_TYPE[match.top[0].id]:null;
     const type=mt&&TYPE_PLAN[mt]?mt:decideType(a);
     const plan=improvementPlan(a,type);
     // 妊娠中・産後は電気・EMSを使わない
-    if(a.pregnant==="yes") plan.phases.forEach(p=>{ p.treat=p.treat.filter(t=>!/EMS|電気|物理療法/.test(t)); if(!p.treat.some(t=>t.includes("妊娠中・産後"))) p.treat.push("妊娠中・産後に合わせた姿勢での施術"); });
-    const holds=holdReasons(a);
-    const treatments=[...new Set(plan.phases.slice(0,3).flatMap(p=>p.treat))].slice(0,8);
+    if(a.pregnant==="yes") plan.phases.forEach(p=>{ p.treat=p.treat.filter(t=>!/EMS|電気|物理療法|ハイボルテージ/.test(t)); if(!p.treat.some(t=>t.includes("妊娠中・産後"))) p.treat.push("妊娠中・産後に合わせた姿勢での施術"); });
+    // 施術のおすすめ（整体・矯正・鍼灸）は、可能性のある症状がある程度しぼれたときだけ出す
+    const care=match&&match.confidence!=="low"?careFor(match.top[0].id,a,plan):null;
+    const treatments=care?[...care.main.menus,...(care.sub?care.sub.menus:[])]:[...new Set(plan.phases.slice(0,3).flatMap(p=>p.treat))].slice(0,8);
     const common={...base,type,typeLabel:TYPE_PLAN[type].label,issues:bodyIssues(a,type,plan),treatments,plan,
-      reevaluations:reevaluations(plan),match};
+      reevaluations:reevaluations(plan),match,triage:tri,care};
+    if(rf.length) return {...common,status:"refer",redFlags:rf.map(r=>r.label),
+      message:tri.lead,recommended:{...REFER},pass:null,roadmap:roadmap(plan,plan.months),
+      reasons:["危険なサインに当てはまるため、フリーパスなどの料金プランはご案内しません。医療機関で問題がないと言われたら、下の計画を目安にご相談ください"]};
+    const holds=holdReasons(a);
+    if(tri.level==="hospital") tri.reasons.forEach(r=>{ if(!holds.some(h=>h.slice(0,12)===r.slice(0,12))) holds.push(r); });
     if(holds.length){
       return {...common,status:"hold",recommended:{...HOLD},reasons:holds,pass:null,roadmap:roadmap(plan,plan.months)};
     }
@@ -756,7 +883,7 @@
     return head+first+tail;
   }
 
-  const api={RULES_VERSION,RULES,MATCH_VERSION,PRIOR,EXTRA,PATIENT_INFO,DETAIL_OPTIONS,matchSymptoms,DEFAULT_PRICING,PLAN_OPTIONS,REGIONS,RED_FLAGS,TYPE_OPTIONS,QUESTIONS,TYPE_PLAN,PHASE_INFO,NONE,
+  const api={RULES_VERSION,RULES,MATCH_VERSION,CARE,APPROACH_INFO,careFor,triage,PRIOR,EXTRA,PATIENT_INFO,DETAIL_OPTIONS,matchSymptoms,DEFAULT_PRICING,PLAN_OPTIONS,REGIONS,RED_FLAGS,TYPE_OPTIONS,QUESTIONS,TYPE_PLAN,PHASE_INFO,NONE,
     normalizePricing,toYen,questionById,optionsOf,resolve,computePath,nextQuestion,questionAfter,questionBefore,isComplete,pruneAnswers,answer,progress,labelFor,shortLabel,
     toSymptomFactors,decideType,holdReasons,improvementPlan,expectedVisits,passRecommendation,roadmap,reevaluations,painLabel,freqLabel,
     evaluate,applyStaffEdits,aiPayload,templateExplanation,fmt};
