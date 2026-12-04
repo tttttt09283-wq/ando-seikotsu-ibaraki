@@ -63,6 +63,11 @@ async function checkScreen(page, label) {
   }
   assert.equal(m.nextButtons, 0, `${label}：「次へ」ボタンは出さない`);
 }
+// お支払い方法のカード（フリーパスの名前・金額・比較表）が結果に出ていない
+async function noPayment(page, label) {
+  const t = await page.locator("#stage").textContent();
+  assert.ok(!t.includes("おすすめのお支払い方法") && !t.includes("通い方を比べる") && !/¥\s?[0-9]/.test(t) && !/フリーパス \d+ヶ月/.test(t), `${label}：お支払い方法が出ている`);
+}
 async function tap(page, text) {
   await page.locator("#stage button", { hasText: text }).first().click();
   await page.waitForTimeout(260); // 選んだ表示→次の質問へ
@@ -138,14 +143,13 @@ for (const [dname, dev] of DEVICES) {
     await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
     await page.locator(".code", { hasText: "TEST23" }).waitFor();
     const heads = await page.locator("#stage .card h2").allTextContents();
-    for (const h of ["整骨院で一度", "身体チェック結果", "現在の痛みレベル", "可能性のある症状", "おすすめの施術", "身体の課題", "改善目標", "推奨施術候補", "改善計画期間", "通院頻度", "おすすめのお支払い方法", "提案理由", "通い方を比べる", "月別治療ロードマップ", "再評価の時期"]) {
+    for (const h of ["整骨院で一度", "身体チェック結果", "現在の痛みレベル", "可能性のある症状", "おすすめの施術", "身体の課題", "改善目標", "推奨施術候補", "改善計画期間", "通院頻度", "月別治療ロードマップ", "再評価の時期"]) {
       assert.ok(heads.some((x) => x.includes(h)), `結果に「${h}」`);
     }
     assert.ok((await page.locator(".card", { hasText: "🩺 可能性のある症状" }).textContent()).includes("腰"));
     for (const ph of ["初期", "改善期", "安定期", "メンテナンス期"]) assert.ok(await page.locator(".ph .t", { hasText: ph }).count() > 0, ph);
-    assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 6ヶ月");
-    assert.ok((await page.locator(".rec .price").textContent()).includes("¥72,600"));
-    assert.ok((await page.locator(".rec .price").textContent()).includes("¥12,100"));
+    // お支払い方法のカード（プラン・金額・比較表）は出さない
+    await noPayment(page, "結果");
     const href = await page.locator("#linebook").getAttribute("href");
     assert.ok(href.startsWith("https://liff.line.me/") && href.includes("sv=TEST23") && href.includes("src=survey"), href);
     const sw = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
@@ -205,22 +209,23 @@ await scenario("iPhone 14：交通事故 → 判定保留", async () => {
   await page.locator("#stage .pain button", { hasText: /^4$/ }).click(); await page.waitForTimeout(260);
   for (const t of ["首を動かす", "どれも当てはまらない", "2〜5時間", "1週間以内", "交通事故", "受診した", "仕事・家事に支障"]) await tap(page, t);
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
-  assert.equal((await page.locator(".rec .name").textContent()).trim(), "判定保留");
-  assert.ok((await page.locator(".rec").textContent()).includes("自賠責"));
+  assert.ok((await page.locator("#stage").textContent()).includes("自賠責"));
+  await noPayment(page, "交通事故");
   await ctx.close();
 });
 
-await scenario("iPhone SE：AIの説明文（管理画面で ON）と都度払いの希望", async () => {
+await scenario("iPhone SE：料金の設定がどうでも、お支払い方法とAIの説明文は出さない", async () => {
   const ctx = await browser.newContext({ ...devices["iPhone SE"], locale: "ja-JP" });
-  const page = await ctx.newPage(); await mock(page, { pricing: { m3: 38000, m6: 72600, m12: 132000, perVisit: 5500, aiExplain: true } });
+  const page = await ctx.newPage(); await mock(page, { pricing: { m3: 38000, m6: 72600, m12: 132000, perVisit: 3600, perVisitFrom: true, aiExplain: true } });
+  let aiCalls = 0; page.on("request", (r) => { if (r.url().includes("/api/freepass-explain")) aiCalls++; });
   await page.goto(BASE + "/survey.html"); await page.locator("#start").click();
   for (const t of ["腰", "どれも当てはまらない", "40〜50代", "男性"]) await tap(page, t);
   await page.locator("#stage .pain button", { hasText: /^5$/ }).click(); await page.waitForTimeout(260);
   for (const t of ["前かがみ", "どれも当てはまらない", "1ヶ月以内", "思い当たらない", "今回がはじめて", "家事・仕事が少しつらい", "まず痛みをとりたい", "週2回", "1回ずつ払いたい"]) await tap(page, t);
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
-  assert.equal((await page.locator(".rec .name").textContent()).trim(), "都度払い");
-  await page.locator(".ai small", { hasText: "AIが作成" }).waitFor();
-  assert.ok((await page.locator(".cmp").textContent()).includes("（参考）"));
+  await page.waitForTimeout(300);
+  await noPayment(page, "AI ON");
+  assert.equal(aiCalls, 0, "AIの説明文は呼ばない");
   await ctx.close();
 });
 
@@ -240,8 +245,9 @@ await scenario("iPhone 14：施術者が変更した結果を患者様が見る�
   await mock(page, { saved });
   await page.goto(BASE + "/survey.html?t=" + TOKEN);
   await page.locator(".staff", { hasText: "施術者が初回の評価" }).waitFor();
-  assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 3ヶ月");
-  assert.ok((await page.locator(".rec").textContent()).includes("まず3ヶ月で集中して"));
+  // 施術者が書いた理由は「施術者からのメモ」に出る（お支払い方法のカードは出さない）
+  assert.ok((await page.locator(".card", { hasText: "施術者からのメモ" }).textContent()).includes("まず3ヶ月で集中して"));
+  await noPayment(page, "施術者の変更");
   assert.ok((await page.locator("#stage").textContent()).includes("次回の再評価：2026-12-22"));
   assert.ok((await page.locator(".ph .t", { hasText: "初期" }).textContent()).includes("3週・週3回"));
   assert.equal(await page.locator("#stage .edit").count(), 0, "保存済みの結果では回答の修正ボタンを出さない");
@@ -261,13 +267,13 @@ await scenario("iPhone 14：デモ（見本の患者様・保存しない）", a
   assert.ok(card.includes("五十肩") && card.includes("可能性があります") && card.includes("体の仕組み"), card);
   const care = await page.locator(".card", { hasText: "おすすめの施術" }).textContent();
   assert.ok(care.includes("鍼灸") && care.includes("必要な期間の目安"), care);
-  assert.ok((await page.locator(".cmp").textContent()).includes("¥3,600〜"), "都度払いは〜円から");
+  await noPayment(page, "デモ");
   assert.equal(await page.locator("#linebook").isDisabled(), true);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/8-demo-shoulder.png`, fullPage: true });
   await page.locator("#demotop").click(); await page.waitForTimeout(100);
   await page.locator("[data-demo]", { hasText: "膝：階段" }).click();
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
-  assert.equal((await page.locator(".rec .name").textContent()).trim(), "フリーパス 12ヶ月");
+  await noPayment(page, "デモ（膝）");
   assert.ok((await page.locator(".card", { hasText: "🩺 可能性のある症状" }).textContent()).includes("膝の軟骨"));
   await page.waitForTimeout(300);
   assert.equal(submitted.length, 0, "デモは保存しない");
