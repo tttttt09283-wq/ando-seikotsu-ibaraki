@@ -4385,6 +4385,8 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
   const [approver,setApprover]=React.useState("");
   const [saving,setSaving]=React.useState(false);
   const [msg,setMsg]=React.useState("");
+  const [lastRefund,setLastRefund]=React.useState(null); // いま記録した返金（レシートを出すため）
+  const storeObj=id=>(stores||[]).find(x=>x.id===id)||null;
   // 履歴
   const [ym,setYm]=React.useState(todayStr.slice(0,7));
   const [hStore,setHStore]=React.useState(0);
@@ -4427,7 +4429,8 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
 
   async function submit(){
     if(!sel) return;
-    const amt=parseInt(amount,10)||0;
+    setLastRefund(null);
+    const amt=parseInt(String(amount).replace(/[^\d]/g,""),10)||0;
     const remain=(sel.total_amount||0)-(refundedBy[sel.id]||0);
     if(amt<=0){setMsg("返金額を入力してください");return;}
     if(amt>remain){setMsg(`返金できる残り金額（${fmt(remain)}）を超えています`);return;}
@@ -4445,8 +4448,9 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
         is_training:!!trainingMode,
       };
       const res=await sb.insert("refunds",row);
-      if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"保存に失敗しました");
+      if(!Array.isArray(res)||!res[0]) throw new Error((res&&(res.message||res.hint||res.details))||"保存に失敗しました");
       setMsg("✅ 返金を記録しました（売上にマイナスで反映されます）");
+      setLastRefund({...res[0],payment_date:sel.payment_date});
       setSel(null);setDetail("");setCat("");
       if(onChanged) await onChanged();
     }catch(e){setMsg("保存に失敗しました："+(e.message||""));}
@@ -4555,9 +4559,15 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
             <label style={{fontSize:12,fontWeight:700,flex:1,minWidth:160}}>確認・承認した人（任意）<br/><input value={approver} onChange={e=>setApprover(e.target.value)} placeholder="例：岩永" style={{...inp,width:"100%"}}/></label>
             <div style={{fontSize:12,color:"#64748b"}}>処理者：<b>{(user&&user.name)||"—"}</b>（自動記録）</div>
           </div>
+          {msg&&!msg.startsWith("✅")&&<div role="alert" style={{marginTop:12,padding:"10px 12px",borderRadius:10,background:"#fef2f2",border:"1.5px solid #fecaca",fontSize:13,fontWeight:800,color:"#dc2626"}}>⚠ {msg}</div>}
           <button onClick={submit} disabled={saving} style={{width:"100%",marginTop:12,padding:13,borderRadius:12,border:"none",background:"#dc2626",color:"white",fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"inherit",opacity:saving?0.6:1}}>{saving?"保存中...":"返金を記録する（売上をマイナス）"}</button>
         </div>)}
-        {msg&&<div style={{textAlign:"center",marginBottom:12,fontSize:13,fontWeight:700,color:msg.startsWith("✅")?"#059669":"#dc2626"}}>{msg}</div>}
+        {msg&&msg.startsWith("✅")&&<div style={{...card,border:"2px solid #bbf7d0",textAlign:"center"}}>
+          <div style={{fontSize:14,fontWeight:800,color:"#059669",marginBottom:lastRefund?10:0}}>{msg}</div>
+          {lastRefund&&<div><div style={{fontSize:12,color:"#64748b",marginBottom:6}}>{lastRefund.patient_name}様　−{fmt(lastRefund.amount)}（{lastRefund.refund_method}）</div>
+            <RefundReceiptButtons refund={lastRefund} store={storeObj(lastRefund.store_id)} payments={payments}/></div>}
+        </div>}
+        {msg&&!sel&&!msg.startsWith("✅")&&<div style={{textAlign:"center",marginBottom:12,fontSize:13,fontWeight:700,color:"#dc2626"}}>{msg}</div>}
       </>)}
 
       {tab==="history"&&(<>
@@ -4610,7 +4620,8 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
                 <span style={{fontSize:11,color:"#64748b"}}>（元の会計 {fmt(r.original_total)}／{r.refund_method}／{r.target}）</span>
                 {stores&&stores.length>1&&<span style={{fontSize:11,color:"#94a3b8"}}>{storeName(r.store_id)}</span>}
                 {r.voided&&<span style={{fontSize:11,fontWeight:800,color:"#475569",background:"#e2e8f0",borderRadius:8,padding:"1px 8px"}}>取消済</span>}
-                {isAdmin&&!r.voided&&<button onClick={()=>voidRefund(r)} style={{marginLeft:"auto",border:"1px solid #e2e8f0",background:"white",borderRadius:6,fontSize:11,padding:"3px 8px",cursor:"pointer",color:"#64748b"}}>取り消す</button>}
+                {!r.voided&&<span style={{marginLeft:"auto"}}><RefundReceiptButtons small refund={r} store={storeObj(r.store_id)} payments={payments}/></span>}
+                {isAdmin&&!r.voided&&<button onClick={()=>voidRefund(r)} style={{border:"1px solid #e2e8f0",background:"white",borderRadius:6,fontSize:11,padding:"3px 8px",cursor:"pointer",color:"#64748b"}}>取り消す</button>}
               </div>
               <div style={{fontSize:12,marginTop:3}}><span style={{background:"#fee2e2",color:"#dc2626",fontWeight:700,borderRadius:8,padding:"1px 8px",marginRight:6}}>{r.reason_category}</span>{r.reason_detail}</div>
               <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>施術担当：{r.original_staff_id?staffName(r.original_staff_id):"不明"}／処理：{r.processed_by_name||"不明"}{r.approved_by?`／確認：${r.approved_by}`:""}／記録 {(r.created_at||"").slice(0,16).replace("T"," ")}{r.voided?`／取消理由：${r.void_reason||""}（${r.voided_by_name||""}）`:""}</div>
@@ -14991,6 +15002,67 @@ function printBulkReceiptPreview(lines){
   doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>まとめレシート</title><style>@page{size:80mm auto;margin:4mm}body{font-family:'MS Gothic','Osaka-Mono',monospace;font-size:12px;width:72mm;margin:0}</style></head><body>${html}</body></html>`);
   doc.close();
   setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){} setTimeout(()=>f.remove(),60000); },300);
+}
+
+// ===== 返金レシート（返金証明書） =====
+// まとめレシートと同じ書式・同じレシートプリンター（EPSON）。プリンターが無い端末は画面の印刷
+function buildRefundReceiptLines({store,refund:r,copy}){
+  const W=BULK_RECEIPT_W, DAYS=["日","月","火","水","木","金","土"];
+  const jd=ds=>{ const d=new Date(String(ds||"")+"T00:00:00"); return isNaN(d)?String(ds||""):`${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日（${DAYS[d.getDay()]}）`; };
+  const now=new Date();
+  const L=[];
+  L.push({center:true,bold:true,text:(store&&store.name)||CLINIC_NAME});
+  if(store&&store.address) L.push({center:true,text:store.address});
+  if(store&&store.tel) L.push({center:true,text:"TEL："+store.tel});
+  L.push({text:""});
+  L.push({center:true,bold:true,text:"返金レシート（返金証明書）"});
+  if(copy) L.push({center:true,text:"【院控え】"});
+  L.push({text:"-".repeat(W)});
+  L.push({text:(r.patient_name||"")+" 様"});
+  L.push({text:"-".repeat(W)});
+  L.push({text:bulkPadRow("返金日",jd(r.refund_date))});
+  L.push({text:bulkPadRow("元のお会計日",r.payment_date?jd(r.payment_date):"—")});
+  L.push({text:bulkPadRow("元のお会計",bulkYen(r.original_total))});
+  L.push({text:bulkPadRow("返金の対象",r.target==="保険窓口負担"?"保険（窓口負担）":"自費")});
+  L.push({text:bulkPadRow("返金方法",r.refund_method||"現金")});
+  if(r.reason_category) L.push({text:"理由："+r.reason_category});
+  L.push({text:"=".repeat(W)});
+  L.push({bold:true,text:bulkPadRow("返金額","-"+bulkYen(r.amount))});
+  if(r.target!=="保険窓口負担") L.push({text:bulkPadRow("（内消費税10%）","-"+bulkYen(Math.round((Number(r.amount)||0)*10/110)))});
+  L.push({text:"-".repeat(W)});
+  L.push({center:true,text:"上記の金額を返金いたしました"});
+  L.push({center:true,text:`${now.getFullYear()}年${now.getMonth()+1}月${now.getDate()}日 ${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")} 発行`});
+  if(r.processed_by_name) L.push({center:true,text:"担当："+r.processed_by_name});
+  if(copy){
+    L.push({text:""});
+    L.push({text:"上記金額の返金を受け取りました"});
+    L.push({text:""});
+    L.push({text:"ご署名：______________________"});
+  }
+  return L;
+}
+// 返金レシートを印刷するボタン（お客様用、院控え：受け取りの署名欄つき）
+function RefundReceiptButtons({refund,store,payments,small}){
+  const [busy,setBusy]=React.useState(false);
+  const [msg,setMsg]=React.useState("");
+  const pay=(payments||[]).find(p=>p.id===refund.payment_id);
+  const r={...refund,payment_date:refund.payment_date||(pay&&pay.payment_date)};
+  async function go(copy){
+    setBusy(true);setMsg("");
+    const lines=buildRefundReceiptLines({store,refund:r,copy});
+    try{ await printBulkReceiptToEpson(lines); setMsg("✅ 印刷しました"); }
+    catch(e){
+      if(window.confirm(e.message+"\n\nこの端末のプリンター（画面の印刷）で印刷しますか？")) printBulkReceiptPreview(lines);
+      else setMsg("⚠ "+e.message);
+    }
+    setBusy(false);
+  }
+  const b={padding:small?"3px 8px":"9px 14px",borderRadius:8,border:"1.5px solid #1e3a5f",background:"white",color:"#1e3a5f",fontWeight:800,fontSize:small?11:13,cursor:"pointer",fontFamily:"inherit"};
+  return(<span style={{display:"inline-flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+    <button type="button" disabled={busy} onClick={()=>go(false)} style={b}>🧾 返金レシート</button>
+    <button type="button" disabled={busy} onClick={()=>go(true)} style={{...b,borderColor:"#94a3b8",color:"#475569"}}>院控え（署名欄）</button>
+    {msg&&<span style={{fontSize:11,fontWeight:700,color:msg.startsWith("✅")?"#059669":"#b91c1c"}}>{msg}</span>}
+  </span>);
 }
 
 function BulkReceiptPanel({payments,bookings,stores,refunds=[]}){
