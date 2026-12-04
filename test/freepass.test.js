@@ -26,7 +26,7 @@ function run(picks, pricing) {
   }
   return { answers: a, seen, result: F.evaluate(a, pricing) };
 }
-const BASE = { region: "low_back", redflags: [], age: "40s", sex: "male", pain: 5, detail: [], symptom: "flex", onset: "1m", cause: "none", recur: "first", life: "some", goal: "pain", freq: "2", contract: "pass" };
+const BASE = { region: "low_back", redflags: [], age: "40s", sex: "male", pain: 5, detail: [], symptom: "flex", onset: "1m", cause: "none", recur: "first", life: "some", goal: "pain", freq: "2", attitude: "improve" };
 
 test("データ：選択肢の値が重ならない・部位ごとに専用の質問がある", () => {
   for (const q of F.QUESTIONS) {
@@ -40,7 +40,7 @@ test("データ：選択肢の値が重ならない・部位ごとに専用の�
 
 test("分岐：腰・しびれなしの基本の流れ", () => {
   const { seen, result } = run(BASE);
-  assert.deepEqual(seen, ["region", "redflags", "age", "sex", "pain", "symptom", "detail", "onset", "cause", "recur", "life", "goal", "freq", "contract"]);
+  assert.deepEqual(seen, ["region", "redflags", "age", "sex", "pain", "symptom", "detail", "onset", "cause", "recur", "life", "goal", "freq", "attitude"]);
   assert.equal(result.status, "ok");
   assert.equal(result.complete, true);
 });
@@ -112,7 +112,7 @@ test("回答を変えたら、それ以降の分岐と回答を計算し直す�
   a = F.answer(a, "cause", "traffic");
   assert.equal(a.recur, undefined);
   assert.equal(a.freq, undefined);
-  assert.equal(a.contract, undefined);
+  assert.equal(a.attitude, undefined);
   assert.equal(F.nextQuestion(a), "traffic_doctor");
   // 危険なサインを選び直しても、ほかの回答は残る（最後まで質問を続けるため）
   const b = F.answer(run(BASE).answers, "redflags", ["rf_fever"]);
@@ -125,7 +125,7 @@ test("戻る：前の質問・次の質問", () => {
   assert.equal(F.questionBefore(answers, "pain"), "sex");
   assert.equal(F.questionAfter(answers, "pain"), "symptom");
   assert.equal(F.questionBefore(answers, "region"), null);
-  assert.equal(F.questionAfter(answers, "contract"), null);
+  assert.equal(F.questionAfter(answers, "attitude"), null);
 });
 
 test("未回答を勝手に補完しない", () => {
@@ -148,7 +148,7 @@ test("未回答を勝手に補完しない", () => {
 test("進み具合は0〜1で、答えるほど増える", () => {
   let a = {};
   let last = -1;
-  for (const q of ["region", "redflags", "age", "sex", "pain", "symptom", "detail", "onset", "cause", "recur", "life", "goal", "freq", "contract"]) {
+  for (const q of ["region", "redflags", "age", "sex", "pain", "symptom", "detail", "onset", "cause", "recur", "life", "goal", "freq", "attitude"]) {
     const p = F.progress(a);
     assert.ok(p >= last && p <= 1, `${q} ${p}`);
     last = p;
@@ -205,11 +205,11 @@ test("3ヶ月・6ヶ月・12ヶ月・都度払い・判定保留の候補", () =
   // 都度払い：通える頻度が2週に1回以下
   const rare = run({ ...BASE, freq: "0.5" }).result;
   assert.equal(rare.recommended.id, "per_visit");
-  // 都度払い：本人が1回ずつ払いたい（フリーパスは参考）
-  const per = run({ ...BASE, contract: "per" }).result;
+  // 都度払い：「一回でよくなると思っている」方は、まず都度払い（フリーパスは参考。スタッフ用の判定）
+  const per = run({ ...BASE, attitude: "once" }).result;
   assert.equal(per.recommended.id, "per_visit");
   assert.equal(per.pass.reference, "m3");
-  assert.ok(per.pass.respectNote.includes("1回ずつ"));
+  assert.ok(per.pass.respectNote.includes("一回でよくなる"));
   // 都度払い：見込みの回数では都度払いのほうが安い
   const cheap = run({ ...BASE, freq: "1", onset: "1w", cause: "lifting" }, { perVisit: 2000 }).result;
   assert.equal(cheap.recommended.id, "per_visit");
@@ -450,4 +450,21 @@ test("施術の選び方：全部の状態に、理由と体の仕組みがあ�
   // 可能性がしぼれないときは施術を決めつけない
   const low = F.matchSymptoms({ region: "neck_shoulder", age: "20s", sex: "female", symptom: "numb", numb_side: "one", desk: "gt5", detail: ["armup"], onset: "3m", cause: "none" });
   assert.equal(low.confidence, "low");
+});
+
+test("通院への考え：6つの選択肢と、結果の「通院について」", () => {
+  const q = F.questionById("attitude");
+  assert.equal(F.resolve(q.title, {}), "通院への考えを教えてください");
+  assert.deepEqual(plain(F.optionsOf(q, {}).map((o) => o.label)), [
+    "時間がかかってもいい状態をキープしたい", "定期的に通いたい", "体が良くなるなら通いたい",
+    "先生の指示に従うのが一番の近道だと思う", "一回でよくなると思っている", "よくなるには回数が必要",
+  ]);
+  // 1回でよくなると思っている方には、回数が必要な理由を体の仕組みとともに
+  const once = run({ ...BASE, attitude: "once" }).result;
+  assert.ok(once.visitNote.includes("時間がかかります") && once.visitNote.includes("最初の"));
+  // キープしたい・定期的に → メンテナンスまで含めた期間（スタッフ用の判定）
+  const keep = run({ ...BASE, attitude: "keep" }).result;
+  assert.equal(keep.pass.supportMonths, keep.plan.months + 3);
+  assert.equal(run(BASE).result.pass.supportMonths, run(BASE).result.plan.months);
+  for (const v of ["keep", "regular", "improve", "follow", "once", "multiple"]) assert.ok(run({ ...BASE, attitude: v }).result.visitNote, v);
 });
