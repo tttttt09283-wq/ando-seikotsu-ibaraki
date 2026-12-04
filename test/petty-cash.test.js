@@ -37,3 +37,20 @@ test("CSV：繰越・明細・合計・分類別、カンマは引用符で囲�
   assert.equal(csv.split("\r\n")[0], P.HEADERS.join(","));
   assert.match(csv, /分類別の出金/);
 });
+
+test("月ごとに管理：前の月を繰り越さず、残高は月の初めに0から", () => {
+  const L = P.pettyLedger(entries, "2026-11-01", "2026-11-30", { monthly: true });
+  assert.equal(L.carry, 0);
+  assert.deepEqual(L.rows.map((r) => [r.id, r.balance]), [[3, -1200], [4, -2000]]);
+  assert.equal(L.end, -2000);
+  const all = P.pettyLedger(entries, "2026-10-01", "2026-12-31", { monthly: true });
+  assert.deepEqual(all.rows.map((r) => [r.id, r.balance]), [[1, 100000], [2, 97000], [3, -1200], [4, -2000], [5, 5000]]);
+});
+
+test("月ごとのCSV：繰越の行なし、月ごとに月計", () => {
+  const rows = P.pettyCsvRows(entries, "2026-10-01", "2026-12-31", "香里園", { monthly: true });
+  assert.ok(!rows.some((r) => r[1] === "繰越"));
+  const sums = rows.filter((r) => /月計$/.test(r[1])).map((r) => [r[1], r[4], r[5], r[6]]);
+  assert.deepEqual(plain(sums), [["10月計", 100000, 3000, 97000], ["11月計", 0, 2000, -2000], ["12月計", 5000, 0, 5000]]);
+  assert.equal(rows[0][0], "2026-10-01");
+});
