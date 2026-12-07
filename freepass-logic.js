@@ -243,8 +243,15 @@
       options:[{v:"1m",label:"1ヶ月以内"},{v:"3m",label:"3ヶ月以内"},{v:"none",label:"特にない"}]},
     {id:"freq",type:"single",title:"通院できるのはどのくらい？",sub:"お仕事やご予定に合わせて、無理のないペースを選んでください。",when:a=>noRedFlag(a)&&a.cause!=="traffic",
       options:[{v:"3",label:"週3回以上"},{v:"2",label:"週2回"},{v:"1",label:"週1回"},{v:"0.5",label:"2週に1回"},{v:"0.25",label:"月1回くらい"}]},
-    {id:"contract",type:"single",title:"お支払い方法のご希望は？",sub:"結果を見てから変えても大丈夫です。",when:a=>noRedFlag(a)&&a.cause!=="traffic",
-      options:[{v:"pass",label:"定額の通い放題（フリーパス）に興味がある"},{v:"per",label:"1回ずつ払いたい"},{v:"undecided",label:"説明を聞いてから決めたい"}]},
+    {id:"attitude",type:"single",title:"通院への考えを教えてください",sub:"いちばん近いものを1つ選んでください。",when:a=>noRedFlag(a)&&a.cause!=="traffic",
+      options:[
+        {v:"keep",label:"時間がかかってもいい状態をキープしたい"},
+        {v:"regular",label:"定期的に通いたい"},
+        {v:"improve",label:"体が良くなるなら通いたい"},
+        {v:"follow",label:"先生の指示に従うのが一番の近道だと思う"},
+        {v:"once",label:"一回でよくなると思っている"},
+        {v:"multiple",label:"よくなるには回数が必要"},
+      ]},
   ];
 
   function regionLabel(v){ const r=REGIONS.find(x=>x.v===v); return r?r.label:""; }
@@ -564,6 +571,20 @@
       months:plan?plan.months:null,weeks:plan?plan.totalWeeks:null,firstFreq:plan?plan.phases[0].freq:null};
   }
 
+  // 通院への考えに合わせた、患者様へのひとこと（体の仕組みとともに）
+  function visitNote(a,plan){
+    const p=plan&&plan.phases?plan.phases[0]:null;
+    const first=p?`最初の${p.weeks}週は${p.freq}`:"最初は間隔を詰めて";
+    return {
+      keep:"よい状態を長く保てるよう、改善期・安定期のあとのメンテナンス期まで続ける計画にしています。体は使い方のくせで少しずつ元に戻ろうとするため、間隔をあけながら定期的に整えるのが効果的です。",
+      regular:"決まったペースで通っていただくと、毎回の体の変化を確かめながら計画を見直せます。良くなるにつれて通う間隔をあけていきます。",
+      improve:`${first}の通院で変化を確かめ、再評価のときに良くなっているかを一緒に確認します。変化が分かってから続けるかどうかを決めていただけます。`,
+      follow:"初回の検査のあと、施術者が通う間隔と期間をはっきりご説明します。体の変化に合わせて、再評価のたびに計画を調整します。",
+      once:`1回の施術で楽になることもありますが、硬くなった筋肉や関節、刺激された神経が落ち着くには時間がかかります。体の組織は数週間〜数ヶ月かけて入れかわるため、施術の効果が戻ってしまう前に次の施術を重ねることが大切です。${first}の通院がおすすめです。`,
+      multiple:`おっしゃるとおりです。施術の効果が残っているうちに次の施術を重ねると、体が良い状態を覚えていきます。${first}と間隔を詰め、良くなるにつれて間隔をあけていきます。`,
+    }[a&&a.attitude]||null;
+  }
+
   // ---------- 受診の判断（すぐ病院／まず検査／整骨院で見る） ----------
   function triage(a,match){
     const rf=(a.redflags||[]).map(v=>RED_FLAGS.find(r=>r.v===v)).filter(Boolean);
@@ -691,7 +712,7 @@
   // ---------- フリーパス（契約期間は改善期間とは別に計算） ----------
   function passRecommendation(a,plan,pricing){
     const P=normalizePricing(pricing);
-    const maintainWanted=["prevent","posture"].includes(a.goal)||["monthly","always","months"].includes(a.recur);
+    const maintainWanted=["prevent","posture"].includes(a.goal)||["monthly","always","months"].includes(a.recur)||["keep","regular"].includes(a.attitude);
     const supportMonths=plan.months+(maintainWanted?3:0);
     const options=PLAN_OPTIONS.map(o=>{
       const total=P[o.id];
@@ -706,7 +727,7 @@
     const reasons=[];
     let pick=null, choice=null;
     const possible=plan.possiblePerWeek;
-    if(!available.length){ choice=a.contract==="per"?PER_VISIT.id:HOLD.id; reasons.push("フリーパスの料金がまだ設定されていません"); }
+    if(!available.length){ choice=a.attitude==="once"?PER_VISIT.id:HOLD.id; reasons.push("フリーパスの料金がまだ設定されていません"); }
     else if(possible!=null&&possible<=0.5){ choice=PER_VISIT.id; reasons.push(`通える頻度（${freqLabel(possible)}）だと、通い放題より1回ずつのお支払いのほうが合っています`); }
     else{
       pick=available.find(o=>o.months>=supportMonths*0.8)||available[available.length-1];
@@ -720,11 +741,11 @@
       if(possible!=null) reasons.push(`通える頻度（${freqLabel(possible)}）で、最初の${plan.phases[0].weeks}週は${plan.phases[0].freq}の通院を目安にしています`);
     }
     let respectNote=null;
-    if(a.contract==="per"&&choice!==PER_VISIT.id&&choice!==HOLD.id){
-      respectNote=`「1回ずつ払いたい」とのご希望なので都度払いをおすすめします。${(options.find(o=>o.id===choice)||{}).label}は参考としてご覧ください`;
+    if(a.attitude==="once"&&choice!==PER_VISIT.id&&choice!==HOLD.id){
+      respectNote=`「一回でよくなると思っている」とのお考えなので、まずは都度払いで変化を確かめるのがおすすめです。${(options.find(o=>o.id===choice)||{}).label}は参考として、回数が必要な理由と一緒にご説明ください`;
       choice=PER_VISIT.id;
     }
-    if(a.contract==="undecided") reasons.push("ご説明を聞いてから、いちばん納得できる通い方を一緒に決めましょう");
+    if(a.attitude==="follow") reasons.push("「先生の指示に従うのが近道」とのお考えなので、初回の検査のあとに期間と通い方をはっきりお伝えしてください");
     if(P.perVisit==null) reasons.push("都度払いの料金は院でご案内します（管理画面で未設定）");
     const recommended=choice===PER_VISIT.id?perVisitOption:choice===HOLD.id?{...HOLD}:options.find(o=>o.id===choice);
     return {choice,recommended,options,perVisit:perVisitOption,reasons,respectNote,supportMonths,maintainWanted,reference:pick&&pick.id!==choice?pick.id:null};
@@ -793,7 +814,7 @@
     const care=match&&match.confidence!=="low"?careFor(match.top[0].id,a,plan):null;
     const treatments=care?[...care.main.menus,...(care.sub?care.sub.menus:[])]:[...new Set(plan.phases.slice(0,3).flatMap(p=>p.treat))].slice(0,8);
     const common={...base,type,typeLabel:TYPE_PLAN[type].label,issues:bodyIssues(a,type,plan),treatments,plan,
-      reevaluations:reevaluations(plan),match,triage:tri,care};
+      reevaluations:reevaluations(plan),match,triage:tri,care,visitNote:visitNote(a,plan)};
     if(rf.length) return {...common,status:"refer",redFlags:rf.map(r=>r.label),
       message:tri.lead,recommended:{...REFER},pass:null,roadmap:roadmap(plan,plan.months),
       reasons:["危険なサインに当てはまるため、フリーパスなどの料金プランはご案内しません。医療機関で問題がないと言われたら、下の計画を目安にご相談ください"]};
@@ -809,7 +830,7 @@
   }
   function shortLabel(id){
     return {region:"気になるところ",redflags:"確認事項",age:"年代",pain:"痛みの強さ",symptom:"症状",numb_side:"しびれ",walk_rest:"歩くとしびれ",weight_bear:"体重をかけると",
-      desk:"デスクワーク・スマホ",sex:"性別",pregnant:"妊娠中・産後",detail:"当てはまること",head_freq:"頭痛の頻度",onset:"発症の時期",cause:"きっかけ",traffic_doctor:"事故後の受診",recur:"くり返し",life:"生活への影響",goal:"改善目標",event:"目標の日",freq:"通院できる頻度",contract:"お支払いのご希望"}[id]||id;
+      desk:"デスクワーク・スマホ",sex:"性別",pregnant:"妊娠中・産後",detail:"当てはまること",head_freq:"頭痛の頻度",onset:"発症の時期",cause:"きっかけ",traffic_doctor:"事故後の受診",recur:"くり返し",life:"生活への影響",goal:"改善目標",event:"目標の日",freq:"通院できる頻度",attitude:"通院への考え"}[id]||id;
   }
 
   // ---------- 施術者の変更（初回評価のあと） ----------
@@ -886,7 +907,7 @@
   const api={RULES_VERSION,RULES,MATCH_VERSION,CARE,APPROACH_INFO,careFor,triage,PRIOR,EXTRA,PATIENT_INFO,DETAIL_OPTIONS,matchSymptoms,DEFAULT_PRICING,PLAN_OPTIONS,REGIONS,RED_FLAGS,TYPE_OPTIONS,QUESTIONS,TYPE_PLAN,PHASE_INFO,NONE,
     normalizePricing,toYen,questionById,optionsOf,resolve,computePath,nextQuestion,questionAfter,questionBefore,isComplete,pruneAnswers,answer,progress,labelFor,shortLabel,
     toSymptomFactors,decideType,holdReasons,improvementPlan,expectedVisits,passRecommendation,roadmap,reevaluations,painLabel,freqLabel,
-    evaluate,applyStaffEdits,aiPayload,templateExplanation,fmt};
+    evaluate,visitNote,applyStaffEdits,aiPayload,templateExplanation,fmt};
   root.FreepassLogic=api;
   if(typeof module!=="undefined"&&module.exports) module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);
