@@ -118,6 +118,35 @@ var sb = {
   },
 };
 
+// ===== 個人情報の守り（2026-12） =====
+// ログインなしで読めるのは空き状況に必要な列だけ（名前・電話などは読めない）。ご本人の情報は関数（rpc）で受け取る
+var PUBLIC_COLS={bookings:"id,date,time,duration,menu,menus,staff_id,acu_staff_id,acu_duration,acu_order,store_id,cancelled,is_training,created_at",staff_breaks:"id,staff_id,date,time,duration,store_id"};
+(function(){
+  var H=function(extra){ return Object.assign({"apikey":SUPABASE_ANON_KEY,"Authorization":"Bearer "+SUPABASE_ANON_KEY},extra||{}); };
+  var rawSelect=sb.select;
+  sb.select=function(table,filters){
+    filters=filters||"";
+    if(PUBLIC_COLS[table]&&filters.indexOf("select=")<0) filters+=(filters.indexOf("?")>=0?"&":"?")+"select="+PUBLIC_COLS[table];
+    return rawSelect(table,filters);
+  };
+  // 予約は id などだけ返してもらう。ほかの表（紹介など）は書くだけ（読めないので返さない）
+  sb.insert=function(table,data){
+    var isB=table==="bookings";
+    return fetch(SUPABASE_URL+"/rest/v1/"+table+(isB?"?select=id,date,time,staff_id,store_id":""),{method:"POST",
+      headers:H({"Content-Type":"application/json","Prefer":isB?"return=representation":"return=minimal"}),body:JSON.stringify(data)})
+      .then(function(r){ if(isB) return r.json(); return r.ok?[data]:r.json(); }).catch(function(){return null;});
+  };
+  // 作ったばかりの自分の予約の取り消しだけできる（かぶりの自動取り消し）
+  sb.update=function(table,id,data){
+    return fetch(SUPABASE_URL+"/rest/v1/"+table+"?id=eq."+id,{method:"PATCH",headers:H({"Content-Type":"application/json","Prefer":"return=minimal"}),body:JSON.stringify(data)})
+      .then(function(r){ return r.ok?[Object.assign({id:id},data)]:[]; });
+  };
+  sb.rpc=function(fn,args){
+    return fetch(SUPABASE_URL+"/rest/v1/rpc/"+fn,{method:"POST",headers:H({"Content-Type":"application/json"}),body:JSON.stringify(args||{})})
+      .then(function(r){ return r.ok?r.json():null; }).catch(function(){return null;});
+  };
+})();
+
 // ===== 空き判定（画面表示と、予約確定直前の再確認の両方で同じ関数を使う） =====
 // ctx = {config, businessHours, closures, bookings(その日), breaks(その日)}
 function staffCandidates(config, menuId){
@@ -280,7 +309,7 @@ function App(){
         if(liff.isLoggedIn()){
           liff.getProfile().then(function(p){
             setLineUserId(p.userId);
-            sb.select("bookings","?line_user_id=eq."+encodeURIComponent(p.userId)+"&order=date.desc&limit=1").then(function(rows){
+            sb.rpc("public_patient_profile",{p_uid:p.userId}).then(function(p){return p?[p]:[];}).then(function(rows){
               if(Array.isArray(rows)&&rows[0]) setForm(function(f){return Object.assign({},f,{name:f.name||rows[0].patient_name||"",kana:f.kana||rows[0].patient_kana||"",phone:f.phone||rows[0].phone||""});});
             }).catch(function(){});
           }).catch(function(){});

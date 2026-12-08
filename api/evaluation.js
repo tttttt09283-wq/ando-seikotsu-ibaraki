@@ -501,6 +501,7 @@ export default async function handler(req, res) {
   if (req.query && req.query.__mandala) return mandalaHandler(req, res);
   if (req.query && req.query.__manual) return manualHandler(req, res); // /api/manual も同じ理由で
   if (req.query && req.query.__nailsheets) return nailSheetsHandler(req, res); // /api/nail-sheets（巻き爪分析表のスプレッドシート）も同じ理由で
+  if (req.query && req.query.__freepass) return (await import("../lib/freepass-explain-api.js")).freepassExplainHandler(req, res); // /api/freepass-explain（事前アンケートのAI説明文）も同じ理由で
   if (req.method !== "GET" && req.method !== "POST") {
     res.status(405).json({ error: "GET・POSTのみ対応しています" });
     return;

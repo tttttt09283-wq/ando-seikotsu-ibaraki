@@ -135,6 +135,16 @@ const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYm
 const LIFF_ID="2010529910-xlDqckoY";
 const LINE_OFFICIAL_URL="https://lin.ee/UmNuuyy";
 const BOOKING_URL="/booking.html";
+// 受付で出した「LINEでつながるQR」（?link=xxxx）。LIFF を通ると liff.state の中に入ってくるので両方見る
+const LINK_TOKEN=(()=>{
+  try{
+    const q=new URLSearchParams(location.search);
+    let t=q.get("link");
+    const st=q.get("liff.state");
+    if(!t&&st){ const d=decodeURIComponent(st); t=new URLSearchParams(d.slice(d.indexOf("?")+1)).get("link"); }
+    return t&&/^[A-Za-z0-9]{16,64}$/.test(t)?t:null;
+  }catch(e){ return null; }
+})();
 const DAYS_JP=["日","月","火","水","木","金","土"];
 
 let lineUserId=null;
@@ -199,64 +209,19 @@ function showToast(msg){
 // ===== データ取得 =====
 async function loadData(){
   if(!lineUserId) return;
+  // ご本人（このLINE）の予約・回数券・施術計画書・姿勢の記録・紹介コードを、データベースの関数でまとめて受け取る
+  // （予約の表などは、ログインしていない人には直接読めないようにしてある）
   try{
-    const bk=await sbGet("bookings",`?line_user_id=eq.${encodeURIComponent(lineUserId)}&order=date.asc,time.asc`);
-    state.bookings=Array.isArray(bk)?bk:[];
-
-    // passesテーブルには line_user_id 列が無いため、連携済み予約の電話番号で照会する
-    const phone=state.bookings.length>0?state.bookings[0].phone:null;
-    if(phone){
-      const digits=phone.replace(/[^0-9]/g,"");
-      const [withDash,noDash]=await Promise.all([
-        sbGet("passes",`?phone=eq.${encodeURIComponent(phone)}&active=eq.true`),
-        sbGet("passes",`?phone=eq.${encodeURIComponent(digits)}&active=eq.true`),
-      ]);
-      const all=[...(Array.isArray(withDash)?withDash:[]),...(Array.isArray(noDash)?noDash:[])];
-      // id重複を除去
-      const seen=new Set();
-      state.passes=all.filter(p=>{if(seen.has(p.id))return false;seen.add(p.id);return true;});
-    }else{
-      state.passes=[];
-    }
-
-    // 施術計画書（最新の1件）を、連携済み予約の患者名で取得
-    const patientName=state.bookings.length>0?state.bookings[0].patient_name:null;
-    if(patientName){
-      const plans=await sbGet("treatment_plans",`?patient_name=eq.${encodeURIComponent(patientName)}&order=created_at.desc&limit=1`);
-      state.treatmentPlan=Array.isArray(plans)&&plans.length>0?plans[0]:null;
-    }else{
-      state.treatmentPlan=null;
-    }
-
-    // 姿勢の評価記録（最新の1件）を、連携済み予約の患者名で取得
-    if(patientName){
-      const records=await sbGet("posture_records",`?patient_name=eq.${encodeURIComponent(patientName)}&order=recorded_date.desc,created_at.desc&limit=1`);
-      state.postureRecord=Array.isArray(records)&&records.length>0?records[0]:null;
-    }else{
-      state.postureRecord=null;
-    }
-
-    // 紹介コード（無ければこの場で自動発行）と、紹介実績（キャンペーン対象・来院確認済みの件数）を取得
-    if(phone){
-      try{
-        const codeRows=await sbGet("patient_referral_codes",`?phone=eq.${encodeURIComponent(phone)}`);
-        let codeRow=Array.isArray(codeRows)&&codeRows.length>0?codeRows[0]:null;
-        if(!codeRow){
-          const newCode=generateReferralCode();
-          const inserted=await sbPost("patient_referral_codes",{phone,patient_name:patientName,code:newCode});
-          codeRow=Array.isArray(inserted)&&inserted.length>0?inserted[0]:{code:newCode};
-        }
-        state.referralCode=codeRow.code;
-      }catch(e){ state.referralCode=null; }
-
-      try{
-        const refRows=await sbGet("referrals",`?referrer_phone=eq.${encodeURIComponent(phone)}&is_event_campaign=eq.true`);
-        const visitedCount=Array.isArray(refRows)?refRows.filter(r=>r.visited_at).length:0;
-        let offAmount=0;
-        if(visitedCount>=3) offAmount=3000; else if(visitedCount===2) offAmount=2000; else if(visitedCount===1) offAmount=1000;
-        state.referralStats={count:visitedCount,offAmount};
-      }catch(e){ state.referralStats={count:0,offAmount:0}; }
-    }
+    const d=await sbRpc("mypage_data",{p_uid:lineUserId})||{};
+    state.bookings=Array.isArray(d.bookings)?d.bookings:[];
+    state.passes=Array.isArray(d.passes)?d.passes:[];
+    state.treatmentPlan=d.plan||null;
+    state.postureRecord=d.posture||null;
+    state.referralCode=d.referralCode||null;
+    const visitedCount=(Array.isArray(d.referrals)?d.referrals:[]).filter(r=>r.visited_at).length;
+    let offAmount=0;
+    if(visitedCount>=3) offAmount=3000; else if(visitedCount===2) offAmount=2000; else if(visitedCount===1) offAmount=1000;
+    state.referralStats={count:visitedCount,offAmount};
   }catch(e){console.error(e);}
   state.loading=false;
   render();
@@ -324,6 +289,56 @@ function cancelPhoneLinkConfirm(){
   state.linkStep="input";state.linkMaskedName="";render();
 }
 
+// ===== QR で連携（受付で出したQRを読むだけ） =====
+async function checkQrLink(){
+  try{
+    const r=await sbRpc("claim_line_link",{p_token:LINK_TOKEN,p_uid:lineUserId,p_commit:false});
+    if(r&&r.matched){ state.qrLink={masked:r.masked_name}; }
+    else if(state.bookings.length===0){ showToast("このQRは使えません（期限切れ・使用済み）。お名前とお電話番号でつなげます"); }
+  }catch(e){}
+  render();
+}
+async function confirmQrLink(){
+  state.linking=true;render();
+  try{
+    const r=await sbRpc("claim_line_link",{p_token:LINK_TOKEN,p_uid:lineUserId,p_commit:true});
+    state.linking=false;
+    if(r&&r.committed){
+      state.qrLink=null;
+      showToast(`✅ ${r.masked_name} 様としてLINEとつながりました`);
+      await loadData();
+      return;
+    }
+    state.qrLink=null;
+    showToast("つなげませんでした。受付スタッフにお声かけください");
+  }catch(e){ state.linking=false; showToast("つなげませんでした。時間をおいてお試しください"); }
+  render();
+}
+function renderQrLink(){
+  if(!state.qrLink) return "";
+  return`
+    <div class="card" style="border:2px solid #06C755;">
+      <div class="card-header">
+        <div class="card-header-icon" style="background:#ecfdf5;">🔗</div>
+        <div>
+          <div class="card-header-title">LINEとご予約をつなぎます</div>
+          <div class="card-header-sub">受付でお渡ししたQRコードからの連携です</div>
+        </div>
+      </div>
+      <div class="card-body">
+        <div style="background:#f8fafc;border-radius:10px;padding:16px;margin-bottom:12px;text-align:center;">
+          <div style="font-size:12px;color:#94a3b8;margin-bottom:4px;">お名前（一部表示）</div>
+          <div style="font-size:20px;font-weight:800;color:#1e293b;">${state.qrLink.masked} 様</div>
+        </div>
+        <div style="font-size:12px;color:#64748b;margin-bottom:12px;line-height:1.7;">つなぐと、ご予約の確認・前日のお知らせがこのLINEに届き、予約の変更・キャンセルもここからできます。</div>
+        <button class="btn btn-green" onclick="confirmQrLink()" ${state.linking?"disabled":""} style="margin-bottom:10px;">
+          <span class="btn-icon">✅</span><span class="btn-label">${state.linking?"つないでいます...":"はい、つなぐ"}</span>
+        </button>
+        <button class="btn btn-outline" onclick="state.qrLink=null;render();">いいえ（自分ではありません）</button>
+      </div>
+    </div>`;
+}
+
 function renderLinkAccount(){
   if(state.linkStep==="locked"){
     return`
@@ -373,7 +388,7 @@ function renderLinkAccount(){
         <div class="card-header-icon" style="background:#fef9ec;">🔗</div>
         <div>
           <div class="card-header-title">以前からご来院中の方</div>
-          <div class="card-header-sub">お名前・お電話番号でご予約と連携できます</div>
+          <div class="card-header-sub">お名前・お電話番号でご予約と連携できます（受付でQRを出してもらうと入力なしでつながります）</div>
         </div>
       </div>
       <div class="card-body">
@@ -408,7 +423,8 @@ function submitLinkPhone(){
 async function changeBooking(){
   if(!state.selBooking||!state.changeForm.date||!state.changeForm.time) return;
   try{
-    await sbPatch("bookings",state.selBooking.id,{date:state.changeForm.date,time:state.changeForm.time,reminded:false});
+    const ok=await sbRpc("mypage_change_booking",{p_uid:lineUserId,p_id:state.selBooking.id,p_date:state.changeForm.date,p_time:state.changeForm.time});
+    if(ok!==true) throw new Error("変更できませんでした");
     state.bookings=state.bookings.map(b=>b.id===state.selBooking.id?{...b,...state.changeForm}:b);
     state.modal=null;state.selBooking=null;state.changeForm={date:"",time:""};
     showToast("✅ 予約を変更しました");
@@ -431,12 +447,9 @@ async function cancelBooking(){
     ? ("その他："+(state.cancelReasonOther.trim()||"未記入"))
     : state.cancelReason;
   try{
-    await sbPatch("bookings",state.selBooking.id,{
-      cancelled:true,
-      cancel_reason:finalReason,
-      cancelled_at:new Date().toISOString(),
-      cancelled_via_line:true, // マイページ（LINE）からのキャンセルであることの目印
-    });
+    // マイページ（LINE）からのキャンセル（cancelled_via_line の目印も関数の中で付ける）
+    const ok=await sbRpc("mypage_cancel_booking",{p_uid:lineUserId,p_id:state.selBooking.id,p_reason:finalReason});
+    if(ok!==true) throw new Error("キャンセルできませんでした");
     state.bookings=state.bookings.filter(b=>b.id!==state.selBooking.id);
     state.modal=null;state.selBooking=null;
     state.cancelReason="";state.cancelReasonOther="";
@@ -477,7 +490,8 @@ function render(){
     ${renderHeader()}
     <div class="main">
       ${renderPatientQR()}
-      ${state.bookings.length===0?renderLinkAccount():""}
+      ${renderQrLink()}
+      ${state.bookings.length===0&&!state.qrLink?renderLinkAccount():""}
       ${renderUpcomingBookings()}
       ${renderTreatmentPlan()}
       ${renderPostureCard()}
@@ -1084,6 +1098,7 @@ async function init(){
       lineProfile=await liff.getProfile();
       lineUserId=lineProfile.userId;
       await loadData();
+      if(LINK_TOKEN) await checkQrLink();
     }else{
       state.loading=false;
       render();

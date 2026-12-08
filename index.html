@@ -13,6 +13,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="/staff-goals-logic.js"></script>
 <script src="/sales-report-logic.js"></script>
+<script src="/inventory-logic.js"></script>
 <script src="/sales-simulator-logic.js"></script>
 <script src="/attendance-logic.js"></script>
 <script src="/shift-logic.js"></script>
@@ -597,7 +598,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -999,7 +1000,8 @@ function PatientHistoryModal({patientName,bookings,onClose}){
             <div style={{fontWeight:800,fontSize:17,color:"white"}}>{patientName} 様</div>
             <div style={{fontSize:12,color:"rgba(255,255,255,.7)",marginTop:2}}>
               {firstBooking&&<span>{firstBooking.phone}</span>}
-              {firstBooking?.line_user_id&&<span style={{marginLeft:8,background:"rgba(6,199,85,.3)",borderRadius:4,padding:"1px 6px",fontSize:10,fontWeight:700}}>LINE連携</span>}
+              {firstBooking?.line_user_id?<span style={{marginLeft:8,background:"rgba(6,199,85,.3)",borderRadius:4,padding:"1px 6px",fontSize:10,fontWeight:700}}>LINE連携</span>
+                :<span style={{marginLeft:8}}><LineLinkQrButton small name={patientName} phone={firstBooking?.phone} storeId={firstBooking?.store_id} label="LINE未連携 → QRを出す"/></span>}
             </div>
           </div>
           <button className="modal-close" onClick={onClose}>✕</button>
@@ -3251,6 +3253,278 @@ function DayPaymentDetail({bookings,payments,refunds,storeId,firstStoreId,date,o
         </>);
 }
 
+// ===== 在庫管理表（物販・消耗品）=====
+// 計算は inventory-logic.js（window.InventoryLogic）。テストは test/inventory.test.js
+// 仕入れ・使用・棚卸の差は inventory_moves、販売はレジ（POS）の自費項目「物販：商品名」から自動で数える
+function InventoryPanel({payments,bookings,stores,todayStr,user}){
+  const IL=window.InventoryLogic;
+  const uid=user&&Number.isInteger(Number(user.id))?Number(user.id):null;
+  const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
+  const [storeId,setStoreId]=React.useState(firstStoreId);
+  const [tab,setTab]=React.useState("table");
+  const [mode,setMode]=React.useState("month");
+  const [ym,setYm]=React.useState(todayStr.slice(0,7));
+  const [items,setItems]=React.useState([]);
+  const [moves,setMoves]=React.useState([]);
+  const [loading,setLoading]=React.useState(true);
+  const [msg,setMsg]=React.useState("");
+  const yen=v=>(v<0?"−":"")+"¥"+Math.abs(Math.round(v||0)).toLocaleString();
+  const pct=v=>v==null?"—":(v*100).toFixed(1)+"%";
+  const times=v=>v==null?"—":v.toFixed(2)+"倍";
+  const n=v=>parseInt(String(v==null?"":v).replace(/[^\d-]/g,""),10);
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const h={fontSize:14,fontWeight:800,color:"#1e3a5f",marginBottom:10};
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:14,fontFamily:"inherit",boxSizing:"border-box",maxWidth:"100%"};
+  const th={padding:"6px 8px",textAlign:"right",whiteSpace:"nowrap",background:"#f1f5f9",color:"#475569",fontSize:12,position:"sticky",top:0};
+  const td={padding:"6px 8px",textAlign:"right",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const btn=(bg,fg="#fff")=>({padding:"8px 14px",borderRadius:8,border:"none",background:bg,color:fg,fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"});
+
+  async function load(){
+    setLoading(true);
+    try{
+      const [a,b]=await Promise.all([sb.select("inventory_items","?order=sort_order.asc,id.asc"),sb.select("inventory_moves","?order=date.asc,id.asc")]);
+      setItems(Array.isArray(a)?a:[]);setMoves(Array.isArray(b)?b:[]);
+    }catch(e){setMsg("読み込みに失敗しました："+e.message);}
+    setLoading(false);
+  }
+  React.useEffect(()=>{load();},[]);
+
+  const storeItems=React.useMemo(()=>items.filter(i=>(i.store_id||firstStoreId)===storeId),[items,storeId,firstStoreId]);
+  const activeItems=React.useMemo(()=>storeItems.filter(i=>i.active!==false),[storeItems]);
+  const storeMoves=React.useMemo(()=>moves.filter(m=>(m.store_id||firstStoreId)===storeId),[moves,storeId,firstStoreId]);
+  // その院の会計（予約の院で分ける）
+  const storePays=React.useMemo(()=>{
+    const bs={};(bookings||[]).forEach(b=>{bs[b.id]=b.store_id||firstStoreId;});
+    return (payments||[]).filter(p=>(p.store_id||bs[p.booking_id]||firstStoreId)===storeId);
+  },[payments,bookings,storeId,firstStoreId]);
+  const range=mode==="month"?IL.monthRange(ym):{from:`${ym.slice(0,4)}-01-01`,to:`${ym.slice(0,4)}-12-31`};
+  const rep=React.useMemo(()=>IL.report({items:activeItems,moves:storeMoves,payments:storePays,from:range.from,to:range.to}),[activeItems,storeMoves,storePays,range.from,range.to]);
+  // 今日時点の在庫（棚卸・発注の目安）
+  const nowRep=React.useMemo(()=>IL.report({items:activeItems,moves:storeMoves,payments:storePays,from:null,to:todayStr}),[activeItems,storeMoves,storePays,todayStr]);
+  const nowOf=id=>{const r=nowRep.rows.find(x=>x.id===id);return r?r.closing:0;};
+  // 月ごとの推移（その年）
+  const yearTrend=React.useMemo(()=>{
+    const y=ym.slice(0,4);
+    return Array.from({length:12},(_,i)=>{
+      const m=`${y}-${String(i+1).padStart(2,"0")}`;const r=IL.monthRange(m);
+      if(r.from>todayStr) return null;
+      return {ym:m,...IL.report({items:activeItems,moves:storeMoves,payments:storePays,from:r.from,to:r.to}).total};
+    }).filter(Boolean);
+  },[ym,activeItems,storeMoves,storePays,todayStr]);
+
+  // ===== 入出庫の入力 =====
+  const [mf,setMf]=React.useState({date:todayStr,kind:"purchase",item_id:"",qty:"",amount:"",supplier:"",memo:""});
+  const [saving,setSaving]=React.useState(false);
+  async function addMove(){
+    const it=storeItems.find(i=>String(i.id)===String(mf.item_id));
+    if(!it){setMsg("商品を選んでください");return;}
+    let qty=n(mf.qty);
+    if(mf.kind==="adjust"){
+      // 棚卸：実際に数えた数を入れると、帳簿との差を記録する
+      if(!(qty>=0)){setMsg("数えた数を入れてください");return;}
+      const book=IL.report({items:[it],moves:storeMoves,payments:storePays,from:null,to:mf.date}).rows[0].closing;
+      const diff=IL.stocktakeDiff(qty,book);
+      if(diff===0){setMsg(`帳簿の在庫（${book}）と合っています。記録は不要です`);return;}
+      if(!window.confirm(`帳簿の在庫 ${book} → 数えた数 ${qty}（差 ${diff>0?"+":""}${diff}）を記録しますか？`)) return;
+      qty=diff;
+    }else{
+      if(!(qty>0)){setMsg("数を入れてください");return;}
+      if(mf.kind==="use") qty=-qty;
+    }
+    const amount=mf.kind==="purchase"&&String(mf.amount).trim()!==""?n(mf.amount):null;
+    setSaving(true);setMsg("");
+    try{
+      const res=await sb.insert("inventory_moves",{item_id:it.id,store_id:storeId,date:mf.date,kind:mf.kind,qty,amount,
+        supplier:mf.kind==="purchase"?(mf.supplier.trim()||null):null,memo:mf.memo.trim()||null,created_by:uid});
+      if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"保存できませんでした");
+      setMoves(p=>[...p,res[0]]);setMf(f=>({...f,qty:"",amount:"",memo:""}));setMsg("✅ 記録しました");
+    }catch(e){setMsg("記録に失敗しました："+e.message);}
+    setSaving(false);
+  }
+  async function delMove(m){
+    if(!window.confirm("この記録を削除しますか？")) return;
+    try{await sb.delete("inventory_moves",m.id);setMoves(p=>p.filter(x=>x.id!==m.id));}catch(e){window.alert("削除に失敗しました");}
+  }
+
+  // ===== 商品の登録 =====
+  const blank={id:null,name:"",category:"物販",price:"",cost:"",pos_label:"",reorder_point:"",show_in_pos:true,active:true,memo:""};
+  const [ef,setEf]=React.useState(blank);
+  async function saveItem(){
+    if(!ef.name.trim()){setMsg("商品名を入れてください");return;}
+    const payload={store_id:storeId,name:ef.name.trim(),category:ef.category,price:n(ef.price)||0,cost:n(ef.cost)||0,
+      pos_label:ef.pos_label.trim()||null,reorder_point:n(ef.reorder_point)||0,show_in_pos:!!ef.show_in_pos,active:!!ef.active,
+      memo:(ef.memo||"").trim()||null,updated_at:new Date().toISOString(),updated_by:uid};
+    setSaving(true);setMsg("");
+    try{
+      if(ef.id){await sb.update("inventory_items",ef.id,payload);}
+      else{payload.sort_order=storeItems.length;const r=await sb.insert("inventory_items",payload);if(!Array.isArray(r)||!r[0]) throw new Error((r&&r.message)||"保存できませんでした");}
+      await load();setEf(blank);setMsg("✅ 保存しました");
+    }catch(e){setMsg("保存に失敗しました："+e.message);}
+    setSaving(false);
+  }
+  // 巻き爪 物販プラン（/nail-goods）の商品を取り込む
+  async function importNailGoods(){
+    try{
+      const rows=await sb.select("app_settings","?key=eq.nail_goods_v1&select=value");
+      const v=Array.isArray(rows)&&rows[0]?JSON.parse(rows[0].value||"{}"):{};
+      const ps=(v.products||[]).filter(p=>p&&p.name&&!storeItems.some(i=>i.name===p.name));
+      if(!ps.length){setMsg("取り込む商品はありません（登録済みです）");return;}
+      if(!window.confirm(ps.map(p=>`${p.name}（売価¥${p.price}・原価¥${p.cost}）`).join("\n")+"\n\nを登録しますか？")) return;
+      for(let i=0;i<ps.length;i++){
+        const p=ps[i];
+        await sb.insert("inventory_items",{store_id:storeId,name:p.name,category:"物販",price:parseInt(p.price)||0,cost:parseInt(p.cost)||0,
+          pos_label:"物販："+p.name,show_in_pos:true,sort_order:storeItems.length+i,updated_by:uid});
+      }
+      await load();setMsg("✅ 取り込みました");
+    }catch(e){setMsg("取り込みに失敗しました："+e.message);}
+  }
+
+  const KIND={purchase:"仕入れ",use:"使用・試供",adjust:"棚卸の差"};
+  const tabBtn=(id,label)=><button key={id} onClick={()=>setTab(id)} style={{...btn(tab===id?"#b45309":"#f1f5f9",tab===id?"#fff":"#475569")}}>{label}</button>;
+  const t=rep.total;
+  const Stat=({label,value,sub,color})=><div style={{flex:"1 1 140px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
+    <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{label}</div>
+    <div style={{fontSize:20,fontWeight:800,color:color||"#1e3a5f"}}>{value}</div>
+    {sub&&<div style={{fontSize:11,color:"#94a3b8"}}>{sub}</div>}
+  </div>;
+
+  return <div style={{maxWidth:1200}}>
+    <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+      <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f",marginRight:8}}>📦 在庫管理表</div>
+      <select value={storeId} onChange={e=>setStoreId(Number(e.target.value))} style={inp}>
+        {(stores||[]).map(s=><option key={s.id} value={s.id}>{String(s.name).replace(/^あんど整骨院[\s　]*/,"")}</option>)}
+      </select>
+      {tabBtn("table","在庫表・売上比")}{tabBtn("moves","仕入れ・使用・棚卸")}{tabBtn("items","商品の登録")}
+    </div>
+    {msg&&<div style={{...card,padding:"8px 14px",fontSize:13,color:msg.startsWith("✅")?"#059669":"#b91c1c"}}>{msg}</div>}
+    {loading&&<div style={card}>読み込み中…</div>}
+
+    {!loading&&tab==="table"&&<>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <select value={mode} onChange={e=>setMode(e.target.value)} style={inp}><option value="month">月</option><option value="year">年間</option></select>
+        <input type="month" value={ym} onChange={e=>e.target.value&&setYm(e.target.value)} style={inp}/>
+        <span style={{fontSize:12,color:"#64748b"}}>{range.from} 〜 {range.to}</span>
+      </div>
+      {activeItems.length===0?<div style={card}>商品がまだ登録されていません。「商品の登録」から追加してください。</div>:<>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap"}}>
+        <Stat label="物販の売上" value={yen(t.sales)} sub={`販売 ${t.soldQty}個`}/>
+        <Stat label="仕入れ" value={yen(t.purchaseAmt)} sub={`${t.purchaseQty}個`}/>
+        <Stat label="仕入れに対する売上（売上÷仕入れ）" value={times(t.salesPerPurchase)} sub={`仕入れ÷売上 ${pct(t.purchasePerSales)}`} color="#b45309"/>
+        <Stat label="粗利（売上−売れた分の原価）" value={yen(t.grossProfit)} sub={`粗利率 ${pct(t.grossMargin)}`} color="#059669"/>
+        <Stat label="原価率（売れた分の原価÷売上）" value={pct(t.costRate)} sub={`売上原価 ${yen(t.cogs)}`}/>
+        <Stat label="期末の在庫金額（原価）" value={yen(t.stockValue)} sub={`${t.closing}個${t.reorderCount?`・発注目安 ${t.reorderCount}品`:""}`} color={t.reorderCount?"#dc2626":undefined}/>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <table style={{borderCollapse:"collapse",width:"100%"}}>
+          <thead><tr>{["商品","期首","仕入れ数","仕入れ額","販売数","売上","使用・試供","棚卸の差","期末在庫","在庫金額","粗利","原価率","売上÷仕入れ","在庫回転"].map((x,i)=><th key={x} style={{...th,textAlign:i===0?"left":"right"}}>{x}</th>)}</tr></thead>
+          <tbody>
+            {rep.rows.map(r=><tr key={r.id} style={{background:r.short?"#fef2f2":r.reorder?"#fff7ed":"white"}}>
+              <td style={{...td,textAlign:"left",fontWeight:700}}>{r.name}<div style={{fontSize:11,color:"#94a3b8",fontWeight:400}}>{r.category}・売価{yen(r.price)}・原価{yen(r.cost)}</div>
+                {r.short&&<div style={{fontSize:11,color:"#dc2626"}}>在庫がマイナス：仕入れの入力もれ？</div>}
+                {!r.short&&r.reorder&&<div style={{fontSize:11,color:"#c2410c"}}>⚠ 発注の目安（{r.item.reorder_point}個以下）</div>}
+              </td>
+              <td style={td}>{r.opening}</td><td style={td}>{r.purchaseQty}</td><td style={td}>{yen(r.purchaseAmt)}</td>
+              <td style={td}>{r.soldQty}</td><td style={td}>{yen(r.sales)}</td><td style={td}>{r.useQty}</td>
+              <td style={td}>{r.adjustQty>0?"+":""}{r.adjustQty}</td><td style={{...td,fontWeight:800}}>{r.closing}</td>
+              <td style={td}>{yen(r.stockValue)}</td><td style={td}>{yen(r.grossProfit)}</td><td style={td}>{pct(r.costRate)}</td>
+              <td style={td}>{times(r.salesPerPurchase)}</td><td style={td}>{r.turnover==null?"—":r.turnover.toFixed(2)+"回"}</td>
+            </tr>)}
+            <tr style={{background:"#fffbeb",fontWeight:800}}>
+              <td style={{...td,textAlign:"left"}}>合計</td><td style={td}>{t.opening}</td><td style={td}>{t.purchaseQty}</td><td style={td}>{yen(t.purchaseAmt)}</td>
+              <td style={td}>{t.soldQty}</td><td style={td}>{yen(t.sales)}</td><td style={td}>{t.useQty}</td><td style={td}>{t.adjustQty}</td>
+              <td style={td}>{t.closing}</td><td style={td}>{yen(t.stockValue)}</td><td style={td}>{yen(t.grossProfit)}</td>
+              <td style={td}>{pct(t.costRate)}</td><td style={td}>{times(t.salesPerPurchase)}</td><td style={td}></td>
+            </tr>
+          </tbody>
+        </table>
+        <div style={{fontSize:11,color:"#64748b",marginTop:8,lineHeight:1.7}}>
+          ・販売数と売上は、レジ（POS）の物販ボタン（例「物販：インソール」）で会計したものを自動で数えます。金額が2個分なら2個として数えます。<br/>
+          ・売上÷仕入れ：仕入れた金額の何倍売れたか（1倍より大きいと仕入れ以上に売れている）。原価率：売れた分の原価÷売上。<br/>
+          ・使用・試供は施術で使った分や試供品で、売上はありません（原価 {yen(t.useCost)} 分）。物販の返金は在庫に戻らないので、戻った品は棚卸で合わせてください。
+        </div>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={h}>{ym.slice(0,4)}年の月ごとの推移</div>
+        <table style={{borderCollapse:"collapse",width:"100%"}}>
+          <thead><tr>{["月","売上","仕入れ","売上÷仕入れ","粗利","原価率","期末在庫金額"].map((x,i)=><th key={x} style={{...th,textAlign:i===0?"left":"right"}}>{x}</th>)}</tr></thead>
+          <tbody>{yearTrend.map(r=><tr key={r.ym}><td style={{...td,textAlign:"left"}}>{Number(r.ym.slice(5))}月</td><td style={td}>{yen(r.sales)}</td><td style={td}>{yen(r.purchaseAmt)}</td>
+            <td style={td}>{times(r.salesPerPurchase)}</td><td style={td}>{yen(r.grossProfit)}</td><td style={td}>{pct(r.costRate)}</td><td style={td}>{yen(r.stockValue)}</td></tr>)}</tbody>
+        </table>
+      </div></>}
+    </>}
+
+    {!loading&&tab==="moves"&&<>
+      <div style={card}>
+        <div style={h}>記録する</div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"flex-end"}}>
+          <label style={{fontSize:12}}>日付<br/><input type="date" value={mf.date} onChange={e=>setMf({...mf,date:e.target.value})} style={inp}/></label>
+          <label style={{fontSize:12}}>種類<br/><select value={mf.kind} onChange={e=>setMf({...mf,kind:e.target.value})} style={inp}>
+            <option value="purchase">仕入れ（入荷）</option><option value="use">使用・試供（売上なし）</option><option value="adjust">棚卸（実際に数えた数）</option></select></label>
+          <label style={{fontSize:12}}>商品<br/><select value={mf.item_id} onChange={e=>setMf({...mf,item_id:e.target.value})} style={inp}>
+            <option value="">選んでください</option>{activeItems.map(i=><option key={i.id} value={i.id}>{i.name}（いま {nowOf(i.id)}個）</option>)}</select></label>
+          <label style={{fontSize:12}}>{mf.kind==="adjust"?"数えた数":"数"}<br/><input inputMode="numeric" value={mf.qty} onChange={e=>setMf({...mf,qty:e.target.value})} style={{...inp,width:90}}/></label>
+          {mf.kind==="purchase"&&<>
+            <label style={{fontSize:12}}>仕入れ額（税込・空なら数×原価）<br/><input inputMode="numeric" value={mf.amount} onChange={e=>setMf({...mf,amount:e.target.value})} style={{...inp,width:150}}
+              placeholder={(()=>{const it=activeItems.find(i=>String(i.id)===String(mf.item_id));return it&&n(mf.qty)>0?"¥"+(n(mf.qty)*(it.cost||0)).toLocaleString():"";})()}/></label>
+            <label style={{fontSize:12}}>仕入れ先<br/><input value={mf.supplier} onChange={e=>setMf({...mf,supplier:e.target.value})} style={{...inp,width:140}}/></label>
+          </>}
+          <label style={{fontSize:12}}>メモ<br/><input value={mf.memo} onChange={e=>setMf({...mf,memo:e.target.value})} style={{...inp,width:160}}/></label>
+          <button disabled={saving} onClick={addMove} style={btn("#b45309")}>記録</button>
+        </div>
+        <div style={{fontSize:11,color:"#64748b",marginTop:8}}>販売（レジで売れた分）はここに入れなくても自動で在庫から引かれます。</div>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={h}>記録の一覧（{ym.slice(0,7)}）</div>
+        <input type="month" value={ym} onChange={e=>e.target.value&&setYm(e.target.value)} style={{...inp,marginBottom:8}}/>
+        <table style={{borderCollapse:"collapse",width:"100%"}}>
+          <thead><tr>{["日付","種類","商品","数","金額","仕入れ先","メモ",""].map((x,i)=><th key={i} style={{...th,textAlign:"left"}}>{x}</th>)}</tr></thead>
+          <tbody>{storeMoves.filter(m=>String(m.date).slice(0,7)===ym).slice().reverse().map(m=>{const it=storeItems.find(i=>i.id===m.item_id);return <tr key={m.id}>
+            <td style={{...td,textAlign:"left"}}>{m.date}</td><td style={{...td,textAlign:"left"}}>{KIND[m.kind]}</td><td style={{...td,textAlign:"left"}}>{it?it.name:"（削除した商品）"}</td>
+            <td style={{...td,textAlign:"left"}}>{m.qty>0?"+":""}{m.qty}</td><td style={{...td,textAlign:"left"}}>{m.kind==="purchase"?yen(m.amount!=null?m.amount:m.qty*((it&&it.cost)||0)):""}</td>
+            <td style={{...td,textAlign:"left"}}>{m.supplier||""}</td><td style={{...td,textAlign:"left"}}>{m.memo||""}</td>
+            <td style={td}><button onClick={()=>delMove(m)} style={btn("#fee2e2","#b91c1c")}>削除</button></td></tr>;})}</tbody>
+        </table>
+      </div>
+    </>}
+
+    {!loading&&tab==="items"&&<>
+      <div style={card}>
+        <div style={h}>{ef.id?"商品を編集":"商品を追加"}</div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"flex-end"}}>
+          <label style={{fontSize:12}}>商品名<br/><input value={ef.name} onChange={e=>setEf({...ef,name:e.target.value})} style={{...inp,width:160}}/></label>
+          <label style={{fontSize:12}}>種類<br/><select value={ef.category} onChange={e=>setEf({...ef,category:e.target.value})} style={inp}><option>物販</option><option>消耗品</option></select></label>
+          <label style={{fontSize:12}}>売価（税込）<br/><input inputMode="numeric" value={ef.price} onChange={e=>setEf({...ef,price:e.target.value})} style={{...inp,width:100}}/></label>
+          <label style={{fontSize:12}}>原価（1個の仕入れ値）<br/><input inputMode="numeric" value={ef.cost} onChange={e=>setEf({...ef,cost:e.target.value})} style={{...inp,width:100}}/></label>
+          <label style={{fontSize:12}}>発注の目安（この数以下で注意）<br/><input inputMode="numeric" value={ef.reorder_point} onChange={e=>setEf({...ef,reorder_point:e.target.value})} style={{...inp,width:90}}/></label>
+          <label style={{fontSize:12}}>レジの項目名（空なら「物販：商品名」）<br/><input value={ef.pos_label} onChange={e=>setEf({...ef,pos_label:e.target.value})} placeholder={"物販："+(ef.name||"商品名")} style={{...inp,width:180}}/></label>
+          <label style={{fontSize:12}}><input type="checkbox" checked={!!ef.show_in_pos} onChange={e=>setEf({...ef,show_in_pos:e.target.checked})}/> レジの物販ボタンに出す</label>
+          <label style={{fontSize:12}}><input type="checkbox" checked={!!ef.active} onChange={e=>setEf({...ef,active:e.target.checked})}/> 使う（外すと表に出ません）</label>
+          <button disabled={saving} onClick={saveItem} style={btn("#b45309")}>{ef.id?"保存":"追加"}</button>
+          {ef.id&&<button onClick={()=>setEf(blank)} style={btn("#f1f5f9","#475569")}>やめる</button>}
+        </div>
+        <div style={{fontSize:11,color:"#64748b",marginTop:8}}>原価率・粗利は「原価」で計算します。レジの物販ボタンは、種類が「物販」で「レジに出す」にチェックがある商品から作られます。</div>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8,flexWrap:"wrap",gap:8}}>
+          <div style={h}>登録した商品</div>
+          <button onClick={importNailGoods} style={btn("#0d9488")}>巻き爪 物販プランの商品を取り込む</button>
+        </div>
+        <table style={{borderCollapse:"collapse",width:"100%"}}>
+          <thead><tr>{["商品名","種類","売価","原価","原価率（売価に対して）","レジの項目名","発注の目安","いまの在庫",""].map((x,i)=><th key={i} style={{...th,textAlign:"left"}}>{x}</th>)}</tr></thead>
+          <tbody>{storeItems.map(i=><tr key={i.id} style={{opacity:i.active===false?.5:1}}>
+            <td style={{...td,textAlign:"left",fontWeight:700}}>{i.name}</td><td style={{...td,textAlign:"left"}}>{i.category}</td>
+            <td style={{...td,textAlign:"left"}}>{yen(i.price)}</td><td style={{...td,textAlign:"left"}}>{yen(i.cost)}</td>
+            <td style={{...td,textAlign:"left"}}>{i.price>0?pct(i.cost/i.price):"—"}</td>
+            <td style={{...td,textAlign:"left"}}>{i.category==="物販"&&i.show_in_pos?IL.posLabelOf(i):"（レジに出さない）"}</td>
+            <td style={{...td,textAlign:"left"}}>{i.reorder_point||"—"}</td><td style={{...td,textAlign:"left"}}>{i.active===false?"—":nowOf(i.id)}</td>
+            <td style={td}><button onClick={()=>setEf({...blank,...i,price:String(i.price),cost:String(i.cost),reorder_point:String(i.reorder_point||""),pos_label:i.pos_label||"",memo:i.memo||""})} style={btn("#e0f2fe","#0369a1")}>編集</button></td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </>}
+  </div>;
+}
+
 // ===== 金額計算・小口現金 =====
 // ① 売上の金額計算：期間を選ぶと、売上を支払方法別・保険/自費別・先生別・日別に合計する（返金は差し引く）
 // ② 小口現金：小口現金の入金・出金を記録し、残高を自動で計算する（petty_cash_entries）
@@ -3342,22 +3616,25 @@ function MoneyCalcPanel({bookings,payments,refunds,stores,todayStr,user,training
     const list=petty.filter(e=>!!e.is_training===!!trainingMode&&(e.store_id||firstStoreId)===storeId);
     const mStart=pMonth+"-01";
     const sign=e=>e.kind==="in"?n(e.amount):-n(e.amount);
-    const carry=list.filter(e=>e.entry_date<mStart).reduce((s,e)=>s+sign(e),0);
+    // 月ごとに管理する：前の月の残りは繰り越さず、その月の入金−出金で残高を出す
+    const carry=0;
     let bal=carry;
     const rows=list.filter(e=>e.entry_date.slice(0,7)===pMonth).map(e=>{bal+=sign(e);return {...e,balance:bal};});
     const inSum=rows.filter(e=>e.kind==="in").reduce((s,e)=>s+n(e.amount),0);
     const outSum=rows.filter(e=>e.kind==="out").reduce((s,e)=>s+n(e.amount),0);
     const byCat={};rows.filter(e=>e.kind==="out").forEach(e=>{const c=e.category||"その他";byCat[c]=(byCat[c]||0)+n(e.amount);});
-    const now=list.reduce((s,e)=>s+sign(e),0);
+    const curYm=todayStr.slice(0,7);
+    const now=list.filter(e=>e.entry_date.slice(0,7)===curYm).reduce((s,e)=>s+sign(e),0); // 今月の残高
     const noReceipt=rows.filter(e=>e.kind==="out"&&!e.has_receipt).length;
     return {carry,rows,inSum,outSum,end:carry+inSum-outSum,byCat,now,noReceipt};
-  },[petty,pMonth,storeId,trainingMode,firstStoreId]);
+  },[petty,pMonth,storeId,trainingMode,firstStoreId,todayStr]);
   async function addPetty(){
     const amt=n(pf.amount);
     if(amt<=0){setPMsg("金額を入力してください");return;}
     if(!pf.item.trim()&&!(pf.kind==="in"&&pf.source==="register")){setPMsg("内容（何に使ったか／どこから入れたか）を入力してください");return;}
     const itemText=pf.item.trim()||(pf.kind==="in"&&pf.source==="register"?"売上（レジの現金）から補充":"");
-    if(pf.kind==="out"&&amt>pettyCalc.now&&!window.confirm(`小口現金の残高（${fmt(pettyCalc.now)}）より多い出金です。このまま記録しますか？`)) return;
+    const monthBal=petty.filter(e=>!!e.is_training===!!trainingMode&&(e.store_id||firstStoreId)===storeId&&e.entry_date.slice(0,7)===pf.entry_date.slice(0,7)).reduce((s,e)=>s+(e.kind==="in"?n(e.amount):-n(e.amount)),0);
+    if(pf.kind==="out"&&amt>monthBal&&!window.confirm(`${Number(pf.entry_date.slice(5,7))}月の小口現金の残高（${fmt(monthBal)}）より多い出金です。このまま記録しますか？`)) return;
     setPSaving(true);setPMsg("");
     try{
       const res=await sb.insert("petty_cash_entries",{store_id:storeId,entry_date:pf.entry_date,kind:pf.kind,amount:amt,
@@ -3379,7 +3656,7 @@ function MoneyCalcPanel({bookings,payments,refunds,stores,todayStr,user,training
     const list=petty.filter(e=>!!e.is_training===!!trainingMode&&(e.store_id||firstStoreId)===storeId);
     const st=(stores||[]).find(x=>x.id===storeId);
     const storeName=st?String(st.name).replace(/^あんど整骨院[\s\u3000]*/,""):"";
-    const rows=PettyCash.pettyCsvRows(list,a,b,storeName);
+    const rows=PettyCash.pettyCsvRows(list,a,b,storeName,{monthly:true});
     const csv=PettyCash.toCsv(PettyCash.HEADERS,rows);
     const blob=new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8;"});
     const url=URL.createObjectURL(blob);
@@ -3535,7 +3812,7 @@ function MoneyCalcPanel({bookings,payments,refunds,stores,todayStr,user,training
       {tab==="petty"&&(<>
         <div style={card}>
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            {big("今の小口現金の残高",fmt(pettyCalc.now),pettyCalc.now<0?"#dc2626":"#059669","すべての記録から計算")}
+            {big(`今月（${Number(todayStr.slice(5,7))}月）の小口現金の残高`,fmt(pettyCalc.now),pettyCalc.now<0?"#dc2626":"#059669","今月の入金−出金（月ごとに管理・前の月は繰り越さない）")}
           </div>
         </div>
         <div style={card}>
@@ -3572,14 +3849,13 @@ function MoneyCalcPanel({bookings,payments,refunds,stores,todayStr,user,training
                 <input type="date" aria-label="抽出の終了日" value={pxTo} onChange={e=>e.target.value&&setPxTo(e.target.value)} style={inp}/>
                 <button onClick={()=>exportPetty(pxFrom,pxTo)} style={{padding:"7px 14px",borderRadius:8,border:"none",background:"#059669",color:"white",fontWeight:800,fontSize:12.5,cursor:"pointer",fontFamily:"inherit"}}>この期間を抽出</button>
               </div>
-              <div style={{fontSize:11.5,color:"#64748b",marginTop:6,lineHeight:1.6}}>日付・区分（入金／出金）・内容・分類・入金・出金・残高・レシートの有無・メモ・記録した人を、Excelで開けるCSVで保存します。先頭に前期からの繰越、最後に期間の合計と分類別の出金が入ります。{trainingMode?"（トレーニングモード中なので練習用の記録を抽出します）":""}</div>
+              <div style={{fontSize:11.5,color:"#64748b",marginTop:6,lineHeight:1.6}}>日付・区分（入金／出金）・内容・分類・入金・出金・残高・レシートの有無・メモ・記録した人を、Excelで開けるCSVで保存します。月ごとに管理するので繰越は入れず、月ごとの「月計」、最後に期間の合計と分類別の出金が入ります。{trainingMode?"（トレーニングモード中なので練習用の記録を抽出します）":""}</div>
             </div>
           )}
           <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:10}}>
-            {big("前月からの繰越",fmt(pettyCalc.carry))}
             {big("入金",fmt(pettyCalc.inSum),"#059669")}
             {big("出金",fmt(pettyCalc.outSum),"#dc2626")}
-            {big("月末の残高",fmt(pettyCalc.end),"#1e3a5f")}
+            {big("この月の残高（入金−出金）",fmt(pettyCalc.end),"#1e3a5f")}
           </div>
           {pettyCalc.noReceipt>0&&<div style={{fontSize:12,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,padding:"6px 10px",marginBottom:8}}>⚠ レシート・領収書がない出金が {pettyCalc.noReceipt} 件あります</div>}
           {pettyLoading?<div style={{fontSize:13,color:"#94a3b8"}}>読み込み中...</div>:pettyCalc.rows.length===0?<div style={{fontSize:13,color:"#94a3b8"}}>この月の記録はありません</div>:
@@ -4109,6 +4385,8 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
   const [approver,setApprover]=React.useState("");
   const [saving,setSaving]=React.useState(false);
   const [msg,setMsg]=React.useState("");
+  const [lastRefund,setLastRefund]=React.useState(null); // いま記録した返金（レシートを出すため）
+  const storeObj=id=>(stores||[]).find(x=>x.id===id)||null;
   // 履歴
   const [ym,setYm]=React.useState(todayStr.slice(0,7));
   const [hStore,setHStore]=React.useState(0);
@@ -4151,7 +4429,8 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
 
   async function submit(){
     if(!sel) return;
-    const amt=parseInt(amount,10)||0;
+    setLastRefund(null);
+    const amt=parseInt(String(amount).replace(/[^\d]/g,""),10)||0;
     const remain=(sel.total_amount||0)-(refundedBy[sel.id]||0);
     if(amt<=0){setMsg("返金額を入力してください");return;}
     if(amt>remain){setMsg(`返金できる残り金額（${fmt(remain)}）を超えています`);return;}
@@ -4169,8 +4448,9 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
         is_training:!!trainingMode,
       };
       const res=await sb.insert("refunds",row);
-      if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"保存に失敗しました");
+      if(!Array.isArray(res)||!res[0]) throw new Error((res&&(res.message||res.hint||res.details))||"保存に失敗しました");
       setMsg("✅ 返金を記録しました（売上にマイナスで反映されます）");
+      setLastRefund({...res[0],payment_date:sel.payment_date});
       setSel(null);setDetail("");setCat("");
       if(onChanged) await onChanged();
     }catch(e){setMsg("保存に失敗しました："+(e.message||""));}
@@ -4279,9 +4559,15 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
             <label style={{fontSize:12,fontWeight:700,flex:1,minWidth:160}}>確認・承認した人（任意）<br/><input value={approver} onChange={e=>setApprover(e.target.value)} placeholder="例：岩永" style={{...inp,width:"100%"}}/></label>
             <div style={{fontSize:12,color:"#64748b"}}>処理者：<b>{(user&&user.name)||"—"}</b>（自動記録）</div>
           </div>
+          {msg&&!msg.startsWith("✅")&&<div role="alert" style={{marginTop:12,padding:"10px 12px",borderRadius:10,background:"#fef2f2",border:"1.5px solid #fecaca",fontSize:13,fontWeight:800,color:"#dc2626"}}>⚠ {msg}</div>}
           <button onClick={submit} disabled={saving} style={{width:"100%",marginTop:12,padding:13,borderRadius:12,border:"none",background:"#dc2626",color:"white",fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"inherit",opacity:saving?0.6:1}}>{saving?"保存中...":"返金を記録する（売上をマイナス）"}</button>
         </div>)}
-        {msg&&<div style={{textAlign:"center",marginBottom:12,fontSize:13,fontWeight:700,color:msg.startsWith("✅")?"#059669":"#dc2626"}}>{msg}</div>}
+        {msg&&msg.startsWith("✅")&&<div style={{...card,border:"2px solid #bbf7d0",textAlign:"center"}}>
+          <div style={{fontSize:14,fontWeight:800,color:"#059669",marginBottom:lastRefund?10:0}}>{msg}</div>
+          {lastRefund&&<div><div style={{fontSize:12,color:"#64748b",marginBottom:6}}>{lastRefund.patient_name}様　−{fmt(lastRefund.amount)}（{lastRefund.refund_method}）</div>
+            <RefundReceiptButtons refund={lastRefund} store={storeObj(lastRefund.store_id)} payments={payments}/></div>}
+        </div>}
+        {msg&&!sel&&!msg.startsWith("✅")&&<div style={{textAlign:"center",marginBottom:12,fontSize:13,fontWeight:700,color:"#dc2626"}}>{msg}</div>}
       </>)}
 
       {tab==="history"&&(<>
@@ -4334,7 +4620,8 @@ function RefundPanel({bookings,payments,refunds,allRefunds,stores,todayStr,user,
                 <span style={{fontSize:11,color:"#64748b"}}>（元の会計 {fmt(r.original_total)}／{r.refund_method}／{r.target}）</span>
                 {stores&&stores.length>1&&<span style={{fontSize:11,color:"#94a3b8"}}>{storeName(r.store_id)}</span>}
                 {r.voided&&<span style={{fontSize:11,fontWeight:800,color:"#475569",background:"#e2e8f0",borderRadius:8,padding:"1px 8px"}}>取消済</span>}
-                {isAdmin&&!r.voided&&<button onClick={()=>voidRefund(r)} style={{marginLeft:"auto",border:"1px solid #e2e8f0",background:"white",borderRadius:6,fontSize:11,padding:"3px 8px",cursor:"pointer",color:"#64748b"}}>取り消す</button>}
+                {!r.voided&&<span style={{marginLeft:"auto"}}><RefundReceiptButtons small refund={r} store={storeObj(r.store_id)} payments={payments}/></span>}
+                {isAdmin&&!r.voided&&<button onClick={()=>voidRefund(r)} style={{border:"1px solid #e2e8f0",background:"white",borderRadius:6,fontSize:11,padding:"3px 8px",cursor:"pointer",color:"#64748b"}}>取り消す</button>}
               </div>
               <div style={{fontSize:12,marginTop:3}}><span style={{background:"#fee2e2",color:"#dc2626",fontWeight:700,borderRadius:8,padding:"1px 8px",marginRight:6}}>{r.reason_category}</span>{r.reason_detail}</div>
               <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>施術担当：{r.original_staff_id?staffName(r.original_staff_id):"不明"}／処理：{r.processed_by_name||"不明"}{r.approved_by?`／確認：${r.approved_by}`:""}／記録 {(r.created_at||"").slice(0,16).replace("T"," ")}{r.voided?`／取消理由：${r.void_reason||""}（${r.voided_by_name||""}）`:""}</div>
@@ -7215,6 +7502,109 @@ function FormPanel({form,setForm,editId,conflict,setConflict,isAdmin,bookings,sa
   );
 }
 
+// ===== LINEでつながるQR（患者様がLINEで読むだけで、予約とLINEがつながる） =====
+// line_link_tokens に合言葉を作り、マイページ（LIFF）の ?link=合言葉 を QR にする。30日有効・1回だけ使える
+// 患者様が読むと mypage.html が claim_line_link でつなぐ（同じお名前・電話番号の予約に LINE を付ける）
+const MYPAGE_LIFF_URL="https://liff.line.me/2010529910-xlDqckoY";
+function makeLinkToken(){
+  const c="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const a=new Uint32Array(24); (window.crypto||window.msCrypto).getRandomValues(a);
+  return Array.from(a,x=>c[x%c.length]).join("");
+}
+function LineLinkQrButton({name,phone,storeId,small,label}){
+  const [open,setOpen]=React.useState(false);
+  const [url,setUrl]=React.useState("");
+  const [err,setErr]=React.useState("");
+  async function make(){
+    setOpen(true);setErr("");setUrl("");
+    try{
+      const token=makeLinkToken();
+      let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+      const r=await sb.insert("line_link_tokens",{token,patient_name:name,phone:phone||null,store_id:storeId||null,created_by:u&&Number.isInteger(Number(u.id))?Number(u.id):null});
+      if(!Array.isArray(r)||!r[0]) throw new Error((r&&r.message)||"作れませんでした");
+      setUrl(`${MYPAGE_LIFF_URL}?link=${token}`);
+    }catch(e){setErr("QRを作れませんでした："+e.message);}
+  }
+  return(<>
+    <button type="button" onClick={e=>{e.stopPropagation();make();}} title="患者様のLINEで読み取ると、予約とLINEがつながります"
+      style={{padding:small?"3px 8px":"6px 12px",borderRadius:6,border:"none",background:"#06C755",color:"white",fontWeight:800,fontSize:small?11:12,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{label||"📱 LINEでつながるQR"}</button>
+    {open&&ReactDOM.createPortal(<div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,background:"rgba(15,23,42,.6)",zIndex:3000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div onClick={e=>e.stopPropagation()} style={{background:"white",borderRadius:16,padding:20,maxWidth:360,width:"100%",textAlign:"center"}}>
+        <div style={{fontWeight:800,fontSize:16,color:"#1e3a5f"}}>{name} 様</div>
+        <div style={{fontSize:13,color:"#475569",margin:"6px 0 12px",lineHeight:1.7}}>患者様のスマホの<b>LINEアプリ</b>で読み取ってもらってください<br/>（LINEのトーク画面右上の「QRコード」から）</div>
+        {err?<div style={{color:"#b91c1c",fontSize:13}}>{err}</div>:url?<img src={`/api/qr?url=${encodeURIComponent(url)}`} alt="LINEでつながるQRコード" style={{width:240,height:240}}/>:<div style={{padding:60,color:"#94a3b8"}}>作成中…</div>}
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:10,lineHeight:1.7,textAlign:"left",background:"#f8fafc",borderRadius:8,padding:"8px 10px"}}>
+          ① 読み取ると「あんど整骨院 マイページ」が開きます<br/>② 「はい、つなぐ」を押すと完了です<br/>③ 以後、予約確認・前日のお知らせがLINEに届き、変更・キャンセルもLINEからできます<br/>※ このQRは30日間・1回だけ使えます。公式LINEを友だち追加していない方は、先に友だち追加をお願いします
+        </div>
+        <button type="button" onClick={()=>setOpen(false)} style={{marginTop:12,padding:"8px 24px",borderRadius:8,border:"none",background:"#e2e8f0",color:"#334155",fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>閉じる</button>
+      </div>
+    </div>,document.body)}
+  </>);
+}
+
+// ===== 患者様のLINE（設定） =====
+// app_settings「line_followup」：{staffConfirm, afterVisit, passLow, passRemain, passExpiry, expiryDays}
+// staffConfirm 以外は毎日18時の自動送信（/api/send-reminders → line_followup_claim）で使う。最初は OFF
+const LINE_FOLLOWUP_DEFAULT={staffConfirm:true,afterVisit:false,passLow:false,passRemain:2,passExpiry:false,expiryDays:7};
+function readLineFollowup(){ try{ return {...LINE_FOLLOWUP_DEFAULT,...(JSON.parse(localStorage.getItem("line_followup")||"null")||{})}; }catch(e){ return {...LINE_FOLLOWUP_DEFAULT}; } }
+function LineFollowupCard(){
+  const ver=useSharedSettingsVersion();
+  const [v,setV]=React.useState(readLineFollowup());
+  const [dirty,setDirty]=React.useState(false);
+  const [msg,setMsg]=React.useState("");
+  const [log,setLog]=React.useState(null);
+  React.useEffect(()=>{ if(!dirty) setV(readLineFollowup()); },[ver]);
+  React.useEffect(()=>{ sb.select("line_followups","?order=created_at.desc&limit=30").then(r=>setLog(Array.isArray(r)?r:[])).catch(()=>setLog([])); },[]);
+  const set=(k,x)=>{ setV(o=>({...o,[k]:x})); setDirty(true); setMsg(""); };
+  async function save(){
+    const ok=await sharedSettings.saveNow({line_followup:JSON.stringify(v)});
+    if(ok){ setDirty(false); setMsg("✓ 保存しました"); } else setMsg("⚠ 保存できませんでした（ログインし直して、もう一度保存してください）");
+  }
+  const KIND={after_visit:"来院翌日のお声かけ",pass_low:"回数券の残り",pass_expiry:"フリーパスの期限"};
+  const ST={sent:"送信済み",failed:"送れなかった",claimed:"送信中"};
+  const row=(k,title,desc,extra)=><label style={{display:"flex",gap:10,alignItems:"flex-start",padding:"10px 0",borderTop:"1px solid #f1f5f9",cursor:"pointer"}}>
+    <input type="checkbox" checked={!!v[k]} onChange={e=>set(k,e.target.checked)} style={{width:18,height:18,marginTop:2,accentColor:"#06C755"}}/>
+    <div style={{flex:1}}><div style={{fontWeight:800,fontSize:13.5,color:"#1e293b"}}>{title}</div><div style={{fontSize:12,color:"#64748b",lineHeight:1.6}}>{desc}</div>{extra}</div>
+  </label>;
+  const num=(k,min,max,unit)=><span onClick={e=>e.preventDefault()} style={{display:"inline-flex",alignItems:"center",gap:4,marginTop:4,fontSize:12}}>
+    <input type="number" min={min} max={max} value={v[k]} onChange={e=>set(k,Math.max(min,Math.min(max,parseInt(e.target.value)||min)))} style={{width:56,padding:"4px 6px",border:"1.5px solid #e2e8f0",borderRadius:6,fontSize:13}}/>{unit}</span>;
+  return(
+    <div style={{background:"white",borderRadius:12,marginBottom:14,boxShadow:"0 1px 4px rgba(0,0,0,.06)",border:"1px solid #f1f5f9",overflow:"hidden"}}>
+      <div style={{padding:"14px 16px",borderBottom:"1px solid #f1f5f9",fontWeight:800,fontSize:14,color:"#1e3a5f"}}>💬 患者様のLINE（お知らせ・来院後のフォロー）</div>
+      <div style={{padding:"6px 16px 16px"}}>
+        <div style={{fontSize:12,color:"#64748b",margin:"6px 0 4px",lineHeight:1.6}}>
+          LINEとつながっている患者様だけに送ります。ネット予約の予約確認と、前日18時の「明日のご予約」は今までどおり自動で送ります（ボタンから変更・キャンセルできます）。<br/>
+          ⚠ LINE公式アカウントは、プランごとに1か月に送れる数に上限があります。フォローを ON にすると送る数が増えるので、上限に気をつけてください。
+        </div>
+        {row("staffConfirm","スタッフが入れた予約にも予約確認を送る","カレンダー（窓口・電話）で予約を入れた・日時を変えたときも、LINEに予約確認が届きます。")}
+        {row("afterVisit","来院の翌日にお声かけ","「その後いかがですか」と「次の予約をとる」ボタン。次の予約がまだ無い方だけ、同じ方には14日に1回まで（毎日18時）。")}
+        {row("passLow","回数券の残りが少なくなったらお知らせ","残りがこの回数以下になったら1回だけ送ります。",num("passRemain",1,5,"回以下"))}
+        {row("passExpiry","フリーパスの期限が近づいたらお知らせ","期限のこの日数前から1回だけ送ります。",num("expiryDays",1,30,"日前"))}
+        <div style={{display:"flex",alignItems:"center",gap:10,marginTop:10,flexWrap:"wrap"}}>
+          <button type="button" onClick={save} disabled={!dirty} style={{padding:"9px 18px",borderRadius:8,border:"none",background:dirty?"#059669":"#cbd5e1",color:"white",fontWeight:800,cursor:dirty?"pointer":"default",fontFamily:"inherit"}}>{dirty?"💾 保存する":"保存済み"}</button>
+          {msg&&<span style={{fontSize:12.5,fontWeight:700,color:msg.startsWith("⚠")?"#b91c1c":"#047857"}}>{msg}</span>}
+        </div>
+        <div style={{marginTop:14,fontWeight:800,fontSize:13,color:"#1e3a5f"}}>最近送ったフォロー</div>
+        {log===null?<div style={{fontSize:12,color:"#94a3b8"}}>読み込み中…</div>:log.length===0?<div style={{fontSize:12,color:"#94a3b8"}}>まだありません</div>:
+          <div style={{fontSize:12,maxHeight:200,overflowY:"auto"}}>{log.map(f=><div key={f.id} style={{display:"flex",gap:8,padding:"4px 0",borderBottom:"1px solid #f8fafc"}}>
+            <span style={{color:"#64748b",whiteSpace:"nowrap"}}>{String(f.created_at).slice(0,10)}</span><span>{KIND[f.kind]||f.kind}</span>
+            <span style={{marginLeft:"auto",color:f.status==="failed"?"#b91c1c":"#047857"}}>{ST[f.status]||f.status}</span></div>)}</div>}
+      </div>
+    </div>
+  );
+}
+
+// スタッフが予約を入れた・変えたとき、LINEとつながっている患者様へ予約確認を送る（設定で OFF にできる）
+function sendStaffBookingConfirm(b,kind){
+  try{
+    if(!b||!b.line_user_id||b.cancelled||b.is_training) return;
+    if(!readLineFollowup().staffConfirm) return;
+    const t=new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
+    if(String(b.date)<t) return;
+    fetch("/api/send-confirmation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingId:b.id,kind,patientName:b.patient_name||""})}).catch(()=>{});
+  }catch(e){}
+}
+
 // ===== ネット予約（LINE・WEB）の担当ルール =====
 // app_settings「online_booking_rules」：{capacity:{スタッフID:同時に受ける人数}, exclude:{スタッフID:[名前...]}}
 // 予約ページは capacity を public_booking_config で受け取り、exclude は名前を渡して public_booking_excluded_staff で確かめる（名前の一覧は外に出さない）
@@ -7376,6 +7766,7 @@ function SettingsPanel(){
       {toast&&<div style={{background:"#f0fdf4",border:"1px solid #86efac",borderRadius:8,padding:"10px 14px",marginBottom:12,color:"#15803d",fontWeight:700,fontSize:13}}>{toast}</div>}
 
 
+      <LineFollowupCard/>
       <OnlineBookingRulesCard/>
       {/* 店舗選択 */}
       {stores.length>0&&(
@@ -9715,7 +10106,8 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
                     {patientInfo?.karte_no&&<span>🗂 カルテNo.{patientInfo.karte_no}</span>}
                     {patientInfo?.phone&&<span style={{marginLeft:patientInfo?.karte_no?10:0}}>📞 {patientInfo.phone}</span>}
                     {patientInfo?.address&&<span style={{marginLeft:10}}>📍 {patientInfo.address}</span>}
-                    {firstBk?.line_user_id&&<span style={{marginLeft:8,background:"rgba(6,199,85,.3)",borderRadius:4,padding:"1px 6px",fontSize:10,fontWeight:700}}>LINE連携</span>}
+                    {firstBk?.line_user_id?<span style={{marginLeft:8,background:"rgba(6,199,85,.3)",borderRadius:4,padding:"1px 6px",fontSize:10,fontWeight:700}}>LINE連携</span>
+                      :<span style={{marginLeft:8}}><LineLinkQrButton small name={selPatient} phone={patientInfo?.phone||firstBk?.phone} storeId={firstBk?.store_id} label="LINE未連携 → QRを出す"/></span>}
                   </div>
                   <ReceiptFrequencyEditor key={selPatient} name={selPatient} phone={patientInfo?.phone||firstBk?.phone}/>
                 </div>
@@ -11625,7 +12017,7 @@ function BeautyManagerPanel({bookings,payments,todayStr,onOpenPatient,storeStaff
         <div style={{display:"flex",gap:8}}>
           <a href="/beauty-menu" target="_blank" rel="noreferrer" style={{background:"rgba(255,255,255,.2)",color:"white",borderRadius:8,padding:"7px 12px",fontSize:12.5,fontWeight:800,textDecoration:"none"}}>メニュー紹介ページ ↗</a>
           <a href="/beauty" target="_blank" rel="noreferrer" style={{background:"rgba(255,255,255,.2)",color:"white",borderRadius:8,padding:"7px 12px",fontSize:12.5,fontWeight:800,textDecoration:"none"}}>予約ページを見る ↗</a>
-          <a href="/body-check.html?check=face" target="_blank" rel="noreferrer" style={{background:"rgba(255,255,255,.2)",color:"white",borderRadius:8,padding:"7px 12px",fontSize:12.5,fontWeight:800,textDecoration:"none"}}>💄 顔タイプチェック ↗</a>
+          <a href="/body-check.html?check=face" onClick={e=>{e.preventDefault();window.open("/body-check.html?check=face","_blank");}} style={{background:"rgba(255,255,255,.2)",color:"white",borderRadius:8,padding:"7px 12px",fontSize:12.5,fontWeight:800,textDecoration:"none"}}>💄 顔タイプチェック ↗</a>
         </div>
       </div>
       <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:14}}>{TABS.map(([k,l])=>(<button key={k} onClick={()=>setTab(k)} style={{padding:"9px 16px",borderRadius:10,border:"none",background:tab===k?"#831843":"white",color:tab===k?"white":"#831843",fontWeight:800,fontSize:13,cursor:"pointer",boxShadow:"0 1px 4px rgba(0,0,0,.06)",fontFamily:"inherit"}}>{l}{k==="settings"&&dirty?" ●":""}</button>))}</div>
@@ -12222,7 +12614,7 @@ function LineLinkCheckPanel({bookings}){
     const byPatient={};
     bookings.filter(b=>!b.cancelled&&b.patient_name).forEach(b=>{
       const key=b.patient_name;
-      if(!byPatient[key]) byPatient[key]={name:b.patient_name,phone:b.phone||"",visits:[],linked:false};
+      if(!byPatient[key]) byPatient[key]={name:b.patient_name,phone:b.phone||"",storeId:b.store_id,visits:[],linked:false};
       byPatient[key].visits.push(b.date);
       if(b.line_user_id) byPatient[key].linked=true;
     });
@@ -12241,7 +12633,7 @@ function LineLinkCheckPanel({bookings}){
         </div>
         <div style={{padding:"14px 16px",background:"#fef9ec",fontSize:12,color:"#92400e",lineHeight:1.8}}>
           ⚠️ LINEの「友だち登録」だけでは、この一覧から外れません。予約システムがLINEアカウントを認識するのは、患者様が実際にLINE経由で予約ページ・マイページを一度でも開いた時だけです。<br/>
-          お電話やSMSなどで、LINEから予約・マイページを開いていただくようご案内ください。
+          ご来院のときに「QRを出す」を押して、患者様のLINEで読み取ってもらうのがいちばん簡単です（入力なしでつながります）。
         </div>
       </div>
 
@@ -12256,9 +12648,12 @@ function LineLinkCheckPanel({bookings}){
                 <div style={{fontWeight:700,fontSize:14,color:"#1e293b"}}>{p.name}</div>
                 <div style={{fontSize:11,color:"#94a3b8"}}>{p.phone||"電話番号未登録"}</div>
               </div>
-              <div style={{textAlign:"right"}}>
-                <div style={{fontSize:12,color:"#374151"}}>最終来院：{p.lastVisit||"—"}</div>
-                <div style={{fontSize:11,color:"#94a3b8"}}>累計{p.visitCount}件の予約</div>
+              <div style={{display:"flex",alignItems:"center",gap:12}}>
+                <div style={{textAlign:"right"}}>
+                  <div style={{fontSize:12,color:"#374151"}}>最終来院：{p.lastVisit||"—"}</div>
+                  <div style={{fontSize:11,color:"#94a3b8"}}>累計{p.visitCount}件の予約</div>
+                </div>
+                <LineLinkQrButton small name={p.name} phone={p.phone} storeId={p.storeId} label="QRを出す"/>
               </div>
             </div>
           ))}
@@ -14609,6 +15004,67 @@ function printBulkReceiptPreview(lines){
   setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){} setTimeout(()=>f.remove(),60000); },300);
 }
 
+// ===== 返金レシート（返金証明書） =====
+// まとめレシートと同じ書式・同じレシートプリンター（EPSON）。プリンターが無い端末は画面の印刷
+function buildRefundReceiptLines({store,refund:r,copy}){
+  const W=BULK_RECEIPT_W, DAYS=["日","月","火","水","木","金","土"];
+  const jd=ds=>{ const d=new Date(String(ds||"")+"T00:00:00"); return isNaN(d)?String(ds||""):`${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日（${DAYS[d.getDay()]}）`; };
+  const now=new Date();
+  const L=[];
+  L.push({center:true,bold:true,text:(store&&store.name)||CLINIC_NAME});
+  if(store&&store.address) L.push({center:true,text:store.address});
+  if(store&&store.tel) L.push({center:true,text:"TEL："+store.tel});
+  L.push({text:""});
+  L.push({center:true,bold:true,text:"返金レシート（返金証明書）"});
+  if(copy) L.push({center:true,text:"【院控え】"});
+  L.push({text:"-".repeat(W)});
+  L.push({text:(r.patient_name||"")+" 様"});
+  L.push({text:"-".repeat(W)});
+  L.push({text:bulkPadRow("返金日",jd(r.refund_date))});
+  L.push({text:bulkPadRow("元のお会計日",r.payment_date?jd(r.payment_date):"—")});
+  L.push({text:bulkPadRow("元のお会計",bulkYen(r.original_total))});
+  L.push({text:bulkPadRow("返金の対象",r.target==="保険窓口負担"?"保険（窓口負担）":"自費")});
+  L.push({text:bulkPadRow("返金方法",r.refund_method||"現金")});
+  // 返金の理由は院の管理だけ（レシートには載せない）
+  L.push({text:"=".repeat(W)});
+  L.push({bold:true,text:bulkPadRow("返金額","-"+bulkYen(r.amount))});
+  if(r.target!=="保険窓口負担") L.push({text:bulkPadRow("（内消費税10%）","-"+bulkYen(Math.round((Number(r.amount)||0)*10/110)))});
+  L.push({text:"-".repeat(W)});
+  L.push({center:true,text:"上記の金額を返金いたしました"});
+  L.push({center:true,text:`${now.getFullYear()}年${now.getMonth()+1}月${now.getDate()}日 ${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")} 発行`});
+  if(r.processed_by_name) L.push({center:true,text:"担当："+r.processed_by_name});
+  if(copy){
+    L.push({text:""});
+    L.push({text:"上記金額の返金を受け取りました"});
+    L.push({text:""});
+    L.push({text:"ご署名：______________________"});
+  }
+  return L;
+}
+// 返金レシートを印刷するボタン（お客様用、院控え：受け取りの署名欄つき）
+function RefundReceiptButtons({refund,store,payments,small}){
+  const [busy,setBusy]=React.useState(false);
+  const [msg,setMsg]=React.useState("");
+  const pay=(payments||[]).find(p=>p.id===refund.payment_id);
+  const r={...refund,payment_date:refund.payment_date||(pay&&pay.payment_date)};
+  async function go(copy){
+    setBusy(true);setMsg("");
+    const lines=buildRefundReceiptLines({store,refund:r,copy});
+    try{ await printBulkReceiptToEpson(lines); setMsg("✅ 印刷しました"); }
+    catch(e){
+      if(window.confirm(e.message+"\n\nこの端末のプリンター（画面の印刷）で印刷しますか？")) printBulkReceiptPreview(lines);
+      else setMsg("⚠ "+e.message);
+    }
+    setBusy(false);
+  }
+  const b={padding:small?"3px 8px":"9px 14px",borderRadius:8,border:"1.5px solid #1e3a5f",background:"white",color:"#1e3a5f",fontWeight:800,fontSize:small?11:13,cursor:"pointer",fontFamily:"inherit"};
+  return(<span style={{display:"inline-flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+    <button type="button" disabled={busy} onClick={()=>go(false)} style={b}>🧾 返金レシート</button>
+    <button type="button" disabled={busy} onClick={()=>go(true)} style={{...b,borderColor:"#94a3b8",color:"#475569"}}>院控え（署名欄）</button>
+    {msg&&<span style={{fontSize:11,fontWeight:700,color:msg.startsWith("✅")?"#059669":"#b91c1c"}}>{msg}</span>}
+  </span>);
+}
+
 function BulkReceiptPanel({payments,bookings,stores,refunds=[]}){
   const [freqFilter,setFreqFilter]=React.useState("月ごと"); // "月ごと" | "年ごと"
   const [prefs,setPrefs]=React.useState([]);
@@ -15725,7 +16181,9 @@ function SalesReportPanel({payments,bookings,stores,todayStr}){
                 <Table title="現金内訳（レジ締めの記録）" head={["","金額"]} rows={[
                   ["つり銭準備金（初日）",n(r.register.floatStart)],
                   ["現金売上（レジ締め）",n(r.register.cashSales)],
-                  ["過不足（合計）",n(r.register.diff)],
+                  [`過不足（${r.register.lastDate.slice(5).replace("-","/")}・最後に締めた日）`,n(r.register.lastDiff)],
+                  ["過不足（期間の合計）",n(r.register.diff)],
+                  ...r.register.diffDays.map(d=>[`　└ ${d.date.slice(5).replace("-","/")}${d.memo?`（${d.memo}）`:""}`,n(d.diff)]),
                   ["レジ締めをした日数",`${r.register.days}日`],
                 ]}/>
                 <Table title={`レジ残高内訳（${r.register.lastDate}）`} head={["金種","枚数","金額"]} rows={[
@@ -16447,7 +16905,7 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
       if(st.key==="next"||st.key==="wait") row.active++;
       if(st.key==="follow") row.follow++;
       if(st.key==="lost") row.lost++;
-      row.list.push({name,first,last,visits:hist.length,next,daysSince,st});
+      row.list.push({name:last.patient_name||first.patient_name||key,key,first,last,visits:hist.length,next,daysSince,st});
     });
     return Object.values(byStaff);
   },[historyByPatient,scopedBookings,followScope,rangeStart,rangeEnd,storeStaff,todayStr]);
@@ -16484,7 +16942,7 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
                   <table style={{borderCollapse:"collapse",fontSize:12,background:"white",border:"1px solid #e2e8f0"}}>
                     <thead><tr style={{background:"#f1f5f9"}}>{["患者様","初回","来院回数","最終来院","次回予約","状態"].map(h=><th key={h} style={{padding:"6px 10px",textAlign:"left",fontWeight:800,color:"#64748b",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
                     <tbody>{[...r.list].sort((a,b)=>({lost:0,follow:1,wait:2,next:3})[a.st.key]-({lost:0,follow:1,wait:2,next:3})[b.st.key]||b.daysSince-a.daysSince).map(x=>(
-                      <tr key={x.name} style={{borderTop:"1px solid #f1f5f9"}}>
+                      <tr key={x.key} style={{borderTop:"1px solid #f1f5f9"}}>
                         <td style={{padding:"5px 10px",fontWeight:700,whiteSpace:"nowrap"}}>{onOpenPatient?<button onClick={e=>{e.stopPropagation();onOpenPatient(x.name);}} style={{border:"none",background:"none",padding:0,color:"#2563eb",fontWeight:700,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{x.name}</button>:x.name}</td>
                         <td style={{padding:"5px 10px",whiteSpace:"nowrap"}}>{String(x.first.date).slice(5).replace("-","/")}</td>
                         <td style={{padding:"5px 10px",whiteSpace:"nowrap",fontWeight:700}}>{x.visits}回</td>
@@ -17571,14 +18029,77 @@ function AttendancePunchPanel({currentUser,isAdmin}){
   }
   function exportCSV(){
     const headers=["スタッフ","日付","出勤","退勤","休憩の時刻","休憩(時間)","実働(時間)","早朝の理由","休憩なしの理由"];
-    const sorted=[...monthRecords].sort((a,b)=>a.date.localeCompare(b.date)||(a.staff_id-b.staff_id));
-    const rows=sorted.map(r=>{
+    // 名前ごとにまとめる（スタッフ順→日付順）。人ごとの最後に合計の行、人の間に空の行
+    const sorted=[...monthRecords].sort((a,b)=>(a.staff_id-b.staff_id)||a.date.localeCompare(b.date)||String(a.clock_in||"").localeCompare(String(b.clock_in||"")));
+    const rows=[];
+    let cur=null, days=new Set(), brk=0, work=0;
+    const flush=()=>{ if(cur==null) return; const s=STAFF_ACCOUNTS.find(x=>x.id===cur)||{name:"不明"};
+      rows.push([`${s.name} 合計`,`出勤 ${days.size}日`,"","","",brk.toFixed(2),work.toFixed(2),"",""]); rows.push(["","","","","","","","",""]); };
+    sorted.forEach(r=>{
+      if(r.staff_id!==cur){ flush(); cur=r.staff_id; days=new Set(); brk=0; work=0; }
       const s=STAFF_ACCOUNTS.find(x=>x.id===r.staff_id)||{name:"不明"};
       const h=hoursOf(r);
       const breakTimes=breaksOf(r).map(b=>`${fmtTime(b.start)}〜${b.end?fmtTime(b.end):"休憩中"}`).join(" / ");
-      return[s.name,r.date,fmtTime(r.clock_in),fmtTime(r.clock_out),breakTimes,breakHoursOf(r).toFixed(2),h!=null?h.toFixed(2):"",r.early_reason||"",r.break_reason||""];
+      days.add(r.date); brk+=breakHoursOf(r); if(h!=null) work+=h;
+      rows.push([s.name,r.date,fmtTime(r.clock_in),fmtTime(r.clock_out),breakTimes,breakHoursOf(r).toFixed(2),h!=null?h.toFixed(2):"",r.early_reason||"",r.break_reason||""]);
     });
+    flush();
+    if(rows.length&&rows[rows.length-1].every(v=>v==="")) rows.pop();
     downloadCSV("勤怠記録_"+(rangeMode==="date"?fromD+"〜"+toD:(fromM===toM?fromM:fromM+"〜"+toM))+".csv",toCSV(rows,headers));
+  }
+
+  // ===== 勤務表（1人ずつ・日ごと：出勤日・出勤店舗・出勤〜退勤を休憩で区切った区間・一日の勤務時間） =====
+  // 計算は attendance-logic.js（Attendance.timesheet / timesheetTable）。テストは test/attendance.test.js
+  const [sheetStaff,setSheetStaff]=React.useState("all");
+  const [sheetBusy,setSheetBusy]=React.useState(false);
+  async function buildTimesheets(){
+    const SL=window.ShiftLogic;
+    const [stores,cs,ws]=await Promise.all([
+      sb.select("stores","?order=id.asc").catch(()=>[]),
+      sb.select("clinic_staff","?select=id,store_ids").catch(()=>[]),
+      sb.select("staff_weekly_shifts","?order=staff_id.asc,day_of_week.asc").catch(()=>[]),
+    ]);
+    const storeName={}; (Array.isArray(stores)?stores:[]).forEach(st=>{ storeName[st.id]=String(st.name||"").replace(/[\s　]+/g,""); });
+    const staffStores={}; (Array.isArray(cs)?cs:[]).forEach(r=>{ if(Array.isArray(r.store_ids)&&r.store_ids.length) staffStores[r.id]=r.store_ids; });
+    const weekly=SL?SL.weeklyMap(Array.isArray(ws)?ws:[]):{};
+    const overrides={}; rangeMonths.forEach(m=>{ try{ Object.assign(overrides,JSON.parse(localStorage.getItem(`shiftstore_${m}`)||"null")||{}); }catch(e){} });
+    const dates=[]; for(let d=new Date(fromD+"T00:00:00");fmtDate(d)<=toD;d.setDate(d.getDate()+1)) dates.push(fmtDate(d));
+    const ids=[...new Set(monthRecords.map(r=>r.staff_id))].filter(id=>sheetStaff==="all"||String(id)===String(sheetStaff))
+      .sort((a,b)=>a-b);
+    return ids.map(id=>{
+      const s=STAFF_ACCOUNTS.find(x=>x.id===id)||{name:"不明"};
+      const storeOf=ds=>{ const sid=SL?SL.workStore(overrides,weekly,staffStores,id,ds):null; return sid!=null?(storeName[sid]||""):""; };
+      const sheet=Attendance.timesheet({dates,records:monthRecords.filter(r=>r.staff_id===id),storeOf});
+      return {name:s.name,table:Attendance.timesheetTable({from:fromD,to:toD,name:s.name,sheet})};
+    });
+  }
+  async function exportTimesheetCSV(){
+    setSheetBusy(true);
+    try{
+      const list=await buildTimesheets();
+      if(!list.length){ alert("この期間の打刻がありません"); return; }
+      const rows=[]; list.forEach((x,i)=>{ if(i) rows.push(["","","","","","","",""],["","","","","","","",""]); x.table.forEach(r=>rows.push(r)); });
+      const esc=v=>{ const t=(v==null?"":String(v)); return /[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
+      const label=list.length===1?list[0].name:"全員";
+      downloadCSV(`勤務表_${label}_${fromD}〜${toD}.csv`,rows.map(r=>r.map(esc).join(",")).join("\r\n"));
+    }finally{ setSheetBusy(false); }
+  }
+  async function printTimesheets(){
+    const w=window.open("","_blank"); if(!w){ alert("ポップアップを許可してください"); return; }
+    setSheetBusy(true);
+    try{
+      const list=await buildTimesheets();
+      const e=v=>String(v==null?"":v).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+      const page=x=>`<table>${x.table.map((r,i)=>`<tr class="${i<5?"meta":i===5?"head":(r[0]?"day":"sub")}">${r.map(c=>`<td>${e(c)}</td>`).join("")}</tr>`).join("")}</table>`;
+      w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>勤務表 ${e(fromD)}〜${e(toD)}</title><style>
+        body{font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;margin:16px;color:#111}
+        table{border-collapse:collapse;font-size:11px;margin-bottom:24px}td{border:1px solid #d1d5db;padding:4px 8px;white-space:nowrap;min-width:52px}
+        tr.meta td{border-color:#e5e7eb} tr.head td{background:#f3f4f6;font-weight:700}
+        .sheet{page-break-after:always}.sheet:last-child{page-break-after:auto}
+        @media print{body{margin:8mm}}
+      </style></head><body>${list.length?list.map(x=>`<div class="sheet">${page(x)}</div>`).join(""):"この期間の打刻がありません"}</body></html>`);
+      w.document.close(); setTimeout(()=>{ w.focus(); w.print(); },300);
+    }finally{ setSheetBusy(false); }
   }
 
   const bigBtn=(bg,shadow)=>({padding:"16px 10px",flex:1,minWidth:120,background:bg,color:"white",border:"none",borderRadius:14,fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"inherit",boxShadow:`0 4px 14px ${shadow}`});
@@ -17679,7 +18200,18 @@ function AttendancePunchPanel({currentUser,isAdmin}){
             </div>
             <div style={{fontSize:12,color:"#64748b",marginTop:6}}>集計期間：<b style={{color:"#1e3a5f"}}>{rangeLabel}</b>（{rangeMode==="date"?`${rangeDays}日間`:`${rangeMonths.length}か月`}）</div>
           </div>
-          <button onClick={exportCSV} style={{padding:"9px 16px",background:"#059669",color:"white",border:"none",borderRadius:8,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>⬇ CSVダウンロード</button>
+          <div style={{display:"flex",flexDirection:"column",gap:6,alignItems:"flex-end"}}>
+            <button onClick={exportCSV} style={{padding:"9px 16px",background:"#059669",color:"white",border:"none",borderRadius:8,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>⬇ CSVダウンロード</button>
+            <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap",justifyContent:"flex-end"}}>
+              <span style={{fontSize:11.5,fontWeight:800,color:"#475569"}}>📄 勤務表（1人ずつ）</span>
+              <select aria-label="勤務表のスタッフ" value={sheetStaff} onChange={e=>setSheetStaff(e.target.value)} style={{padding:"6px 8px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:12,fontWeight:700}}>
+                <option value="all">全員</option>
+                {[...new Set(monthRecords.map(r=>r.staff_id))].sort((a,b)=>a-b).map(id=><option key={id} value={id}>{(STAFF_ACCOUNTS.find(x=>x.id===id)||{name:"不明"}).name}</option>)}
+              </select>
+              <button type="button" disabled={sheetBusy} onClick={exportTimesheetCSV} style={{padding:"7px 12px",background:"#1e3a5f",color:"white",border:"none",borderRadius:8,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>⬇ CSV</button>
+              <button type="button" disabled={sheetBusy} onClick={printTimesheets} style={{padding:"7px 12px",background:"white",color:"#1e3a5f",border:"1.5px solid #1e3a5f",borderRadius:8,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>🖨 印刷・PDF</button>
+            </div>
+          </div>
         </div>
         <div style={{display:"flex",flexWrap:"wrap",gap:10,marginTop:14}}>
           {STAFF_ACCOUNTS.map(s=>(
@@ -19033,7 +19565,10 @@ function Dashboard({user,onLogout}){
         if(!Array.isArray(result)||result.length===0){
           throw new Error((result&&result.message)||"更新に失敗しました（対象の予約が見つかりませんでした）");
         }
+        const before=allBookings.find(b=>b.id===editId);
         setAllBookings(prev=>prev.map(b=>b.id===editId?result[0]:b));
+        // 日時が変わったら、LINEとつながっている患者様へ「予約を変更しました」を送る
+        if(!trainingMode&&before&&(before.date!==result[0].date||String(before.time).slice(0,5)!==String(result[0].time).slice(0,5))) sendStaffBookingConfirm(result[0],"change");
         // トレーニングモード中の練習予約はスタッフLINEグループへ通知しない（本番の予約情報と混ざらないように）
         if(!trainingMode){
           const staffNm=(STAFF_ACCOUNTS.find(s=>s.id===result[0].staff_id)||{}).name||"担当未定";
@@ -19054,6 +19589,7 @@ function Dashboard({user,onLogout}){
           throw new Error((result&&result.message)||"登録に失敗しました");
         }
         setAllBookings(prev=>[...prev,result[0]]);
+        if(!trainingMode) sendStaffBookingConfirm(result[0],"new"); // LINEとつながっている方には予約確認（データベースで LINE を自動で付ける）
         // 新患の仮枠から「予約に変更」した場合は、本予約ができたので仮枠を消す
         if(convertingHoldId!=null){
           const hid=convertingHoldId; setConvertingHoldId(null);
@@ -19522,6 +20058,7 @@ function Dashboard({user,onLogout}){
       {id:"money_calc",label:"当日の会計明細・金額計算・小口",icon:"receipt",special:""},
       {id:"register_cash",label:"レジ金（レジ締め）",icon:"receipt",special:""},
       {id:"refund",label:"返金する（返金管理）",icon:"receipt",special:""},
+      {id:"inventory",label:"在庫管理表（仕入れ・販売・粗利・原価率）",icon:"clipboard-list",special:""},
     ]},
     {id:"beauty",label:"美容メニュー",color:"#db2777",items:[
       {id:"beauty_manager",label:"美容メニュー管理（予約・お客様・売上・設定）",icon:"trending",special:""},
@@ -19537,6 +20074,7 @@ function Dashboard({user,onLogout}){
     ]},
     {id:"clinical",label:"臨床サポート",color:"#7c3aed",defaultCollapsed:true,items:[
       {id:"symptom_checker",label:"症状チェッカー（試験運用）",icon:"search",special:"",action:()=>window.open("/symptom-checker.html","_blank")},
+      {id:"patient_survey",label:"事前アンケート・フリーパス判定（料金設定・回答の確認）",icon:"clipboard-list",special:"",action:()=>window.open("/survey-admin.html","_blank")},
       {id:"posture_records",label:"姿勢の経過記録",icon:"activity",special:""},
       {id:"body_check",label:"体のチェック（AI姿勢・骨格・顔・可動域・脚・総合）",icon:"activity",special:"",action:()=>window.open("/body-check.html","_blank")},
       {id:"body_check_records",label:"体のチェックの経過記録",icon:"activity",special:""},
@@ -20188,6 +20726,7 @@ function Dashboard({user,onLogout}){
           {view==="stats"&&<StatsPanel bookings={bookings} payments={paymentsNet} todayStr={todayStr} stores={stores} workMinutesOf={staffWorkMinutes}/>}
           {view==="karte_list"&&<KarteListPanel bookings={bookings} payments={payments} stores={stores} todayStr={todayStr}/>}
           {view==="daily_report"&&<DailyReportPanel bookings={bookings} payments={paymentsNet} stores={stores} todayStr={todayStr} refunds={refunds} onOpenRefund={openRefund} onOpenPos={(b,opt)=>setIframeModal({url:`pos.html?id=${b.id}${opt&&opt.fix?"&fix=1":""}${opt&&opt.pid?"&pid="+opt.pid:""}`,title:opt&&opt.fix?"会計の修正":"会計"})}/>}
+          {view==="inventory"&&<InventoryPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} user={user}/>}
           {view==="register_cash"&&<RegisterCashPanel bookings={bookings} payments={payments} refunds={refunds} stores={stores} todayStr={todayStr} currentUser={user}/>}
           {view==="beauty_manager"&&<BeautyManagerPanel bookings={bookings} payments={paymentsNet} todayStr={todayStr} onOpenPatient={openPatientByName} storeStaff={storeStaff}/>}
           {view==="reviews"&&<ReviewTrackerPanel stores={stores} user={user} todayStr={todayStr}/>}

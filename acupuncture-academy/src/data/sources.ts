@@ -43,6 +43,38 @@ export const sources: Source[] = [
     checked: false,
   },
   {
+    id: "nanbyou-53",
+    title: "難病情報センター「シェーグレン症候群（指定難病53）」",
+    publisher: "難病医学研究財団／難病情報センター",
+    note: "疾患の概要・疫学（男女比・好発年齢・推定患者数）・症状・経過の照合先。https://www.nanbyou.or.jp/entry/111（検索結果での確認のみ。本文は要確認）",
+    checked: false,
+  },
+  {
+    id: "mhlw-53",
+    title: "厚生労働省 指定難病 53 シェーグレン症候群（概要・診断基準等）",
+    publisher: "厚生労働省",
+    note: "一次性・二次性、腺型・腺外型、腺外症状の一覧、診断基準の照合先（検索結果での確認のみ。本文は要確認）",
+    checked: false,
+  },
+  {
+    id: "acr-eular-2016",
+    title: "Shiboski CH, et al. 2016 ACR/EULAR Classification Criteria for Primary Sjögren's Syndrome. Arthritis Rheumatol / Ann Rheum Dis. 2017.",
+    note: "分類基準（口唇腺生検のフォーカススコア・抗SS-A抗体が各3点、眼表面染色・シルマー試験・安静時唾液量が各1点、合計4点以上）。PubMed 27785888 ほか（要確認）",
+    checked: false,
+  },
+  {
+    id: "rct-pss-2022",
+    title: "Efficacy and Safety of Acupuncture on Symptomatic Improvement in Primary Sjögren's Syndrome: A Randomized Controlled Trial. Front Med. 2022;9:878218.",
+    note: "原発性シェーグレン症候群120例の偽鍼対照 RCT。主要評価項目で偽鍼との有意差なし（28.33% 対 31.66%、P=0.705）。一部の副次評価（唾液量など）で群間差の報告（要確認）",
+    checked: false,
+  },
+  {
+    id: "review-xerostomia-2018",
+    title: "鍼と口腔乾燥症（xerostomia）の系統的レビュー（2018, PMC5811978）",
+    note: "無作為化比較試験10件を含むが質が低く、結論は確定していないとされる（要確認）",
+    checked: false,
+  },
+  {
     id: "lingshu-jingmai",
     title: "『霊枢』経脈篇（第10）",
     note: "十二経脈の流注・是動病・所生病の古典的記載。現代語訳は教科書に準拠予定。",

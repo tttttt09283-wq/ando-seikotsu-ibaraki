@@ -166,15 +166,39 @@ var sb = {
   }
 };
 
+// ===== 個人情報の守り（2026-12） =====
+// ログインなしで読めるのは空き状況に必要な列だけ（名前・電話などは読めない）。ご本人の情報は関数（rpc）で受け取る
+var PUBLIC_COLS={bookings:"id,date,time,duration,menu,menus,staff_id,acu_staff_id,acu_duration,acu_order,store_id,cancelled,is_training,created_at",staff_breaks:"id,staff_id,date,time,duration,store_id"};
+(function(){
+  var H=function(extra){ return Object.assign({"apikey":SUPABASE_ANON_KEY,"Authorization":"Bearer "+SUPABASE_ANON_KEY},extra||{}); };
+  var rawSelect=sb.select;
+  sb.select=function(table,filters){
+    filters=filters||"";
+    if(PUBLIC_COLS[table]&&filters.indexOf("select=")<0) filters+=(filters.indexOf("?")>=0?"&":"?")+"select="+PUBLIC_COLS[table];
+    return rawSelect(table,filters);
+  };
+  // 予約は id などだけ返してもらう。ほかの表（紹介など）は書くだけ（読めないので返さない）
+  sb.insert=function(table,data){
+    var isB=table==="bookings";
+    return fetch(SUPABASE_URL+"/rest/v1/"+table+(isB?"?select=id,date,time,staff_id,store_id":""),{method:"POST",
+      headers:H({"Content-Type":"application/json","Prefer":isB?"return=representation":"return=minimal"}),body:JSON.stringify(data)})
+      .then(function(r){ if(isB) return r.json(); return r.ok?[data]:r.json(); }).catch(function(){return null;});
+  };
+  // 作ったばかりの自分の予約の取り消しだけできる（かぶりの自動取り消し）
+  sb.update=function(table,id,data){
+    return fetch(SUPABASE_URL+"/rest/v1/"+table+"?id=eq."+id,{method:"PATCH",headers:H({"Content-Type":"application/json","Prefer":"return=minimal"}),body:JSON.stringify(data)})
+      .then(function(r){ return r.ok?[Object.assign({id:id},data)]:[]; });
+  };
+  sb.rpc=function(fn,args){
+    return fetch(SUPABASE_URL+"/rest/v1/rpc/"+fn,{method:"POST",headers:H({"Content-Type":"application/json"}),body:JSON.stringify(args||{})})
+      .then(function(r){ return r.ok?r.json():null; }).catch(function(){return null;});
+  };
+})();
+
 // 患者様のレシート発行頻度の希望を保存（電話番号ごとに1件、次回以降も引き継がれる）
 function savePatientReceiptPreference(phone, patientName, freq){
   if(!phone||!freq) return;
-  sb.upsert("patient_preferences",{
-    phone:phone,
-    patient_name:patientName,
-    receipt_frequency:freq,
-    updated_at:new Date().toISOString()
-  },"phone").catch(function(){});
+  sb.rpc("public_save_receipt_pref",{p_phone:phone,p_name:patientName,p_freq:freq});
 }
 
 function App(){
@@ -241,7 +265,7 @@ function App(){
       var ref = params.get("ref");
       if(!ref) return;
       setReferralCode(ref);
-      sb.select("patient_referral_codes","?code=eq."+encodeURIComponent(ref)).then(function(rows){
+      sb.rpc("public_referrer_by_code",{p_code:ref}).then(function(r){ var rows=r?[{patient_name:r.name,phone:r.phone}]:[];
         if(Array.isArray(rows)&&rows.length>0){
           setReferrerInfo({name:rows[0].patient_name,phone:rows[0].phone});
           // 「紹介者のお名前」欄にも自動で反映しておく（もう一度手入力しなくて済むように）
@@ -275,7 +299,7 @@ function App(){
       var uidParam = params.get("uid");
       if(!uidParam) return;
       setLineUserId(uidParam);
-      sb.select("bookings","?line_user_id=eq."+encodeURIComponent(uidParam)+"&order=date.desc&limit=1")
+      sb.rpc("public_patient_profile",{p_uid:uidParam}).then(function(p){return p?[p]:[];})
         .then(function(past){
           if(Array.isArray(past)&&past.length>0){
             setIsRepeat(true);
@@ -295,14 +319,16 @@ function App(){
   var phoneLookupOpen = phoneLookupOpenState[0]; var setPhoneLookupOpen = phoneLookupOpenState[1];
   var phoneLookupValueState = useState("");
   var phoneLookupValue = phoneLookupValueState[0]; var setPhoneLookupValue = phoneLookupValueState[1];
+  var phoneLookupNameState = useState(""); // ご本人確認のため、お名前も入れてもらう
+  var phoneLookupName = phoneLookupNameState[0]; var setPhoneLookupName = phoneLookupNameState[1];
   var phoneLookupStatusState = useState(""); // "" | "searching" | "notfound"
   var phoneLookupStatus = phoneLookupStatusState[0]; var setPhoneLookupStatus = phoneLookupStatusState[1];
 
   function lookupByPhone(){
     var phone = phoneLookupValue.trim();
-    if(!phone) return;
+    if(!phone||!phoneLookupName.trim()){ setPhoneLookupStatus("notfound"); return; }
     setPhoneLookupStatus("searching");
-    sb.select("bookings","?phone=eq."+encodeURIComponent(phone)+"&order=date.desc&limit=1")
+    sb.rpc("public_patient_profile",{p_phone:phone,p_name:phoneLookupName}).then(function(p){return p?[p]:[];})
       .then(function(past){
         if(Array.isArray(past)&&past.length>0){
           setIsRepeat(true);
@@ -408,7 +434,7 @@ function App(){
             showToast("✅ LINEリマインドの登録が完了しました！");
           }
           // 過去予約を確認してリピーター判定
-          sb.select("bookings","?line_user_id=eq."+encodeURIComponent(profile.userId)+"&order=date.desc&limit=1")
+          sb.rpc("public_patient_profile",{p_uid:profile.userId}).then(function(p){return p?[p]:[];})
             .then(function(past){
               if(Array.isArray(past)&&past.length>0){
                 setIsRepeat(true);
@@ -1332,7 +1358,11 @@ function App(){
             )
           ):
           React.createElement("div",{style:{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:10,padding:"12px 14px"}},
-            React.createElement("div",{style:{fontSize:12,color:"#0369a1",fontWeight:700,marginBottom:8}},"ご登録の電話番号を入力してください"),
+            React.createElement("div",{style:{fontSize:12,color:"#0369a1",fontWeight:700,marginBottom:8}},"ご登録のお名前と電話番号を入力してください"),
+            React.createElement("input",{type:"text",value:phoneLookupName,placeholder:"お名前（例：山本 花子）","aria-label":"ご登録のお名前",
+              onChange:function(e){setPhoneLookupName(e.target.value);setPhoneLookupStatus("");},
+              style:{width:"100%",boxSizing:"border-box",padding:"9px 12px",border:"1.5px solid #bae6fd",borderRadius:8,fontSize:14,marginBottom:8}
+            }),
             React.createElement("div",{style:{display:"flex",gap:8}},
               React.createElement("input",{type:"tel",value:phoneLookupValue,placeholder:"090-0000-0000",
                 onChange:function(e){setPhoneLookupValue(e.target.value);setPhoneLookupStatus("");},
@@ -1342,7 +1372,7 @@ function App(){
                 style:{padding:"9px 16px",background:"#0891b2",color:"white",border:"none",borderRadius:8,fontSize:13,fontWeight:700,cursor:"pointer",opacity:phoneLookupStatus==="searching"?0.6:1}
               },phoneLookupStatus==="searching"?"確認中...":"確認する")
             ),
-            phoneLookupStatus==="notfound"?React.createElement("div",{style:{fontSize:12,color:"#dc2626",marginTop:8,fontWeight:700}},"見つかりませんでした。恐れ入りますが、通常の予約からお進みください。"):null,
+            phoneLookupStatus==="notfound"?React.createElement("div",{style:{fontSize:12,color:"#dc2626",marginTop:8,fontWeight:700}},"見つかりませんでした。お名前と電話番号をご確認ください（見つからない場合は通常の予約からお進みください）。"):null,
             React.createElement("button",{onClick:function(){setPhoneLookupOpen(false);setPhoneLookupStatus("");},
               style:{background:"none",border:"none",color:"#94a3b8",fontSize:11,cursor:"pointer",marginTop:8,padding:0}
             },"閉じる")
@@ -1431,9 +1461,9 @@ function App(){
                     if(remaining<=0){
                       return React.createElement("td",{key:di,style:Object.assign({},cellStyle,{color:"#f59e0b",fontSize:10,cursor:"default"})},"TEL");
                     }
-                    // 空き枠が「4枠以下」なら△、「5枠以上」なら◎
-                    var symbol=remaining<5?"△":"◎";
-                    var symColor=remaining<5?"#d97706":"#7c3aed";
+                    // 空き枠が「2枠以上」なら○、「1枠」なら△（満枠はTEL）
+                    var symbol=remaining>=2?"○":"△";
+                    var symColor=remaining>=2?"#059669":"#d97706";
                     return React.createElement("td",{key:di,onClick:function(){setSelDate(d);setSelTime(t);},
                       style:Object.assign({},cellStyle,{cursor:"pointer",color:isSel?"white":symColor,background:isSel?"#1e3a5f":"transparent"})},
                       symbol

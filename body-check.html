@@ -97,15 +97,30 @@ body{font-family:'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif;backgroun
 <script>
 const SUPABASE_URL="https://dctlirxcwitcupaewiyt.supabase.co";
 const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjdGxpcnhjd2l0Y3VwYWV3aXl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzOTI1NTgsImV4cCI6MjA5Nzk2ODU1OH0.ym1WINmz3W7T2HWvtzWkQcKs96RB5JU1JZL7EiMz704";
-const supabaseClient=window.supabase?window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY):null;
+const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{storage:window.sessionStorage,persistSession:true,autoRefreshToken:true}});
+// ログイン中のスタッフとして読み書きする（管理画面のボタンから開くと、ログインが引き継がれる）。
+// 患者様の情報はログインなしでは読めない（2026-12〜）
+async function authToken(){
+  try{ const {data:{session}}=await supabaseClient.auth.getSession(); if(session) return session.access_token; }catch(e){}
+  showLoginNotice();
+  return SUPABASE_ANON_KEY;
+}
+function showLoginNotice(){
+  if(document.getElementById("login-notice")||!document.body) return;
+  const d=document.createElement("div"); d.id="login-notice";
+  d.style.cssText="position:fixed;left:0;right:0;top:0;z-index:9999;background:#fef2f2;color:#b91c1c;border-bottom:2px solid #fecaca;padding:10px 14px;font-size:13px;font-weight:700;text-align:center;font-family:inherit";
+  d.textContent="ログインが必要です。管理画面にログインしてから、管理画面のボタンでこのページを開いてください。";
+  document.body.appendChild(d);
+}
+
 const STAFF_LIST=[{id:1,name:"奥田"},{id:2,name:"佐藤"},{id:3,name:"細永"},{id:4,name:"田中"},{id:5,name:"岩永"}];
 
 async function sbGet(t,f){
-  const res=await fetch(`${SUPABASE_URL}/rest/v1/${t}${f||""}`,{headers:{apikey:SUPABASE_ANON_KEY,Authorization:`Bearer ${SUPABASE_ANON_KEY}`}});
+  const res=await fetch(`${SUPABASE_URL}/rest/v1/${t}${f||""}`,{headers:{apikey:SUPABASE_ANON_KEY,Authorization:`Bearer ${await authToken()}`}});
   return res.json();
 }
 async function sbPost(t,d){
-  const res=await fetch(`${SUPABASE_URL}/rest/v1/${t}`,{method:"POST",headers:{apikey:SUPABASE_ANON_KEY,Authorization:`Bearer ${SUPABASE_ANON_KEY}`,"Content-Type":"application/json",Prefer:"return=representation"},body:JSON.stringify(d)});
+  const res=await fetch(`${SUPABASE_URL}/rest/v1/${t}`,{method:"POST",headers:{apikey:SUPABASE_ANON_KEY,Authorization:`Bearer ${await authToken()}`,"Content-Type":"application/json",Prefer:"return=representation"},body:JSON.stringify(d)});
   const data=await res.json().catch(()=>null);
   if(!res.ok) throw new Error((data&&(data.message||data.hint))||`保存に失敗しました（HTTP ${res.status}）`);
   return data;
