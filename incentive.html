@@ -700,6 +700,9 @@ function renderEvaluation() {
   if (evalData.isAdmin && evalData.legacyItems && !evalData.setupNeeded) {
     html += `<div class="banner ng" style="margin:0 0 14px;">⚠️ 評価項目シートが古い版です（「社会人としての基本」や新患の自動取得が入っていません）。<br><button class="btn btn-save" style="margin-top:8px;" onclick="resetItems()">評価項目を初期値に戻す</button>${evalData.hasRecords ? '<div class="small">保存済みの評価の点数は変わりません。</div>' : ""}</div>`;
   }
+  if (evalData.productivityError && (evalData.isAdmin || evalData.canEditItems)) {
+    html += `<div class="banner ng" style="margin:0 0 14px;">⚠️ ${esc(evalData.productivityError)}<div class="small">個人売上の目標は、本部システム（EHMS）の「クラス別の個人生産性」とスタッフの入社日・常勤換算から決めています。</div></div>`;
+  }
   if (evalData.patientCareError && (evalData.isAdmin || evalData.canEditItems)) {
     html += `<div class="banner ng" style="margin:0 0 14px;">⚠️ ${esc(evalData.patientCareError)}<div class="small">共有されるまでは、患者対応チェック実施率は自動で入りません。</div></div>`;
   }
@@ -1140,6 +1143,8 @@ async function saveEval() {
 
 // ===== 評価項目の設定（管理者・GM） =====
 let itemEditor = null; // { grade, draft: [項目], dirty, saved }
+// 個人売上の目標がクラス別の個人生産性で決まるクラス（院長・副院長・スタッフ・スペシャリスト）
+const PRODUCTIVITY_GRADES = ["G1", "G2", "G3", "G4", "S1", "S2", "S3"];
 
 function openItemEditor(grade) {
   if (itemEditor && itemEditor.dirty && grade !== itemEditor.grade && !confirm("保存していない変更があります。破棄してクラスを切り替えますか？")) return;
@@ -1286,7 +1291,7 @@ function renderItemEditor() {
       <td>${kindCell}</td>
       <td><input class="ie-label" value="${esc(it.label)}" oninput="itemField(${i},'label',this.value)" placeholder="項目名"/></td>
       <td><textarea rows="2" oninput="itemField(${i},'note',this.value)" placeholder="評価のポイント・採点基準">${esc(it.note)}</textarea></td>
-      <td>${isNum ? `<input inputmode="decimal" value="${esc(it.target ?? "")}" oninput="itemField(${i},'target',this.value)" style="width:90px;"/>` : na}</td>
+      <td>${isNum ? `<input inputmode="decimal" value="${esc(it.target ?? "")}" oninput="itemField(${i},'target',this.value)" style="width:90px;"/>${it.id === "personal_sales" && PRODUCTIVITY_GRADES.includes(itemEditor.grade) ? `<div class="small" style="max-width:150px;">評価では、本部システム（EHMS）の「クラス別の個人生産性」の目標を人・月ごとに使います（ここの値は使いません）</div>` : ""}` : na}</td>
       <td>${isNum ? `<input value="${esc(it.unit)}" oninput="itemField(${i},'unit',this.value)" style="width:56px;" placeholder="%"/>` : na}</td>
       <td>${isNum ? `<select onchange="itemField(${i},'direction',this.value)"><option value="以上" ${it.direction !== "以下" ? "selected" : ""}>以上</option><option value="以下" ${it.direction === "以下" ? "selected" : ""}>以下</option></select>` : na}</td>
       <td>${isNum ? `<select onchange="itemField(${i},'auto',this.value)" style="max-width:190px;">${autoOpts(it.auto)}</select>` : na}</td>
