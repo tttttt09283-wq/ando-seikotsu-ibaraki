@@ -93,6 +93,22 @@
   .code{font-family:ui-monospace,Menlo,monospace;font-size:20px;font-weight:900;letter-spacing:2px;color:var(--navy)}
   .actions{display:grid;gap:10px;margin-top:16px}
   .muted{font-size:12.5px;color:var(--sub)}
+  .cand{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+  .cand:first-of-type{border-top:none}
+  .cand .num{flex:none;width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;font-weight:900;display:flex;align-items:center;justify-content:center;font-size:15px}
+  .lv{font-size:11.5px;font-weight:900;color:#fff;border-radius:999px;padding:2px 9px;white-space:nowrap}
+  .sched{background:#ecfdf5;border:1.5px solid #a7f3d0;border-radius:12px;padding:12px;margin-top:10px}
+  .big3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+  .big3>div{background:#fff;border-radius:10px;padding:8px 6px;text-align:center;min-width:0}
+  .big3 span{display:block;font-size:11.5px;color:var(--sub);font-weight:700}
+  .big3 b{display:block;font-size:17px;color:#065f46;line-height:1.3}
+  .big3 small{display:block;font-size:11px;color:var(--sub)}
+  .steps{width:100%;border-collapse:collapse;font-size:13.5px;margin:4px 0 6px}
+  .steps td{padding:6px 4px;border-bottom:1px solid #d1fae5}
+  .steps td:last-child{text-align:right}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+  .sec{margin:22px 2px 0;font-size:13px;font-weight:900;color:var(--sub);letter-spacing:.05em}
+  .cta{border:2px solid #86efac;background:#f0fdf4}
   .multi-next{position:sticky;bottom:0;padding:12px 0 max(12px,env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(241,245,249,0),var(--bg) 30%)}
 </style>
 </head>
@@ -299,65 +315,70 @@
       show(h,dir); $("cont").onclick=()=>goQuestion(F.nextQuestion(st.answers),1); return;
     }
     if(st.saved&&st.saved.staffUpdatedAt) h+='<div class="staff">🩺 施術者が初回の評価をもとに内容を更新しました（'+esc(String(st.saved.staffUpdatedAt).slice(0,10))+'）</div>';
-    // 0 受診の目安（すぐ救急／まず検査／整骨院で）
-    h+=triageHtml(r);
+    // 結果：① 受診の目安 ② 可能性のある症状（1・2・3） ③ 当院のおすすめメニューと、期間・週の回数
+    h+=triageHtml(r)+matchHtml(r)+careHtml(r);
     if(r.status==="refer"){
-      h+=matchHtml(r)+careHtml(r);
-      h+='<div class="card"><div class="muted">医療機関で問題がないと言われたら、上の施術を目安にご相談ください。</div></div>';
+      h+='<div class="card"><div class="muted">医療機関で問題がないと言われたら、上のメニューを目安にご相談ください。</div></div>';
       h+='<div class="actions"><a class="big line" href="'+LINE_OFFICIAL+'" target="_blank" rel="noopener">LINEで院に相談する</a>'+editButtons()+'</div>';
       show(h,dir); bindResult(); return;
     }
-    // 1 身体チェック結果
-    h+='<div class="card"><h2>📋 身体チェック結果</h2><dl class="kv">'+r.summary.filter(s=>s.id!=="redflags").map(s=>'<dt>'+esc(s.label)+'</dt><dd>'+esc(s.value)+(st.saved?'':'<button type="button" class="edit" data-q="'+s.id+'">修正</button>')+'</dd>').join("")+'</dl></div>';
-    // 2 痛み
+    const afterCheck=!!(r.triage&&r.triage.level==="hospital");
+    // 結果のすぐあとの予約の案内（まず検査が必要なときは出さない）
+    if(!afterCheck) h+=bookingCta(code,"top");
+    // ここから くわしい説明
+    h+='<div class="sec">くわしい説明</div>';
     h+='<div class="card"><h2>📈 現在の痛みレベル</h2>';
     if(r.pain==null) h+='<div>未回答</div>';
     else{ h+='<div><span class="painnum">'+r.pain+'</span> / 10　<b>'+esc(r.painLabel)+'</b></div><div class="meter" aria-hidden="true">';
       for(let i=1;i<=10;i++) h+='<span style="background:'+(i<=r.pain?'hsl('+(120-i*12)+',70%,55%)':'#e2e8f0')+'"></span>'; h+='</div>'; }
     h+='</div>';
-    // 近い症状のパターン
-    h+=matchHtml(r);
-    // 3 課題 4 目標
     h+='<div class="card"><h2>🔍 身体の課題</h2>'+(r.issues.length?'<ul class="list">'+r.issues.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>':'<div class="muted">来院時に施術者が確認します</div>')
       +'<h2 style="margin-top:14px">🎯 改善目標</h2><div style="font-weight:800">'+esc(r.goal)+'</div></div>';
-    // 5 施術 6 頻度 7 期間（4つの時期）
     const p=r.plan;
-    h+=r.care?careHtml(r):'<div class="card"><h2>💆 推奨施術候補</h2><div class="tags">'+r.treatments.map(t=>'<span>'+esc(t)+'</span>').join("")+'</div><div class="muted" style="margin-top:6px">可能性のある症状がしぼりきれないため、初回の検査のあとに施術者が整体・矯正・鍼灸から選びます。</div></div>';
-    h+='<div class="card"><h2>🗓 改善計画期間 <span style="margin-left:auto;font-size:13px">約'+p.months+'ヶ月（'+p.totalWeeks+'週・'+p.visits+'回ほど）</span></h2>'+(r.visitNote?'<div style="background:#f5f3ff;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:14px"><b style="color:#6d28d9">🗣 通院について</b><br>'+esc(r.visitNote)+'</div>':'')+'<div class="phases">'
+    h+='<div class="card"><h2>🗓 改善計画（4つの時期）</h2><div class="phases">'
       +p.phases.map((ph,i)=>'<div class="ph" style="--c:'+PHASE_COLORS[i]+'"><div class="t"><span>'+esc(ph.name)+'</span><small>'+(ph.weeks?ph.weeks+'週・':'')+esc(ph.freq)+'</small></div><div class="g">'+esc(ph.goal)+'</div><div class="tr">施術：'+ph.treat.map(esc).join("／")+'</div><div class="tr">おうちで：'+ph.home.map(esc).join("／")+'</div></div>').join("")
-      +'</div><h2 style="margin-top:14px">🚶 通院頻度</h2><ul class="list">'+p.phases.map(ph=>'<li>'+esc(ph.name)+'：'+esc(ph.freq)+'</li>').join("")+'</ul>'
-      +(p.factors.length?'<div class="muted" style="margin-top:6px">期間を調整した理由：'+p.factors.map(esc).join("・")+'</div>':'')+'</div>';
-    // 9 ロードマップ
+      +'</div>'+(p.factors.length?'<div class="muted" style="margin-top:6px">期間を調整した理由：'+p.factors.map(esc).join("・")+'</div>':'')+'</div>';
     h+='<div class="card"><h2>🛣 月別治療ロードマップ</h2><div class="road">'+r.roadmap.map(m=>{ const ci=["初期","改善期","安定期","メンテナンス期"].indexOf(m.phase);
       return '<div class="m"><b>'+m.month+'ヶ月目</b><span>'+esc(m.goal)+'<br><span class="muted">'+esc(m.freq)+'・約'+m.visits+'回</span></span><span class="pill" style="--c:'+PHASE_COLORS[ci]+'">'+esc(m.phase)+'</span></div>'; }).join("")+'</div></div>';
-    // 10 再評価
     h+='<div class="card"><h2>🔁 再評価の時期</h2>'+(r.reevaluationDate?'<div style="font-weight:900;margin-bottom:6px">次回の再評価：'+esc(r.reevaluationDate)+'</div>':'')
       +'<ul class="list">'+r.reevaluations.map(x=>'<li>'+esc(x.label)+'</li>').join("")+'</ul><div class="muted">再評価のたびに、体の状態に合わせて計画と通い方を見直します。</div></div>';
     if(r.staffNote||r.staffReason) h+='<div class="card"><h2>🩺 施術者からのメモ</h2>'+(r.staffReason?'<div>'+esc(r.staffReason)+'</div>':'')+(r.staffNote?'<div'+(r.staffReason?' style="margin-top:6px"':'')+'>'+esc(r.staffNote)+'</div>':'')+'</div>';
-    // 11 予約
-    h+='<div class="card"><h2>📩 受付番号</h2>'+(code?'<div class="code">'+esc(code)+'</div><div class="muted">ご予約・ご来院のときにお伝えください。施術者がこの結果を見てご説明します。</div>':'<div class="muted">保存中…（通信できないときは、来院時に画面をお見せください）</div>')+'</div>';
-    h+='<div class="actions">'+(DEMO?'<button type="button" class="big line" id="linebook" disabled style="opacity:.6">LINEで予約する（デモでは押せません）</button>':'<a class="big line" id="linebook" href="'+esc(bookingUrl(code))+'">LINEで予約する</a>')+editButtons()+'</div>';
-    h+='<p class="note">※ 判定は院内で決めたルールにもとづく目安で、診断ではありません。お支払い方法はご自身で選べます。契約を急がせることはありません。</p>';
+    h+='<div class="card"><h2>📋 お答えいただいた内容</h2><dl class="kv">'+r.summary.filter(s=>s.id!=="redflags").map(s=>'<dt>'+esc(s.label)+'</dt><dd>'+esc(s.value)+(st.saved?'':'<button type="button" class="edit" data-q="'+s.id+'">修正</button>')+'</dd>').join("")+'</dl></div>';
+    // いちばん最後の予約の案内
+    h+=bookingCta(code,"end",afterCheck);
+    h+='<div class="actions">'+editButtons()+'</div>';
+    h+='<p class="note">※ 結果はアンケートの答えからの目安で、診断ではありません。最終的な施術内容と期間は、初回の検査のあとに施術者がご説明して一緒に決めます。</p>';
     show(h,dir); bindResult();
+  }
+  // 予約の案内（結果のすぐあと＝top、いちばん最後＝end）
+  function bookingCta(code,where,afterCheck){
+    const id=where==="end"?"linebook":"linebook_top";
+    const btn=DEMO?'<button type="button" class="big line" id="'+id+'" disabled style="opacity:.6">LINEで予約する（デモでは押せません）</button>'
+      :'<a class="big line" id="'+id+'" href="'+esc(bookingUrl(code))+'">LINEで予約する</a>';
+    if(where==="top") return '<div class="card cta"><div style="font-weight:900;font-size:15px">この結果をもとに、初回の検査と施術をご予約いただけます</div><div class="muted" style="margin:2px 0 10px">くわしい説明はこの下にあります。</div>'+btn+'</div>';
+    return '<div class="card cta"><h2>📩 ご予約</h2>'
+      +(afterCheck?'<div style="font-size:14px;margin-bottom:8px">医療機関で検査を受けて、問題がないと言われたらご予約ください。</div>':'<div style="font-size:14px;margin-bottom:8px">初回は検査とカウンセリングのあと、上のメニューを目安に施術します。</div>')
+      +(code?'<div class="muted">受付番号（ご予約・ご来院のときにお伝えください）</div><div class="code" style="margin-bottom:10px">'+esc(code)+'</div>':'<div class="muted" style="margin-bottom:10px">受付番号を発行中…（通信できないときは、来院時に画面をお見せください）</div>')
+      +btn+'</div>';
   }
   function matchHtml(r){
     const m=r.match; if(!m&&!r.confirmed) return "";
-    let h='<div class="card"><h2>🩺 可能性のある症状</h2><div class="muted" style="margin:-6px 0 8px">診断ではありません。アンケートの答えから考えられる可能性です。</div>';
+    let h='<div class="card"><h2>🩺 可能性のある症状</h2><div class="muted" style="margin:-6px 0 8px">診断ではありません。アンケートの答えから考えられる可能性を、高い順に並べています。</div>';
     if(r.confirmed){
-      h+='<div class="staff" style="margin-top:0"><small style="display:block;font-weight:800;color:#047857">施術者が確認しました</small><b>'+esc(r.confirmed.name)+'</b><br>'+esc(r.confirmed.desc)+'</div>';
+      h+='<div class="staff" style="margin:0 0 10px"><small style="display:block;font-weight:800;color:#047857">施術者が確認しました</small><b>'+esc(r.confirmed.name)+'</b><br>'+esc(r.confirmed.desc)+'</div>';
       if(!m) return h+'</div>';
-      h+='<div class="muted" style="margin:10px 0 4px">アンケートからの目安</div>';
     }
-    const t=m.top[0];
-    const badge={high:"#2563eb",mid:"#d97706",low:"#64748b"}[m.confidence];
-    h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:17px;color:var(--navy)">「'+esc(t.name)+'」の可能性があります</b><span style="font-size:12px;font-weight:900;color:#fff;background:'+badge+';border-radius:999px;padding:2px 10px">'+esc(m.confidenceLabel)+'</span></div>'
-      +'<p style="margin:6px 0;font-size:14px">'+esc(t.desc)+'</p>'
-      +(t.hits.length?'<div class="muted">当てはまった特徴：'+t.hits.map(esc).join("・")+'</div>':'');
-    const others=m.top.slice(1).filter(x=>x.pct>=8);
-    const body=(F.CARE[t.id]||{}).body;
-    if(body) h+='<div style="margin-top:10px;background:#f0f9ff;border-radius:10px;padding:10px 12px;font-size:14px"><b style="color:#0369a1">🦴 体の仕組み</b><br>'+esc(body)+'</div>';
-    if(others.length) h+='<div style="margin-top:10px;font-size:13.5px"><b>ほかに考えられる可能性</b><ul class="list" style="margin-top:2px">'+others.map(x=>'<li>'+esc(x.name)+'</li>').join("")+'</ul></div>';
-    h+='<div class="muted" style="margin-top:8px">来院時に施術者が検査（'+t.tests.slice(0,2).map(esc).join("・")+' など）で確かめます。これは診断ではありません。</div>';
+    const lv=pct=>pct>=50?["可能性が高い","#2563eb"]:pct>=20?["可能性がある","#d97706"]:["可能性は低め","#64748b"];
+    m.top.forEach((t,i)=>{
+      const l=lv(t.pct);
+      h+='<div class="cand"><div class="num">'+(i+1)+'</div><div style="min-width:0;flex:1"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b style="font-size:'+(i===0?16.5:15)+'px;color:var(--navy)">'+esc(t.name)+'</b><span class="lv" style="background:'+l[1]+'">'+l[0]+'</span></div>'
+        +'<div style="font-size:13.5px;margin-top:3px">'+esc(t.desc)+'</div>';
+      if(i===0&&t.hits.length) h+='<div class="muted" style="margin-top:4px">当てはまった特徴：'+t.hits.map(esc).join("・")+'</div>';
+      if(i===0){ const body=(F.CARE[t.id]||{}).body; if(body) h+='<div style="margin-top:8px;background:#f0f9ff;border-radius:10px;padding:10px 12px;font-size:14px"><b style="color:#0369a1">🦴 体の仕組み</b><br>'+esc(body)+'</div>'; }
+      h+='</div></div>';
+    });
+    if(m.confidence==="low") h+='<div class="muted" style="margin-top:6px">答えからは1つにしぼりきれません。初回の検査で確かめます。</div>';
+    h+='<div class="muted" style="margin-top:8px">来院時に施術者が検査（'+m.top[0].tests.slice(0,2).map(esc).join("・")+' など）で確かめます。</div>';
     return h+'</div>';
   }
   function triageHtml(r){
@@ -370,15 +391,25 @@
     return h+'</div>';
   }
   function careHtml(r){
-    const c=r.care; if(!c) return "";
+    // 可能性がしぼりきれないときも、当院のメイン（手技療法＋鍼灸治療）で目安を出す
+    const A=F.APPROACH_INFO;
+    const c=r.care||{main:A.seitai,sub:A.shinkyu,extra:null,why:"答えからは症状を1つにしぼりきれないため、まず手技療法で全身の状態を整えながら、痛みの強いところには鍼灸治療を使います。初回の検査のあとに、施術者が組み合わせを決めます。",notes:[],
+      schedule:r.plan?{months:r.plan.months,weeks:r.plan.totalWeeks,visits:r.plan.visits,steps:r.plan.phases.map(p=>({name:p.name,weeks:p.weeks,freq:p.freq}))}:null};
     const pre=r.status==="refer"||(r.triage&&r.triage.level==="hospital")?"医療機関で問題がなければ、":"";
-    const blk=(a,label)=>'<div style="border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px"><div style="font-size:12px;font-weight:900;color:var(--sub)">'+label+'</div><div style="font-size:17px;font-weight:900;color:var(--navy)">'+esc(a.full)+'</div><div style="font-size:13.5px;margin-top:4px">'+esc(a.effect)+'</div><div class="tags" style="margin-top:6px">'+a.menus.map(m=>'<span>'+esc(m)+'</span>').join("")+'</div></div>';
-    let h='<div class="card"><h2>💆 おすすめの施術（推奨施術候補）</h2><div style="font-size:14px">'+esc(pre)+'<b>'+esc(c.main.name)+'</b>'+(c.sub?'を中心に<b>'+esc(c.sub.name)+'</b>を組み合わせる':'')+'のがおすすめです。</div>'
-      +'<div style="background:#fff7ed;border-radius:10px;padding:10px 12px;margin-top:8px;font-size:14px"><b>この施術を選ぶ理由</b><br>'+esc(c.why)+'</div>'
-      +blk(c.main,"中心にする施術")+(c.sub?blk(c.sub,"組み合わせる施術"):"");
-    if(c.months) h+='<div style="margin-top:10px;font-size:14px"><b>必要な期間の目安：</b>約'+c.months+'ヶ月（'+c.weeks+'週）。最初は'+esc(c.firstFreq)+'の通院がおすすめです。</div>';
-    if(c.notes.length) h+='<ul class="list" style="margin-top:6px;font-size:13px">'+c.notes.map(n=>'<li>'+esc(n)+'</li>').join("")+'</ul>';
-    return h+'<div class="muted" style="margin-top:6px">最終的な施術内容は、初回の検査のあとに施術者がご説明して一緒に決めます。</div></div>';
+    const blk=(a,label,col)=>'<div style="border:2px solid '+col+';border-radius:12px;padding:10px 12px;margin-top:8px"><div style="font-size:12px;font-weight:900;color:'+col+'">'+label+'</div><div style="font-size:17px;font-weight:900;color:var(--navy)">'+esc(a.full)+'</div><div style="font-size:13.5px;margin-top:4px">'+esc(a.effect)+'</div><div class="tags" style="margin-top:6px">'+a.menus.map(m=>'<span>'+esc(m)+'</span>').join("")+'</div></div>';
+    let h='<div class="card"><h2>💆 当院のおすすめメニュー</h2><div style="font-size:14.5px">'+esc(pre)+'<b>'+esc(c.main.name)+'</b>をメインに、<b>'+esc(c.sub.name)+'</b>を組み合わせるのがおすすめです。'+(c.extra?'姿勢や骨盤のくずれには<b>'+esc(c.extra.full)+'</b>も合わせます。':'')+'</div>'
+      +'<div style="background:#fff7ed;border-radius:10px;padding:10px 12px;margin-top:8px;font-size:14px"><b>このメニューを選ぶ理由</b><br>'+esc(c.why)+'</div>'
+      +blk(c.main,"メイン","#2563eb")+blk(c.sub,"組み合わせ","#0891b2")+(c.extra?blk(c.extra,"必要に応じて","#94a3b8"):"");
+    const sc=c.schedule;
+    if(sc){
+      h+='<div class="sched"><div style="font-weight:900;color:#065f46">⏱ 必要な期間と通院の回数</div>'
+        +'<div class="big3"><div><span>期間の目安</span><b>約'+sc.months+'ヶ月</b><small>（'+sc.weeks+'週）</small></div><div><span>最初は</span><b>'+esc(sc.steps[0].freq)+'</b><small>（'+sc.steps[0].weeks+'週間）</small></div><div><span>合計</span><b>約'+sc.visits+'回</b><small>（メンテナンス期をのぞく）</small></div></div>'
+        +'<table class="steps"><tbody>'+sc.steps.map((x,i)=>'<tr><td><span class="dot" style="background:'+PHASE_COLORS[i]+'"></span>'+esc(x.name)+'</td><td>'+(x.weeks?x.weeks+'週':'その後')+'</td><td><b>'+esc(x.freq)+'</b></td></tr>').join("")+'</tbody></table>'
+        +'<div class="muted">良くなるにつれて、週の回数を少しずつ減らしていきます。</div></div>';
+    }
+    if(r.visitNote) h+='<div style="background:#f5f3ff;border-radius:10px;padding:10px 12px;margin-top:8px;font-size:14px"><b style="color:#6d28d9">🗣 通院について</b><br>'+esc(r.visitNote)+'</div>';
+    if(c.notes&&c.notes.length) h+='<ul class="list" style="margin-top:8px;font-size:13px">'+c.notes.map(n=>'<li>'+esc(n)+'</li>').join("")+'</ul>';
+    return h+'</div>';
   }
   function editButtons(){
     if(st.saved) return '<button type="button" class="big ghost" id="again">もう一度アンケートに答える</button>';

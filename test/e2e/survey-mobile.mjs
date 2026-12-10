@@ -148,12 +148,23 @@ for (const [dname, dev] of DEVICES) {
     await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
     await page.locator(".code", { hasText: "TEST23" }).waitFor();
     const heads = await page.locator("#stage .card h2").allTextContents();
-    for (const h of ["整骨院で一度", "身体チェック結果", "現在の痛みレベル", "可能性のある症状", "おすすめの施術", "身体の課題", "改善目標", "推奨施術候補", "改善計画期間", "通院頻度", "月別治療ロードマップ", "再評価の時期"]) {
+    for (const h of ["整骨院で一度", "可能性のある症状", "当院のおすすめメニュー", "現在の痛みレベル", "身体の課題", "改善目標", "改善計画", "月別治療ロードマップ", "再評価の時期", "お答えいただいた内容", "ご予約"]) {
       assert.ok(heads.some((x) => x.includes(h)), `結果に「${h}」`);
     }
     assert.ok((await page.locator(".card", { hasText: "🩺 可能性のある症状" }).textContent()).includes("腰"));
     for (const ph of ["初期", "改善期", "安定期", "メンテナンス期"]) assert.ok(await page.locator(".ph .t", { hasText: ph }).count() > 0, ph);
-    assert.ok((await page.locator(".card", { hasText: "改善計画期間" }).textContent()).includes("通院について"));
+    // 結果の順番：受診の目安 → 可能性のある症状（1・2・3）→ 当院のおすすめメニュー → 予約 → くわしい説明 → 最後に予約
+    const order = await page.evaluate(() => [...document.querySelectorAll("#stage .card h2, #stage .sec, #stage .cta")].map((e) => e.classList.contains("cta") ? "予約" : e.textContent.trim()).filter((t, i, a) => a.indexOf(t) === i || t === "予約"));
+    const idx = (t) => order.findIndex((x) => x.includes(t));
+    assert.ok(idx("整骨院で一度") < idx("可能性のある症状") && idx("可能性のある症状") < idx("当院のおすすめメニュー") && idx("当院のおすすめメニュー") < order.indexOf("予約") && order.indexOf("予約") < idx("くわしい説明"), order.join(" > "));
+    assert.ok(order[order.length - 1].includes("予約"), "いちばん最後は予約の案内：" + order.join(" > "));
+    assert.equal(await page.locator("#stage .cta").count(), 2);
+    // 可能性のある症状は1・2・3
+    assert.deepEqual(await page.locator("#stage .cand .num").allTextContents(), ["1", "2", "3"]);
+    // メインは手技療法か鍼灸治療、期間と週の回数
+    const menu = await page.locator(".card", { hasText: "当院のおすすめメニュー" }).textContent();
+    assert.ok(/(手技療法|鍼灸治療)をメインに/.test(menu), menu);
+    assert.ok(menu.includes("必要な期間と通院の回数") && /約\d+ヶ月/.test(menu) && /週\d/.test(menu) && menu.includes("通院について"), menu);
     // お支払い方法のカード（プラン・金額・比較表）は出さない
     await noPayment(page, "結果");
     const href = await page.locator("#linebook").getAttribute("href");
@@ -271,8 +282,8 @@ await scenario("iPhone 14：デモ（見本の患者様・保存しない）", a
   await page.locator("#stage h1.q", { hasText: "アンケートの結果" }).waitFor();
   const card = await page.locator(".card", { hasText: "🩺 可能性のある症状" }).textContent();
   assert.ok(card.includes("五十肩") && card.includes("可能性があります") && card.includes("体の仕組み"), card);
-  const care = await page.locator(".card", { hasText: "おすすめの施術" }).textContent();
-  assert.ok(care.includes("鍼灸") && care.includes("必要な期間の目安"), care);
+  const care = await page.locator(".card", { hasText: "当院のおすすめメニュー" }).textContent();
+  assert.ok(care.includes("鍼灸治療をメインに") && care.includes("必要な期間と通院の回数"), care);
   await noPayment(page, "デモ");
   assert.equal(await page.locator("#linebook").isDisabled(), true);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/8-demo-shoulder.png`, fullPage: true });

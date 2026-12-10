@@ -413,12 +413,18 @@ test("受診の判断：救急・まず検査・整骨院の3つに分かれる"
   assert.equal(lbp.status, "ok");
 });
 
-test("施術の選び方：可能性のある症状から整体・矯正・鍼灸を決め、期間も出す", () => {
+test("施術の選び方：手技療法か鍼灸治療をメインに、矯正は組み合わせ。期間と週の回数も出す", () => {
   const lbp = run({ ...BASE, symptom: "sit", detail: ["sit"], onset: "1y" }).result;
   assert.equal(lbp.match.top[0].id, "chronic_lbp");
-  assert.equal(lbp.care.main.key, "kyosei");
-  assert.equal(lbp.care.sub.key, "seitai");
-  assert.ok(lbp.care.main.menus.includes("骨盤矯正"));
+  assert.equal(lbp.care.main.key, "seitai");
+  assert.equal(lbp.care.sub.key, "shinkyu");
+  assert.equal(lbp.care.extra.key, "kyosei");
+  assert.ok(lbp.care.main.menus.includes("手技療法（マッサージ）"));
+  assert.ok(lbp.care.extra.menus.includes("骨盤矯正"));
+  // 期間と週の回数（時期ごと）
+  assert.equal(lbp.care.schedule.weeks, lbp.plan.totalWeeks);
+  assert.equal(lbp.care.schedule.steps.length, 4);
+  assert.ok(lbp.care.schedule.steps[0].freq.startsWith("週"));
   assert.ok(lbp.care.body.includes("非特異的腰痛"));
   assert.equal(lbp.care.months, lbp.plan.months);
   assert.ok(lbp.treatments.includes("骨盤矯正"));
@@ -434,9 +440,19 @@ test("施術の選び方：可能性のある症状から整体・矯正・鍼�
 test("施術の選び方：妊娠中・産後は電気（ハイボルテージ）を外す", () => {
   const r = run({ ...BASE, sex: "female", age: "20s", pregnant: "yes", symptom: "sit", detail: ["sit", "start", "point"], onset: "3m" }).result;
   assert.equal(r.match.top[0].id, "si_joint");
-  assert.equal(r.care.main.key, "kyosei");
-  for (const k of ["main", "sub"]) assert.ok(!r.care[k].menus.some((m) => /ハイボルテージ/.test(m)), k);
+  assert.equal(r.care.main.key, "seitai");
+  assert.equal(r.care.extra.key, "kyosei");
+  for (const k of ["main", "sub", "extra"]) assert.ok(!r.care[k].menus.some((m) => /ハイボルテージ/.test(m)), k);
   assert.ok(r.care.notes.some((n) => n.includes("妊娠中")));
+});
+
+test("施術の選び方：どの状態でもメインは手技療法か鍼灸治療", () => {
+  for (const id of Object.keys(F.CARE)) {
+    const c = F.careFor(id, {}, null);
+    assert.ok(["seitai", "shinkyu"].includes(c.main.key), id);
+    assert.ok(["seitai", "shinkyu"].includes(c.sub.key) && c.sub.key !== c.main.key, id);
+    assert.ok(!/整体/.test(c.why + c.body), id);
+  }
 });
 
 test("施術の選び方：全部の状態に、理由と体の仕組みがある", () => {
