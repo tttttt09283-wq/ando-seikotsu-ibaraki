@@ -164,6 +164,7 @@ for (const [dname, dev] of DEVICES) {
     // メインは手技療法か鍼灸治療、期間と週の回数
     const menu = await page.locator(".card", { hasText: "当院のおすすめメニュー" }).textContent();
     assert.ok(/(手技療法|鍼灸治療)をメインに/.test(menu), menu);
+    assert.ok(menu.includes("メンテナンス期に") && menu.includes("SIXPAD") && menu.includes("＋SIXPAD"), "メンテナンス期にSIXPAD");
     assert.ok(menu.includes("必要な期間と通院の回数") && /約\d+ヶ月/.test(menu) && /週\d/.test(menu) && menu.includes("通院について"), menu);
     // お支払い方法のカード（プラン・金額・比較表）は出さない
     await noPayment(page, "結果");
