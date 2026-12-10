@@ -555,6 +555,23 @@
     migraine:{main:"seitai",sub:"shinkyu",why:"片頭痛の診断と薬は医療機関で。そのうえで、首・肩のこりや生活のリズムを整える手技療法・鍼灸治療で、頭痛が起きにくい体づくりをお手伝いします。",
       body:"片頭痛は、脳の血管が広がり、まわりの神経に炎症が起きて、ズキズキ脈打つ痛みになると考えられています。光や音がつらい・吐き気をともなうことがあります。",medical:"first"},
   };
+  // メンテナンス期に組み込む SIXPAD（シックスパッド：EMSで筋肉を動かすトレーニング機器）
+  // 部位で鍛える場所を変える。妊娠中・産後は電気を使わないので出さない
+  const SIXPAD_TARGET={
+    trunk:{where:"お腹・背中（体幹）",why:"体幹の深い筋肉が弱いと、骨盤や背骨を支えきれず、腰や首・肩の筋肉に負担が戻ってきます。"},
+    legs:{where:"太もも・ふくらはぎ（脚）",why:"太もも・ふくらはぎの筋肉が弱いと、膝や足首の関節で体重を受け止めることになり、痛みがぶり返しやすくなります。"},
+  };
+  function sixpadFor(a,plan){
+    if(a&&a.pregnant==="yes") return null;
+    const t=a&&["knee","ankle"].includes(a.region)?SIXPAD_TARGET.legs:SIXPAD_TARGET.trunk;
+    const m=plan?plan.phases[3]:null;
+    return {name:"SIXPAD（シックスパッド）",where:t.where,
+      effect:"EMS（電気の刺激）で筋肉を自動で動かし、自分では鍛えにくい深い筋肉までトレーニングします。痛みが落ち着いたあとの体を支える力をつけ、くり返しを防ぎます。",
+      why:t.why+"メンテナンス期は、手技療法・鍼灸治療で整えた状態を保つために、SIXPADで"+t.where+"の筋肉を鍛えます。",
+      when:"安定期のあと",freq:m?m.freq:null,
+      trial:"はじめての方は、SIXPADの体験から始められます。",menus:["SIXPAD 体験","SIXPAD","SIXPAD 回数券"],
+      caution:"ペースメーカーなど体に医療用の電子機器を入れている方、妊娠中の方は使えません。"};
+  }
   // 状態から施術のおすすめ（手技療法・矯正・鍼灸治療）を作る
   function careFor(condId,a,plan){
     const c=CARE[condId]; if(!c) return null;
@@ -573,7 +590,7 @@
     const withKyosei=c.main==="kyosei"||c.sub==="kyosei";
     const schedule=plan?{months:plan.months,weeks:plan.totalWeeks,visits:plan.visits,
       steps:plan.phases.map(p=>({name:p.name,weeks:p.weeks,freq:p.freq,perWeek:p.perWeek}))}:null;
-    return {main:menu(mainKey),sub:menu(subKey),extra:withKyosei?menu("kyosei"):null,why:c.why,body:c.body,notes,schedule,
+    return {main:menu(mainKey),sub:menu(subKey),extra:withKyosei?menu("kyosei"):null,why:c.why,body:c.body,notes,schedule,maintenance:sixpadFor(a,plan),
       months:plan?plan.months:null,weeks:plan?plan.totalWeeks:null,firstFreq:plan?plan.phases[0].freq:null};
   }
 
@@ -698,7 +715,7 @@
       return {...PHASE_INFO[i],weeks,recommendedPerWeek:rec,perWeek,freq:freqLabel(perWeek),treat:[...TREAT[type][i]],home:[...PHASE_INFO[i].home]};
     });
     phases.push({...PHASE_INFO[3],weeks:null,recommendedPerWeek:MAINT_FREQ,perWeek:possible!=null?Math.min(MAINT_FREQ,possible):MAINT_FREQ,
-      freq:freqLabel(possible!=null?Math.min(MAINT_FREQ,possible):MAINT_FREQ)+"〜月1回",treat:["体の状態のチェック","メンテナンスの手技・鍼灸"],home:[...PHASE_INFO[3].home]});
+      freq:freqLabel(possible!=null?Math.min(MAINT_FREQ,possible):MAINT_FREQ)+"〜月1回",treat:["体の状態のチェック","メンテナンスの手技療法・鍼灸治療","SIXPAD（EMSで体を支える筋肉のトレーニング）"],home:[...PHASE_INFO[3].home]});
     const totalWeeks=phases.slice(0,3).reduce((t,p)=>t+p.weeks,0);
     const visits=Math.round(phases.slice(0,3).reduce((t,p)=>t+p.weeks*p.perWeek,0));
     return {phases,totalWeeks,months:Math.max(1,Math.ceil(totalWeeks/4.345)),visits,factors,possiblePerWeek:possible};
@@ -913,7 +930,7 @@
   const api={RULES_VERSION,RULES,MATCH_VERSION,CARE,APPROACH_INFO,careFor,triage,PRIOR,EXTRA,PATIENT_INFO,DETAIL_OPTIONS,matchSymptoms,DEFAULT_PRICING,PLAN_OPTIONS,REGIONS,RED_FLAGS,TYPE_OPTIONS,QUESTIONS,TYPE_PLAN,PHASE_INFO,NONE,
     normalizePricing,toYen,questionById,optionsOf,resolve,computePath,nextQuestion,questionAfter,questionBefore,isComplete,pruneAnswers,answer,progress,labelFor,shortLabel,
     toSymptomFactors,decideType,holdReasons,improvementPlan,expectedVisits,passRecommendation,roadmap,reevaluations,painLabel,freqLabel,
-    evaluate,visitNote,applyStaffEdits,aiPayload,templateExplanation,fmt};
+    evaluate,visitNote,sixpadFor,applyStaffEdits,aiPayload,templateExplanation,fmt};
   root.FreepassLogic=api;
   if(typeof module!=="undefined"&&module.exports) module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

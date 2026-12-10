@@ -484,3 +484,20 @@ test("通院への考え：6つの選択肢と、結果の「通院について�
   assert.equal(run(BASE).result.pass.supportMonths, run(BASE).result.plan.months);
   for (const v of ["keep", "regular", "improve", "follow", "once", "multiple"]) assert.ok(run({ ...BASE, attitude: v }).result.visitNote, v);
 });
+
+test("メンテナンス期にSIXPAD：部位で鍛える場所を変え、妊娠中・産後は出さない", () => {
+  const lbp = run({ ...BASE, symptom: "sit", detail: ["sit"], onset: "1y" }).result;
+  assert.ok(lbp.plan.phases[3].treat.some((t) => t.includes("SIXPAD")));
+  assert.ok(!lbp.plan.phases[2].treat.some((t) => t.includes("SIXPAD")), "メンテナンス期だけ");
+  assert.equal(lbp.care.maintenance.name, "SIXPAD（シックスパッド）");
+  assert.ok(lbp.care.maintenance.where.includes("体幹"));
+  assert.equal(lbp.care.maintenance.freq, lbp.plan.phases[3].freq);
+  assert.ok(lbp.care.maintenance.caution.includes("ペースメーカー"));
+  assert.ok(lbp.care.maintenance.trial.includes("体験"));
+  const knee = run({ ...BASE, region: "knee", age: "60s", sex: "female", symptom: "stairs", weight_bear: "pain", detail: ["stairs", "start"], onset: "1y" }).result;
+  assert.ok(knee.care.maintenance.where.includes("太もも"));
+  const preg = run({ ...BASE, sex: "female", age: "20s", pregnant: "yes", symptom: "sit", detail: ["sit", "start", "point"], onset: "3m" }).result;
+  assert.equal(preg.care.maintenance, null);
+  assert.ok(!preg.plan.phases[3].treat.some((t) => t.includes("SIXPAD")));
+  assert.equal(F.sixpadFor({ pregnant: "yes" }, null), null);
+});

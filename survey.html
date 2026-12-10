@@ -400,11 +400,20 @@
     let h='<div class="card"><h2>💆 当院のおすすめメニュー</h2><div style="font-size:14.5px">'+esc(pre)+'<b>'+esc(c.main.name)+'</b>をメインに、<b>'+esc(c.sub.name)+'</b>を組み合わせるのがおすすめです。'+(c.extra?'姿勢や骨盤のくずれには<b>'+esc(c.extra.full)+'</b>も合わせます。':'')+'</div>'
       +'<div style="background:#fff7ed;border-radius:10px;padding:10px 12px;margin-top:8px;font-size:14px"><b>このメニューを選ぶ理由</b><br>'+esc(c.why)+'</div>'
       +blk(c.main,"メイン","#2563eb")+blk(c.sub,"組み合わせ","#0891b2")+(c.extra?blk(c.extra,"必要に応じて","#94a3b8"):"");
+    // メンテナンス期に組み込む SIXPAD（妊娠中・産後は出さない）
+    const mt=c.maintenance!==undefined?c.maintenance:F.sixpadFor(st.answers,r.plan);
+    if(mt) h+='<div style="border:2px solid #7c3aed;border-radius:12px;padding:10px 12px;margin-top:8px;background:#faf5ff"><div style="font-size:12px;font-weight:900;color:#7c3aed">メンテナンス期に（'+esc(mt.when)+'）</div>'
+      +'<div style="font-size:17px;font-weight:900;color:var(--navy)">'+esc(mt.name)+'</div>'
+      +'<div style="font-size:13.5px;margin-top:4px">'+esc(mt.effect)+'</div>'
+      +'<div style="font-size:13.5px;margin-top:6px"><b>鍛える場所：</b>'+esc(mt.where)+'</div>'
+      +'<div style="font-size:13.5px;margin-top:4px">'+esc(mt.why)+'</div>'
+      +(mt.trial?'<div style="font-size:13.5px;margin-top:6px;font-weight:800;color:#6d28d9">'+esc(mt.trial)+'</div>':'')
+      +'<div class="muted" style="margin-top:6px">'+esc(mt.caution)+'</div></div>';
     const sc=c.schedule;
     if(sc){
       h+='<div class="sched"><div style="font-weight:900;color:#065f46">⏱ 必要な期間と通院の回数</div>'
         +'<div class="big3"><div><span>期間の目安</span><b>約'+sc.months+'ヶ月</b><small>（'+sc.weeks+'週）</small></div><div><span>最初は</span><b>'+esc(sc.steps[0].freq)+'</b><small>（'+sc.steps[0].weeks+'週間）</small></div><div><span>合計</span><b>約'+sc.visits+'回</b><small>（メンテナンス期をのぞく）</small></div></div>'
-        +'<table class="steps"><tbody>'+sc.steps.map((x,i)=>'<tr><td><span class="dot" style="background:'+PHASE_COLORS[i]+'"></span>'+esc(x.name)+'</td><td>'+(x.weeks?x.weeks+'週':'その後')+'</td><td><b>'+esc(x.freq)+'</b></td></tr>').join("")+'</tbody></table>'
+        +'<table class="steps"><tbody>'+sc.steps.map((x,i)=>'<tr><td><span class="dot" style="background:'+PHASE_COLORS[i]+'"></span>'+esc(x.name)+'</td><td>'+(x.weeks?x.weeks+'週':'その後')+'</td><td><b>'+esc(x.freq)+'</b>'+(i===3&&mt?'<br><small style="color:#7c3aed;font-weight:800">＋SIXPAD</small>':'')+'</td></tr>').join("")+'</tbody></table>'
         +'<div class="muted">良くなるにつれて、週の回数を少しずつ減らしていきます。</div></div>';
     }
     if(r.visitNote) h+='<div style="background:#f5f3ff;border-radius:10px;padding:10px 12px;margin-top:8px;font-size:14px"><b style="color:#6d28d9">🗣 通院について</b><br>'+esc(r.visitNote)+'</div>';
