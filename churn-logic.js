@@ -103,7 +103,39 @@
     return {bands,byBand:out,all:rows};
   }
 
-  const api={oneMonthAfter,addMonths,monthsBetween,visitsByPatient,churnEvents,monthlyChurn,churnByStaff,LAST_VISIT_BANDS,lastVisitCheck,daysBetween};
+  // カレンダーの上に出す「フォローが必要な方」
+  // ・cancelled：キャンセルした予約（予約日が今日から cancelDays 日前〜先）のあと、次の予約が無く、来院もしていない方
+  // ・noVisit：最後の来院から minDays〜maxDays 日、来院が無く、次の予約も無い方
+  function followCandidates({payments,bookings,today,storeId,firstStoreId,cancelDays=30,minDays=20,maxDays=30}){
+    const byKey=visitsByPatient(payments,bookings,{storeId,firstStoreId});
+    const inStore=b=>storeId==null||(b.store_id||firstStoreId||1)===storeId;
+    const next={}, cancels={};
+    const from=new Date(Date.parse(today+"T00:00:00Z")-cancelDays*DAY).toISOString().slice(0,10);
+    (bookings||[]).forEach(b=>{
+      if(!b||b.is_training||!b.date||!inStore(b)) return;
+      const k=norm(b.patient_name); if(!k) return;
+      if(!b.cancelled&&b.date>=today){ if(!next[k]||b.date<next[k]) next[k]=b.date; return; }
+      if(b.cancelled&&b.date>=from){ const c=cancels[k]; if(!c||b.date>c.date) cancels[k]=b; }
+    });
+    const lastOf=k=>{ const e=byKey[k]; return e&&e.visits.length?e.visits[e.visits.length-1]:null; };
+    const cancelled=Object.entries(cancels).filter(([k,b])=>{
+      if(next[k]) return false;
+      const last=lastOf(k);
+      return !(last&&last.date>=b.date);      // キャンセルのあとに来院していたら外す
+    }).map(([k,b])=>{ const last=lastOf(k); return {key:k,name:b.patient_name,phone:b.phone||(byKey[k]&&byKey[k].phone)||"",
+      cancelDate:b.date,cancelTime:b.time||"",cancelReason:b.cancel_reason||"",viaLine:!!b.cancelled_via_line,staffId:b.staff_id||null,
+      lastVisit:last?last.date:null,visits:byKey[k]?byKey[k].visits.length:0}; })
+      .sort((a,b)=>a.cancelDate<b.cancelDate?1:a.cancelDate>b.cancelDate?-1:0);
+    const noVisit=Object.values(byKey).map(e=>{
+      const last=e.visits[e.visits.length-1]; if(!last) return null;
+      const days=daysBetween(last.date,today);
+      if(days<minDays||days>maxDays||next[e.key]) return null;
+      return {key:e.key,name:e.name,phone:e.phone,lastVisit:last.date,days,staffId:last.staffId,visits:e.visits.length};
+    }).filter(Boolean).sort((a,b)=>b.days-a.days);
+    return {cancelled,noVisit};
+  }
+
+  const api={oneMonthAfter,addMonths,monthsBetween,visitsByPatient,churnEvents,monthlyChurn,churnByStaff,LAST_VISIT_BANDS,lastVisitCheck,followCandidates,daysBetween};
   if(typeof module!=="undefined"&&module.exports) module.exports=api;
   root.ChurnLogic=api;
 })(typeof window!=="undefined"?window:globalThis);

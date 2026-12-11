@@ -64,3 +64,23 @@ test("最終来院チェック：20日以上・60日以上・90日以上、次�
   assert.deepEqual(plain(r.byBand.d60.map((x) => [x.name, x.days, x.next])), [["佐藤 花子", 67, "2026-12-20"]]);
   assert.equal(r.byBand.d90.length, 0);
 });
+
+test("カレンダーのフォロー：キャンセルで次の予約なし・20〜30日来院なし", () => {
+  const T = "2026-12-11";
+  const bk = [
+    { id: 1, patient_name: "取消 次郎", date: "2026-12-05", cancelled: true, store_id: 1, staff_id: 2, cancel_reason: "体調不良" },
+    { id: 2, patient_name: "取消 予約あり", date: "2026-12-06", cancelled: true, store_id: 1 },
+    { id: 3, patient_name: "取消 予約あり", date: "2026-12-20", cancelled: false, store_id: 1 },
+    { id: 4, patient_name: "取消 来た", date: "2026-12-01", cancelled: true, store_id: 1 },
+    { id: 5, patient_name: "取消 来た", date: "2026-12-03", cancelled: false, store_id: 1 },
+    { id: 6, patient_name: "取消 古い", date: "2026-10-01", cancelled: true, store_id: 1 },
+    { id: 7, patient_name: "空き 二五日", date: "2026-11-16", cancelled: false, store_id: 1, staff_id: 3 },
+    { id: 8, patient_name: "空き 十日", date: "2026-12-01", cancelled: false, store_id: 1 },
+    { id: 9, patient_name: "空き 四十日", date: "2026-11-01", cancelled: false, store_id: 1 },
+    { id: 10, patient_name: "茨木 取消", date: "2026-12-05", cancelled: true, store_id: 2 },
+  ];
+  const pay = [5, 7, 8, 9].map((i) => ({ id: i, booking_id: i, payment_date: bk.find((b) => b.id === i).date, total_amount: 500 }));
+  const r = C.followCandidates({ payments: pay, bookings: bk, today: T, storeId: 1 });
+  assert.deepEqual(plain(r.cancelled.map((x) => [x.name, x.cancelDate, x.cancelReason])), [["取消 次郎", "2026-12-05", "体調不良"]]);
+  assert.deepEqual(plain(r.noVisit.map((x) => [x.name, x.days])), [["空き 二五日", 25]]);
+});
