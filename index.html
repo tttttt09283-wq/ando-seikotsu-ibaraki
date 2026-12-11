@@ -14291,8 +14291,9 @@ function ChurnTrackPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const staffRows=CL?CL.churnByStaff(periodEvents):[];
   const check=React.useMemo(()=>CL?CL.lastVisitCheck(byKey,bookings,todayStr,{storeId,firstStoreId}):{bands:[],byBand:{}},[byKey,bookings,todayStr,storeId,firstStoreId]);
   // 連絡済み：最後の来院より後に付けたチェックだけ有効（また来て、また空いたら外れる）
-  const doneOf=r=>{ const c=contacts[r.key]; return c&&c.date>=r.lastVisit?c:null; };
-  const listOf=id=>(check.byBand[id]||[]).filter(r=>(showNext||!r.next)&&(!hideDone||!doneOf(r)));
+  const doneOf=r=>{ const c=contacts[r.key]; return c&&c.date>=r.lastVisit&&c.status!=="removed"?c:null; };
+  const removedOf=r=>{ const c=contacts[r.key]; return !!(c&&c.date>=r.lastVisit&&c.status==="removed"); };
+  const listOf=id=>(check.byBand[id]||[]).filter(r=>(showNext||!r.next)&&(!hideDone||!doneOf(r))&&!removedOf(r));
   async function toggleContact(r){
     const cur=readContacts();
     if(doneOf(r)) delete cur[r.key];
@@ -14397,73 +14398,92 @@ function ChurnTrackPanel({payments,bookings,stores,todayStr,onOpenPatient}){
 }
 
 // ===== カレンダーの上の「フォローが必要な方」（スタッフ選択欄のかわり） =====
-// ① キャンセルのあと次の予約が無い方（キャンセルした予約日が30日前〜先）② 最後の来院から20〜30日、来院も次の予約も無い方
-// 計算は churn-logic.js の followCandidates。連絡したチェックは「離反の推移・最終来院チェック」と共有（churn_contact）
+// ① キャンセルのあと次の予約が無い方（キャンセルした予約日が14日前〜先）② 最後の来院から20〜30日、来院も次の予約も無い方
+// 計算は churn-logic.js の followCandidates。対応済・削除は共有設定 churn_contact（「離反の推移・最終来院チェック」と同じ記録）
+//   {患者キー:{date:"YYYY-MM-DD",by:"名前",status:"done"|"removed"}}。基準の日（キャンセル日・最後の来院）より後の記録だけ有効
 function CalendarFollowBar({payments,bookings,todayStr,storeId,firstStoreId,onOpenPatient}){
   const CL=window.ChurnLogic;
   const ver=useSharedSettingsVersion();
   const [open,setOpen]=React.useState(null); // "cancelled" | "noVisit" | null
+  const [showRemoved,setShowRemoved]=React.useState(false);
   const readContacts=()=>{ try{ const v=JSON.parse(localStorage.getItem(CHURN_CONTACT_KEY)||"null"); return v&&typeof v==="object"?v:{}; }catch(e){ return {}; } };
   const [contacts,setContacts]=React.useState(readContacts);
   React.useEffect(()=>{ setContacts(readContacts()); },[ver]);
-  const f=React.useMemo(()=>CL?CL.followCandidates({payments,bookings,today:todayStr,storeId,firstStoreId}):{cancelled:[],noVisit:[]},[payments,bookings,todayStr,storeId,firstStoreId]);
+  const f=React.useMemo(()=>CL?CL.followCandidates({payments,bookings,today:todayStr,storeId,firstStoreId,cancelDays:14}):{cancelled:[],noVisit:[]},[payments,bookings,todayStr,storeId,firstStoreId]);
   if(!CL) return null;
   const staffName=id=>{ const s=STAFF_ACCOUNTS.find(x=>x.id===id); return s?s.name:""; };
   const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
-  // 連絡済み：基準の日（キャンセル日・最後の来院）より後に付けたものだけ
-  const doneOf=(r,since)=>{ const c=contacts[r.key]; return c&&c.date>=since?c:null; };
-  async function toggle(r,since){
+  const markOf=(r,since)=>{ const c=contacts[r.key]; return c&&c.date>=since?{...c,status:c.status||"done"}:null; };
+  async function setMark(r,status){
     const cur=readContacts();
-    if(doneOf(r,since)) delete cur[r.key];
-    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={date:todayStr,by:(u&&u.name)||""}; }
+    if(!status) delete cur[r.key];
+    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={date:todayStr,by:(u&&u.name)||"",status}; }
     setContacts(cur);
     const ok=await sharedSettings.saveNow({[CHURN_CONTACT_KEY]:JSON.stringify(cur)});
     if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
   }
-  const left=(list,sinceOf)=>list.filter(r=>!doneOf(r,sinceOf(r))).length;
+  function removeRow(r){
+    if(!window.confirm(`${r.name} 様を、この一覧から削除しますか？\n（予約や来院の記録は消えません。また来院して、また間があいたときは、もう一度一覧に出ます）`)) return;
+    setMark(r,"removed");
+  }
   const groups=[
     {id:"cancelled",icon:"✕",label:"キャンセル・次の予約なし",color:"#dc2626",bg:"#fef2f2",list:f.cancelled,since:r=>r.cancelDate},
     {id:"noVisit",icon:"⏳",label:"20〜30日 来院なし",color:"#d97706",bg:"#fffbeb",list:f.noVisit,since:r=>r.lastVisit},
   ];
+  const countOf=x=>{ let todo=0,done=0,removed=0; x.list.forEach(r=>{ const m=markOf(r,x.since(r)); if(!m) todo++; else if(m.status==="removed") removed++; else done++; }); return {todo,done,removed}; };
   const g=groups.find(x=>x.id===open);
   const nameBtn=r=>onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:<b>{r.name}</b>;
+  const smallBtn=(bg,fg,bd)=>({padding:"3px 9px",borderRadius:7,border:`1.5px solid ${bd||bg}`,background:bg,color:fg,fontWeight:800,fontSize:11.5,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"});
+  // 未対応 → 対応済 → 削除 の順
+  const rowsOf=x=>x.list.map(r=>({r,m:markOf(r,x.since(r))})).filter(({m})=>showRemoved||!m||m.status!=="removed")
+    .sort((a,b)=>(a.m?(a.m.status==="removed"?2:1):0)-(b.m?(b.m.status==="removed"?2:1):0));
   return(
     <div className="staff-filter" style={{flexDirection:"column",alignItems:"stretch",gap:6}}>
       <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
         <span style={{fontSize:12,fontWeight:800,color:"#475569"}}>📞 フォローが必要な方</span>
-        {groups.map(x=>{ const on=open===x.id, n=left(x.list,x.since); return(
+        {groups.map(x=>{ const on=open===x.id, c=countOf(x); return(
           <button key={x.id} type="button" onClick={()=>setOpen(on?null:x.id)} aria-expanded={on} className="staff-chip"
             style={{background:on?x.color:"white",color:on?"white":x.color,borderColor:x.color,fontWeight:800}}>
-            {x.icon} {x.label}：{n}人{x.list.length>n?<span style={{fontWeight:600,opacity:.8}}>（連絡済み {x.list.length-n}人）</span>:""} {on?"▲":"▼"}
+            {x.icon} {x.label}：未対応 {c.todo}人{c.done?<span style={{fontWeight:600,opacity:.85}}>・対応済 {c.done}人</span>:""} {on?"▲":"▼"}
           </button>); })}
       </div>
-      {g&&(
-        <div style={{background:g.bg,border:`1.5px solid ${g.color}33`,borderRadius:10,padding:"8px 10px",maxHeight:260,overflowY:"auto"}}>
-          {g.list.length===0?<div style={{fontSize:12.5,color:"#64748b",padding:4}}>該当する方はいません</div>:
+      {g&&(()=>{ const rows=rowsOf(g), c=countOf(g); return(
+        <div style={{background:g.bg,border:`1.5px solid ${g.color}33`,borderRadius:10,padding:"8px 10px",maxHeight:300,overflowY:"auto"}}>
+          {rows.length===0?<div style={{fontSize:12.5,color:"#64748b",padding:4}}>該当する方はいません</div>:
           <table style={{borderCollapse:"collapse",width:"100%",fontSize:12.5}}>
             <thead><tr style={{color:"#64748b",textAlign:"left"}}>
-              <th style={{padding:"3px 6px"}}>連絡</th><th style={{padding:"3px 6px"}}>患者様</th>
+              <th style={{padding:"3px 6px"}}>対応</th><th style={{padding:"3px 6px"}}>患者様</th>
               {g.id==="cancelled"?<><th style={{padding:"3px 6px"}}>キャンセルした予約</th><th style={{padding:"3px 6px"}}>理由</th></>:<><th style={{padding:"3px 6px"}}>最終来院</th><th style={{padding:"3px 6px"}}>経過</th></>}
-              <th style={{padding:"3px 6px"}}>担当</th><th style={{padding:"3px 6px"}}>来院回数</th><th style={{padding:"3px 6px"}}>電話</th>
+              <th style={{padding:"3px 6px"}}>担当</th><th style={{padding:"3px 6px"}}>来院回数</th><th style={{padding:"3px 6px"}}>電話</th><th style={{padding:"3px 6px"}}></th>
             </tr></thead>
-            <tbody>{g.list.map(r=>{ const d=doneOf(r,g.since(r)); return(
-              <tr key={r.key} style={{borderTop:"1px solid rgba(0,0,0,.06)",opacity:d?.55:1}}>
-                <td style={{padding:"4px 6px"}}><input type="checkbox" aria-label={`${r.name}に連絡した`} checked={!!d} onChange={()=>toggle(r,g.since(r))} style={{width:17,height:17,accentColor:"#059669"}}/>{d&&<span style={{fontSize:10.5,color:"#059669",marginLeft:4}}>{md(d.date)}{d.by?` ${d.by}`:""}</span>}</td>
-                <td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{nameBtn(r)}</td>
+            <tbody>{rows.map(({r,m})=>{ const done=m&&m.status==="done", removed=m&&m.status==="removed"; return(
+              <tr key={r.key} style={{borderTop:"1px solid rgba(0,0,0,.06)",background:done?"#dcfce7":removed?"#f1f5f9":"transparent",opacity:removed?.6:1}}>
+                <td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>
+                  {!m&&<button type="button" onClick={()=>setMark(r,"done")} aria-label={`${r.name}を対応済にする`} style={smallBtn("#059669","white")}>✓ 対応済にする</button>}
+                  {done&&<span style={{display:"inline-flex",alignItems:"center",gap:4}}><span style={{background:"#059669",color:"white",borderRadius:6,padding:"2px 8px",fontWeight:800,fontSize:11.5}}>✅ 対応済</span><span style={{fontSize:10.5,color:"#047857"}}>{md(m.date)}{m.by?` ${m.by}`:""}</span></span>}
+                  {removed&&<span style={{fontSize:11,fontWeight:800,color:"#64748b"}}>🗑 削除済 {md(m.date)}{m.by?` ${m.by}`:""}</span>}
+                </td>
+                <td style={{padding:"4px 6px",whiteSpace:"nowrap",textDecoration:removed?"line-through":"none"}}>{nameBtn(r)}</td>
                 {g.id==="cancelled"
                   ?<><td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{md(r.cancelDate)} {r.cancelTime}{r.viaLine&&<span style={{fontSize:10.5,color:"#06C755",fontWeight:800,marginLeft:4}}>LINE</span>}</td><td style={{padding:"4px 6px",color:"#64748b"}}>{r.cancelReason||"—"}</td></>
                   :<><td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{md(r.lastVisit)}</td><td style={{padding:"4px 6px",fontWeight:800,color:g.color}}>{r.days}日</td></>}
                 <td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{staffName(r.staffId)||"—"}</td>
                 <td style={{padding:"4px 6px"}}>{r.visits?`${r.visits}回`:"—"}</td>
                 <td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{r.phone?<a href={`tel:${String(r.phone).replace(/[^\d]/g,"")}`} style={{color:"#1d4ed8"}}>{r.phone}</a>:"—"}</td>
+                <td style={{padding:"4px 6px",whiteSpace:"nowrap",textAlign:"right"}}>
+                  {m?<button type="button" onClick={()=>setMark(r,null)} style={smallBtn("white","#475569","#cbd5e1")}>戻す</button>
+                    :<button type="button" onClick={()=>removeRow(r)} aria-label={`${r.name}を一覧から削除`} style={smallBtn("white","#b91c1c","#fecaca")}>🗑 削除</button>}
+                </td>
               </tr>); })}</tbody>
           </table>}
-          <div style={{fontSize:11,color:"#64748b",marginTop:6}}>
-            {g.id==="cancelled"?"キャンセルした予約（30日前〜先）のあと、次の予約が無く、来院もしていない方です。":"最後の来院（会計）から20〜30日たち、次の予約が無い方です（1か月で離反になる前の方）。"}
-            名前を押すと患者様の来院履歴が開きます。連絡したらチェック（スタッフで共有。「離反の推移・最終来院チェック」と同じ記録）。
+          <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginTop:6}}>
+            <div style={{fontSize:11,color:"#64748b",flex:1,minWidth:240}}>
+              {g.id==="cancelled"?"キャンセルした予約（14日前〜先）のあと、次の予約が無く、来院もしていない方です。":"最後の来院（会計）から20〜30日たち、次の予約が無い方です（1か月で離反になる前の方）。"}
+              連絡などの対応をしたら「対応済にする」、フォローが不要な方は「削除」（スタッフで共有。また来院して間があけば、もう一度出ます）。
+            </div>
+            {c.removed>0&&<label style={{fontSize:11.5,fontWeight:700,display:"flex",alignItems:"center",gap:4,color:"#475569"}}><input type="checkbox" checked={showRemoved} onChange={e=>setShowRemoved(e.target.checked)}/>削除した方も表示（{c.removed}人）</label>}
           </div>
-        </div>
-      )}
+        </div>); })()}
     </div>
   );
 }

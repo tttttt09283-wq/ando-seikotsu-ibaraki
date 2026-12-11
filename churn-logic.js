@@ -104,9 +104,9 @@
   }
 
   // カレンダーの上に出す「フォローが必要な方」
-  // ・cancelled：キャンセルした予約（予約日が今日から cancelDays 日前〜先）のあと、次の予約が無く、来院もしていない方
+  // ・cancelled：キャンセルした予約（予約日が今日から cancelDays（14）日前〜先）のあと、次の予約が無く、来院もしていない方
   // ・noVisit：最後の来院から minDays〜maxDays 日、来院が無く、次の予約も無い方
-  function followCandidates({payments,bookings,today,storeId,firstStoreId,cancelDays=30,minDays=20,maxDays=30}){
+  function followCandidates({payments,bookings,today,storeId,firstStoreId,cancelDays=14,minDays=20,maxDays=30}){
     const byKey=visitsByPatient(payments,bookings,{storeId,firstStoreId});
     const inStore=b=>storeId==null||(b.store_id||firstStoreId||1)===storeId;
     const next={}, cancels={};
