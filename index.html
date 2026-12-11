@@ -14,6 +14,7 @@
 <script src="/staff-goals-logic.js"></script>
 <script src="/sales-report-logic.js"></script>
 <script src="/inventory-logic.js"></script>
+<script src="/churn-logic.js"></script>
 <script src="/sales-simulator-logic.js"></script>
 <script src="/attendance-logic.js"></script>
 <script src="/shift-logic.js"></script>
@@ -604,7 +605,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -14257,6 +14258,144 @@ function BodyCheckStatsPanel({bookings,todayStr}){
   );
 }
 
+// ===== 離反の推移・最終来院チェック =====
+// 計算は churn-logic.js（window.ChurnLogic）。テストは test/churn.test.js
+// 離反＝最後の来院から1か月、通院が無かった方（月次KPIの離反数と同じ数え方）。1か月たった日の月に数える
+// 最終来院チェック：いま来ていない方を、最後の来院から 20日以上・60日以上・90日以上 で分け、連絡したらチェック（共有設定 churn_contact）
+const CHURN_CONTACT_KEY="churn_contact";
+function ChurnTrackPanel({payments,bookings,stores,todayStr,onOpenPatient}){
+  const CL=window.ChurnLogic;
+  const ver=useSharedSettingsVersion();
+  const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
+  const [storeId,setStoreId]=React.useState(firstStoreId);
+  const thisYm=todayStr.slice(0,7);
+  const [fromYm,setFromYm]=React.useState(()=>CL?CL.addMonths(thisYm,-5):thisYm);
+  const [toYm,setToYm]=React.useState(thisYm);
+  const [openMonth,setOpenMonth]=React.useState(null);
+  const [band,setBand]=React.useState("d20");
+  const [showNext,setShowNext]=React.useState(false);
+  const [hideDone,setHideDone]=React.useState(false);
+  const readContacts=()=>{ try{ const v=JSON.parse(localStorage.getItem(CHURN_CONTACT_KEY)||"null"); return v&&typeof v==="object"?v:{}; }catch(e){ return {}; } };
+  const [contacts,setContacts]=React.useState(readContacts);
+  React.useEffect(()=>{ setContacts(readContacts()); },[ver]);
+  const staffName=id=>{ const s=STAFF_ACCOUNTS.find(x=>x.id===id); return s?s.name:"—"; };
+  const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  const pct=v=>v==null?"—":(v*100).toFixed(1)+"%";
+  const a=fromYm<=toYm?fromYm:toYm, b=fromYm<=toYm?toYm:fromYm;
+
+  const byKey=React.useMemo(()=>CL?CL.visitsByPatient(payments,bookings,{storeId,firstStoreId}):{},[payments,bookings,storeId,firstStoreId]);
+  const events=React.useMemo(()=>CL?CL.churnEvents(byKey,todayStr):[],[byKey,todayStr]);
+  const months=React.useMemo(()=>CL?CL.monthlyChurn(byKey,todayStr,a,b):[],[byKey,todayStr,a,b]);
+  const periodEvents=events.filter(e=>e.churnDate.slice(0,7)>=a&&e.churnDate.slice(0,7)<=b);
+  const tot=months.reduce((t,r)=>({churn:t.churn+r.churn,base:t.base+r.base,back:t.back+r.back}),{churn:0,base:0,back:0});
+  const staffRows=CL?CL.churnByStaff(periodEvents):[];
+  const check=React.useMemo(()=>CL?CL.lastVisitCheck(byKey,bookings,todayStr,{storeId,firstStoreId}):{bands:[],byBand:{}},[byKey,bookings,todayStr,storeId,firstStoreId]);
+  // 連絡済み：最後の来院より後に付けたチェックだけ有効（また来て、また空いたら外れる）
+  const doneOf=r=>{ const c=contacts[r.key]; return c&&c.date>=r.lastVisit?c:null; };
+  const listOf=id=>(check.byBand[id]||[]).filter(r=>(showNext||!r.next)&&(!hideDone||!doneOf(r)));
+  async function toggleContact(r){
+    const cur=readContacts();
+    if(doneOf(r)) delete cur[r.key];
+    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={date:todayStr,by:(u&&u.name)||""}; }
+    setContacts(cur);
+    const ok=await sharedSettings.saveNow({[CHURN_CONTACT_KEY]:JSON.stringify(cur)});
+    if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+  }
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const h={fontSize:14,fontWeight:800,color:"#1e3a5f",marginBottom:10};
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
+  const th={padding:"7px 8px",textAlign:"right",background:"#f1f5f9",color:"#475569",fontSize:12,whiteSpace:"nowrap"};
+  const td={padding:"7px 8px",textAlign:"right",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const preset=(l,from,to)=>{ const on=a===from&&b===to; return <button key={l} type="button" onClick={()=>{setFromYm(from);setToYm(to);setOpenMonth(null);}} style={{padding:"5px 10px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(on?"#1e3a5f":"#e2e8f0"),background:on?"#1e3a5f":"white",color:on?"white":"#475569"}}>{l}</button>; };
+  const maxChurn=Math.max(1,...months.map(r=>r.churn));
+  if(!CL) return <div style={card}>読み込み中…</div>;
+  return(
+    <div style={{maxWidth:1100}}>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f",marginRight:6}}>📉 離反の推移・最終来院チェック</div>
+        {(stores||[]).length>1&&<select aria-label="院" value={storeId} onChange={e=>setStoreId(Number(e.target.value))} style={inp}>{stores.map(s=><option key={s.id} value={s.id}>{String(s.name).replace(/^あんど整骨院[\s　]*/,"")}</option>)}</select>}
+        <input type="month" aria-label="期間の開始月" value={fromYm} onChange={e=>e.target.value&&setFromYm(e.target.value)} style={inp}/>
+        <span style={{fontWeight:700,color:"#64748b"}}>〜</span>
+        <input type="month" aria-label="期間の終了月" value={toYm} onChange={e=>e.target.value&&setToYm(e.target.value)} style={inp}/>
+        {preset("今月",thisYm,thisYm)}{preset("先月",CL.addMonths(thisYm,-1),CL.addMonths(thisYm,-1))}{preset("直近3か月",CL.addMonths(thisYm,-2),thisYm)}{preset("直近6か月",CL.addMonths(thisYm,-5),thisYm)}{preset("直近12か月",CL.addMonths(thisYm,-11),thisYm)}
+      </div>
+
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap"}}>
+        {[["期間の離反数",`${tot.churn}人`,"#dc2626","最後の来院から1か月来なかった方"],
+          ["期間の離反率",pct(tot.base?tot.churn/tot.base:null),"#b45309",`離反数 ÷ 前の月の実人数の合計（${tot.base}人）`],
+          ["そのあと戻った方",`${tot.back}人`,"#059669",`離反のうち ${pct(tot.churn?tot.back/tot.churn:null)}`],
+          ["まだ戻っていない方",`${tot.churn-tot.back}人`,"#1e3a5f","フォローの対象"]].map(([l,v,c,sub])=>
+          <div key={l} style={{flex:"1 1 160px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
+            <div style={{fontSize:11.5,color:"#64748b",fontWeight:700}}>{l}</div><div style={{fontSize:22,fontWeight:800,color:c}}>{v}</div><div style={{fontSize:11,color:"#94a3b8"}}>{sub}</div></div>)}
+      </div>
+
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={h}>月ごとの離反（1か月の離反で数える）</div>
+        <table style={{borderCollapse:"collapse",width:"100%",minWidth:620}}>
+          <thead><tr>{["月","前の月の実人数","離反数","離反率","","うち戻った","戻った率"].map((x,i)=><th key={i} style={{...th,textAlign:i===0||i===4?"left":"right"}}>{x}</th>)}</tr></thead>
+          <tbody>{months.map(r=>{ const open=openMonth===r.month; return(<React.Fragment key={r.month}>
+            <tr onClick={()=>r.churn&&setOpenMonth(open?null:r.month)} style={{cursor:r.churn?"pointer":"default",background:open?"#eff6ff":"white"}}>
+              <td style={{...td,textAlign:"left",fontWeight:800}}>{r.churn>0&&<span style={{color:"#2563eb",marginRight:4}}>{open?"▼":"▶"}</span>}{Number(r.month.slice(0,4))}年{Number(r.month.slice(5))}月{r.partial&&<span style={{fontSize:11,color:"#94a3b8",fontWeight:400}}>（{Number(todayStr.slice(8))}日まで）</span>}</td>
+              <td style={td}>{r.base}人</td><td style={{...td,fontWeight:800,color:r.churn?"#dc2626":"#94a3b8"}}>{r.churn}人</td><td style={td}>{pct(r.rate)}</td>
+              <td style={{...td,textAlign:"left",width:"28%"}}><div style={{height:8,background:"#f1f5f9",borderRadius:4}}><div style={{height:8,borderRadius:4,background:"#ef4444",width:(r.churn/maxChurn*100)+"%"}}/></div></td>
+              <td style={{...td,color:"#059669"}}>{r.back}人</td><td style={td}>{pct(r.backRate)}</td>
+            </tr>
+            {open&&<tr><td colSpan={7} style={{padding:"6px 10px 12px 26px",background:"#f8fafc"}}>
+              <table style={{borderCollapse:"collapse",fontSize:12,background:"white",border:"1px solid #e2e8f0"}}>
+                <thead><tr>{["患者様","最終来院","離反日（1か月後）","担当","来院回数","そのあと"].map(x=><th key={x} style={{...th,textAlign:"left"}}>{x}</th>)}</tr></thead>
+                <tbody>{periodEvents.filter(e=>e.churnDate.slice(0,7)===r.month).map(e=><tr key={e.key+e.lastVisit}>
+                  <td style={{...td,textAlign:"left",fontWeight:700}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(e.name)} style={{border:"none",background:"none",padding:0,color:"#2563eb",fontWeight:700,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{e.name}</button>:e.name}</td>
+                  <td style={{...td,textAlign:"left"}}>{md(e.lastVisit)}</td><td style={{...td,textAlign:"left"}}>{md(e.churnDate)}</td>
+                  <td style={{...td,textAlign:"left"}}>{staffName(e.staffId)}</td><td style={td}>{e.visitsBefore}回目</td>
+                  <td style={{...td,textAlign:"left",color:e.back?"#059669":"#dc2626",fontWeight:700}}>{e.back?`${md(e.back)} に来院`:"まだ来ていない"}</td>
+                </tr>)}</tbody>
+              </table>
+            </td></tr>}
+          </React.Fragment>);})}</tbody>
+        </table>
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:8,lineHeight:1.7}}>
+          ・離反＝最後の来院から1か月、来院（会計）が無かった方。1か月たった日の月に数えます（月次KPIの離反数と同じ）。<br/>
+          ・離反率＝その月の離反数 ÷ 前の月に来院した実人数。期間の離反率は、期間の合計から出し直しています。月の行を押すと、離反した方の一覧が出ます。
+        </div>
+      </div>
+
+      {staffRows.length>0&&<div style={{...card,overflowX:"auto"}}>
+        <div style={h}>担当別（最後に来院したときの担当）</div>
+        <table style={{borderCollapse:"collapse",minWidth:360}}>
+          <thead><tr>{["担当","離反数","うち戻った","まだ戻っていない"].map((x,i)=><th key={x} style={{...th,textAlign:i?"right":"left"}}>{x}</th>)}</tr></thead>
+          <tbody>{staffRows.map(r=><tr key={String(r.staffId)}><td style={{...td,textAlign:"left",fontWeight:700}}>{staffName(r.staffId)}</td><td style={{...td,color:"#dc2626",fontWeight:800}}>{r.churn}人</td><td style={{...td,color:"#059669"}}>{r.back}人</td><td style={td}>{r.churn-r.back}人</td></tr>)}</tbody>
+        </table>
+      </div>}
+
+      <div style={card}>
+        <div style={{...h,display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>✅ 最終来院チェック（いま来ていない方）
+          <span style={{fontSize:11.5,fontWeight:700,color:"#64748b"}}>{Number(todayStr.slice(5,7))}/{Number(todayStr.slice(8))} 時点</span></div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
+          {check.bands.map(bd=>{ const n=listOf(bd.id).length, on=band===bd.id; return <button key={bd.id} type="button" onClick={()=>setBand(bd.id)} style={{padding:"8px 14px",borderRadius:10,fontWeight:800,fontSize:13,cursor:"pointer",fontFamily:"inherit",border:"2px solid "+(on?"#dc2626":"#e2e8f0"),background:on?"#dc2626":"white",color:on?"white":"#374151"}}>{bd.label}{bd.max!=null?`（〜${bd.max}日）`:""}　{n}人</button>; })}
+          <label style={{fontSize:12,fontWeight:700,display:"flex",alignItems:"center",gap:4,marginLeft:"auto"}}><input type="checkbox" checked={showNext} onChange={e=>setShowNext(e.target.checked)}/>次の予約がある方も出す</label>
+          <label style={{fontSize:12,fontWeight:700,display:"flex",alignItems:"center",gap:4}}><input type="checkbox" checked={hideDone} onChange={e=>setHideDone(e.target.checked)}/>連絡済みを隠す</label>
+        </div>
+        {(()=>{ const list=listOf(band); if(!list.length) return <div style={{fontSize:13,color:"#94a3b8",padding:10}}>該当する方はいません</div>;
+          return <div style={{overflowX:"auto"}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:640}}>
+            <thead><tr>{["連絡","患者様","最終来院","経過","来院回数","最後の担当","次の予約","連絡した日"].map((x,i)=><th key={x} style={{...th,textAlign:i===0||i===1||i===5||i===6||i===7?"left":"right"}}>{x}</th>)}</tr></thead>
+            <tbody>{list.map(r=>{ const d=doneOf(r); return <tr key={r.key} style={{background:d?"#f0fdf4":"white"}}>
+              <td style={{...td,textAlign:"left"}}><input type="checkbox" aria-label={`${r.name}に連絡した`} checked={!!d} onChange={()=>toggleContact(r)} style={{width:18,height:18,accentColor:"#059669"}}/></td>
+              <td style={{...td,textAlign:"left",fontWeight:700}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#2563eb",fontWeight:700,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:r.name}{r.phone&&<div style={{fontSize:11,color:"#94a3b8",fontWeight:400}}>{r.phone}</div>}</td>
+              <td style={td}>{r.lastVisit.replace(/-/g,"/")}</td><td style={{...td,fontWeight:800,color:r.days>=90?"#dc2626":r.days>=60?"#d97706":"#2563eb"}}>{r.days}日</td>
+              <td style={td}>{r.visits}回</td><td style={{...td,textAlign:"left"}}>{staffName(r.staffId)}</td>
+              <td style={{...td,textAlign:"left",color:r.next?"#059669":"#94a3b8"}}>{r.next?r.next.replace(/-/g,"/"):"なし"}</td>
+              <td style={{...td,textAlign:"left",fontSize:12,color:"#475569"}}>{d?`${md(d.date)}${d.by?"（"+d.by+"）":""}`:""}</td>
+            </tr>; })}</tbody>
+          </table></div>; })()}
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:8,lineHeight:1.7}}>
+          ・最後の来院（会計）からの日数で分けています：20日以上（20〜59日）、60日以上（60〜89日）、90日以上。最初は次の予約がある方を除いています。<br/>
+          ・電話やLINEで連絡したらチェックを付けてください（スタッフ全員で共有）。また来院して、また空いたときは、チェックは外れた状態に戻ります。LINEでまとめて送るときは「離反防止アラート」を使ってください。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ChurnAlertPanel({bookings,todayStr}){
   // 期間ごとの区分（日数の範囲）とデフォルトの文面
   const CHURN_BANDS=[
@@ -20070,6 +20209,7 @@ function Dashboard({user,onLogout}){
       {id:"beauty_manager",label:"美容メニュー管理（予約・お客様・売上・設定）",icon:"trending",special:""},
     ]},
     {id:"marketing",label:"集客・フォロー",color:"#0891b2",items:[
+      {id:"churn_track",label:"離反の推移・最終来院チェック（20日・60日・90日）",icon:"trending",special:""},
       {id:"churn_alert",label:"離反防止アラート",icon:"bell",special:""},
       {id:"body_check_stats",label:"カラダ年齢チェックの集計",icon:"trending",special:""},
       {id:"acu_patients",label:"鍼灸保険対応者（同意書の期限）",icon:"users",special:""},
@@ -20750,6 +20890,7 @@ function Dashboard({user,onLogout}){
           {view==="team_link"&&<TeamLinkPanel user={user} isAdmin={isAdmin} onUnreadChange={setTeamUnread}/>}
 
           {/* 離反防止アラート */}
+          {view==="churn_track"&&<ChurnTrackPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_alert"&&<ChurnAlertPanel bookings={bookings} todayStr={todayStr}/>}
           {view==="body_check_stats"&&<BodyCheckStatsPanel bookings={bookings} todayStr={todayStr}/>}
           {view==="acu_patients"&&<AcuPatientsPanel payments={paymentsNet} bookings={bookings} patientMarks={patientMarks} onMarkSaved={updatePatientMark} user={user} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
