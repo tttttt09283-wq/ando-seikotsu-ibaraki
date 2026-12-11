@@ -14259,6 +14259,121 @@ function BodyCheckStatsPanel({bookings,todayStr}){
   );
 }
 
+// ===== システム改善リクエスト =====
+// スタッフが「こう変えてほしい」を書く → 定期的に動く AI（Claude Code の自動実行）が読んで変更を作り「確認待ち」にする
+// → 管理者が中身を見て「承認して公開」→ 次の自動実行で公開。データベース・お金・個人情報・権限に関わるものは AI が「相談」にする
+// 表は system_requests（sql/2026-12-11_system_requests.sql）。承認・見送りは管理者だけ（データベースでも止めている）
+const SYSREQ_ACTIVE=["受付","対応中","相談","確認待ち","承認"];
+const SYSREQ_STATUS_STYLE={"受付":["#1d4ed8","#dbeafe"],"対応中":["#7c3aed","#ede9fe"],"相談":["#b45309","#fef3c7"],"確認待ち":["#c2410c","#ffedd5"],
+  "承認":["#047857","#d1fae5"],"公開済み":["#065f46","#a7f3d0"],"見送り":["#475569","#e2e8f0"],"取り下げ":["#475569","#f1f5f9"]};
+function SystemRequestPanel({user,isAdmin,stores}){
+  const [list,setList]=React.useState(null);
+  const [tab,setTab]=React.useState("active");
+  const [f,setF]=React.useState({category:"改善",urgency:"ふつう",title:"",body:""});
+  const [saving,setSaving]=React.useState(false);
+  const [msg,setMsg]=React.useState("");
+  const [answers,setAnswers]=React.useState({});
+  async function load(){
+    try{ const r=await sb.select("system_requests","?order=created_at.desc&limit=200"); setList(Array.isArray(r)?r:[]); }catch(e){ setList([]); }
+  }
+  React.useEffect(()=>{ load(); const t=setInterval(load,60000); return()=>clearInterval(t); },[]);
+  async function submit(){
+    if(!f.title.trim()||!f.body.trim()){ setMsg("⚠ 「何を」と「くわしく」を入れてください"); return; }
+    setSaving(true); setMsg("");
+    try{
+      const r=await sb.insert("system_requests",{category:f.category,urgency:f.urgency,title:f.title.trim(),body:f.body.trim(),
+        created_by:user&&Number.isInteger(Number(user.id))?Number(user.id):null,created_by_name:(user&&user.name)||null,store_id:(stores&&stores[0]&&stores[0].id)||null});
+      if(!Array.isArray(r)||!r[0]) throw new Error((r&&(r.message||r.hint))||"保存できませんでした");
+      setF({category:"改善",urgency:"ふつう",title:"",body:""}); setMsg("✅ 受け付けました。AIが順番に確認します（下の一覧で進み具合が見られます）"); setTab("active"); load();
+    }catch(e){ setMsg("⚠ 送れませんでした："+e.message); }
+    setSaving(false);
+  }
+  async function update(r,patch,confirmText){
+    if(confirmText&&!window.confirm(confirmText)) return;
+    try{
+      const res=await sb.update("system_requests",r.id,patch);
+      if(!Array.isArray(res)||!res[0]) throw new Error((res&&(res.message||res.hint))||"保存できませんでした");
+      load();
+    }catch(e){ window.alert("できませんでした："+e.message); }
+  }
+  const shown=(list||[]).filter(r=>tab==="all"?true:tab==="done"?!SYSREQ_ACTIVE.includes(r.status):SYSREQ_ACTIVE.includes(r.status));
+  const waiting=(list||[]).filter(r=>r.status==="確認待ち"||r.status==="相談").length;
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const inp={padding:"8px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:14,fontFamily:"inherit",boxSizing:"border-box"};
+  const btn=(bg,fg,bd)=>({padding:"8px 14px",borderRadius:8,border:`1.5px solid ${bd||bg}`,background:bg,color:fg,fontWeight:800,fontSize:13,cursor:"pointer",fontFamily:"inherit"});
+  const dt=s=>s?String(s).slice(5,16).replace("T"," ").replace("-","/"):"";
+  const me=(user&&user.name)||"";
+  return(
+    <div style={{maxWidth:900}}>
+      <div style={card}>
+        <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>🛠 システム改善リクエスト</div>
+        <div style={{fontSize:12.5,color:"#475569",lineHeight:1.8,marginTop:6}}>
+          「ここをこう変えてほしい」「この数字がおかしい」を書いてください。<br/>
+          ① AIが受け付けたものを順番に読み、変更を作ります（営業時間中、2時間ごと）。<br/>
+          ② できたら「確認待ち」になります。管理者が中身を見て「承認して公開」を押すと、次の回でシステムに反映されます。<br/>
+          ③ データベース・お金・個人情報・権限に関わるものや、内容がはっきりしないものは「相談」になり、AIからの質問が出ます。答えると続きを進めます。<br/>
+          <span style={{color:"#94a3b8"}}>数字や日数を変えるだけなら、「各種設定」ですぐに変えられるものもあります。</span>
+        </div>
+      </div>
+      <div style={card}>
+        <div style={{fontWeight:800,fontSize:14,color:"#1e3a5f",marginBottom:8}}>✍ 新しいリクエスト</div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:8}}>
+          <label style={{fontSize:12,fontWeight:700}}>種類<br/><select value={f.category} onChange={e=>setF({...f,category:e.target.value})} style={inp}>{["改善","不具合","新しい機能","設定","その他"].map(x=><option key={x}>{x}</option>)}</select></label>
+          <label style={{fontSize:12,fontWeight:700}}>急ぎ？<br/><select value={f.urgency} onChange={e=>setF({...f,urgency:e.target.value})} style={inp}>{["急ぎ","ふつう","いつでも"].map(x=><option key={x}>{x}</option>)}</select></label>
+          <label style={{fontSize:12,fontWeight:700,flex:1,minWidth:220}}>何を（ひとことで）<br/><input value={f.title} onChange={e=>setF({...f,title:e.target.value})} maxLength={200} placeholder="例：カレンダーのキャンセル一覧を7日にしたい" style={{...inp,width:"100%"}}/></label>
+        </div>
+        <label style={{fontSize:12,fontWeight:700}}>くわしく（どの画面の、どこを、どうしたいか）<br/>
+          <textarea value={f.body} onChange={e=>setF({...f,body:e.target.value})} rows={4} maxLength={5000} placeholder="例：管理画面のカレンダーの上の「キャンセル・次の予約なし」を、14日ではなく7日にしたい。理由：電話の件数が多すぎるため" style={{...inp,width:"100%",resize:"vertical"}}/></label>
+        <div style={{display:"flex",gap:10,alignItems:"center",marginTop:8,flexWrap:"wrap"}}>
+          <button type="button" onClick={submit} disabled={saving} style={btn("#1e3a5f","white")}>{saving?"送信中…":"📨 リクエストを送る"}</button>
+          {msg&&<span style={{fontSize:12.5,fontWeight:700,color:msg.startsWith("✅")?"#047857":"#b91c1c"}}>{msg}</span>}
+        </div>
+      </div>
+      <div style={card}>
+        <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap",marginBottom:8}}>
+          {[["active","進行中"],["done","終わったもの"],["all","すべて"]].map(([k,l])=><button key={k} type="button" onClick={()=>setTab(k)} style={btn(tab===k?"#1e3a5f":"white",tab===k?"white":"#475569",tab===k?"#1e3a5f":"#e2e8f0")}>{l}</button>)}
+          {waiting>0&&<span style={{marginLeft:"auto",fontSize:12.5,fontWeight:800,color:"#c2410c"}}>🔔 確認・回答が必要：{waiting}件</span>}
+        </div>
+        {list===null?<div style={{color:"#94a3b8",fontSize:13}}>読み込み中…</div>:shown.length===0?<div style={{color:"#94a3b8",fontSize:13}}>ありません</div>:
+          shown.map(r=>{ const [fg,bg]=SYSREQ_STATUS_STYLE[r.status]||["#475569","#f1f5f9"]; return(
+            <div key={r.id} style={{borderTop:"1px solid #f1f5f9",padding:"10px 0"}}>
+              <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                <span style={{background:bg,color:fg,fontWeight:800,fontSize:12,borderRadius:8,padding:"2px 10px"}}>{r.status}</span>
+                <span style={{fontSize:11.5,color:"#64748b"}}>#{r.id}・{r.category}{r.urgency==="急ぎ"?"・⚡急ぎ":""}</span>
+                <b style={{fontSize:14}}>{r.title}</b>
+                <span style={{marginLeft:"auto",fontSize:11.5,color:"#94a3b8"}}>{r.created_by_name||""} {dt(r.created_at)}</span>
+              </div>
+              <div style={{fontSize:12.5,color:"#334155",whiteSpace:"pre-wrap",margin:"4px 0 0"}}>{r.body}</div>
+              {r.ai_question&&<div style={{marginTop:6,background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,padding:"8px 10px",fontSize:12.5}}>
+                <b>🤖 AIからの質問・相談</b><div style={{whiteSpace:"pre-wrap"}}>{r.ai_question}</div>
+                {r.answer&&<div style={{marginTop:4,color:"#047857"}}><b>回答：</b>{r.answer}</div>}
+                {r.status==="相談"&&<div style={{display:"flex",gap:6,marginTop:6,flexWrap:"wrap"}}>
+                  <input value={answers[r.id]||""} onChange={e=>setAnswers({...answers,[r.id]:e.target.value})} placeholder="答えを書く" style={{...inp,flex:1,minWidth:200}}/>
+                  <button type="button" disabled={!(answers[r.id]||"").trim()} onClick={()=>update(r,{answer:((r.answer?r.answer+"\n":"")+(answers[r.id]||"").trim()+(me?`（${me}）`:"")),status:"受付"})} style={btn("#b45309","white")}>回答して進める</button>
+                </div>}
+              </div>}
+              {r.ai_summary&&<div style={{marginTop:6,background:"#f0f9ff",border:"1px solid #bae6fd",borderRadius:8,padding:"8px 10px",fontSize:12.5}}>
+                <b>🤖 AIが作った変更</b><div style={{whiteSpace:"pre-wrap"}}>{r.ai_summary}</div>
+                {r.pr_url&&<a href={r.pr_url} target="_blank" rel="noreferrer" style={{fontSize:12,color:"#1d4ed8"}}>変更の中身（GitHub）を見る ↗</a>}
+              </div>}
+              {r.note&&<div style={{marginTop:4,fontSize:12,color:"#64748b",whiteSpace:"pre-wrap"}}>📝 {r.note}</div>}
+              <div style={{display:"flex",gap:6,marginTop:6,flexWrap:"wrap",alignItems:"center"}}>
+                {r.status==="確認待ち"&&isAdmin&&<>
+                  <button type="button" onClick={()=>update(r,{status:"承認",approved_by_name:me||null,approved_at:new Date().toISOString()},`「${r.title}」の変更を承認して公開します。\n次のAIの回（2時間以内）でシステムに反映されます。よろしいですか？`)} style={btn("#059669","white")}>✅ 承認して公開</button>
+                  <button type="button" onClick={()=>{ const c=window.prompt("どう直してほしいか書いてください（AIがやり直します）"); if(c&&c.trim()) update(r,{status:"受付",note:((r.note?r.note+"\n":"")+"やり直し："+c.trim()+(me?`（${me}）`:""))}); }} style={btn("white","#c2410c","#fdba74")}>↩ やり直し</button>
+                </>}
+                {r.status==="確認待ち"&&!isAdmin&&<span style={{fontSize:12,color:"#c2410c",fontWeight:700}}>管理者の確認を待っています</span>}
+                {r.status==="承認"&&<span style={{fontSize:12,color:"#047857",fontWeight:700}}>承認済み（{r.approved_by_name||""} {dt(r.approved_at)}）。次のAIの回で公開します</span>}
+                {r.status==="公開済み"&&<span style={{fontSize:12,color:"#065f46",fontWeight:700}}>公開しました {dt(r.published_at)}</span>}
+                {isAdmin&&SYSREQ_ACTIVE.includes(r.status)&&r.status!=="承認"&&<button type="button" onClick={()=>update(r,{status:"見送り"},"このリクエストを見送りにしますか？")} style={btn("white","#64748b","#e2e8f0")}>見送り</button>}
+                {(r.status==="受付"||r.status==="相談")&&(isAdmin||(me&&r.created_by_name===me))&&<button type="button" onClick={()=>update(r,{status:"取り下げ"},"このリクエストを取り下げますか？")} style={btn("white","#64748b","#e2e8f0")}>取り下げ</button>}
+              </div>
+            </div>); })}
+      </div>
+    </div>
+  );
+}
+
 // ===== フォロー・離反の日数の設定（各種設定 →「フォロー・離反の日数」で変えられる） =====
 // app_settings「follow_rules」：{cancelDays, noVisitMin, noVisitMax, band1, band2, band3}
 const FOLLOW_RULES_DEFAULT={cancelDays:14,noVisitMin:20,noVisitMax:30,band1:20,band2:60,band3:90};
@@ -20385,6 +20500,7 @@ function Dashboard({user,onLogout}){
       {id:"learning",label:"学習カリキュラム",icon:"clipboard-list",special:""},
     ]},
     {id:"more",label:"その他・設定",color:"#64748b",defaultCollapsed:true,items:[
+      {id:"system_requests",label:"🛠 システム改善リクエスト（AIが作る・承認して公開）",icon:"clipboard-list",special:""},
       {id:"patient_merge",label:"患者名の統合",icon:"users",special:""},
       {id:"bulk_receipt",label:"まとめレシート発行",icon:"receipt",special:""},
       {id:"karte_list",label:"カルテ番号一覧（保険請求）",icon:"clipboard-list",special:""},
@@ -21042,6 +21158,7 @@ function Dashboard({user,onLogout}){
           {view==="team_link"&&<TeamLinkPanel user={user} isAdmin={isAdmin} onUnreadChange={setTeamUnread}/>}
 
           {/* 離反防止アラート */}
+          {view==="system_requests"&&<SystemRequestPanel user={user} isAdmin={isAdmin} stores={stores}/>}
           {view==="churn_track"&&<ChurnTrackPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_alert"&&<ChurnAlertPanel bookings={bookings} todayStr={todayStr}/>}
           {view==="body_check_stats"&&<BodyCheckStatsPanel bookings={bookings} todayStr={todayStr}/>}
