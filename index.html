@@ -14396,6 +14396,78 @@ function ChurnTrackPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   );
 }
 
+// ===== カレンダーの上の「フォローが必要な方」（スタッフ選択欄のかわり） =====
+// ① キャンセルのあと次の予約が無い方（キャンセルした予約日が30日前〜先）② 最後の来院から20〜30日、来院も次の予約も無い方
+// 計算は churn-logic.js の followCandidates。連絡したチェックは「離反の推移・最終来院チェック」と共有（churn_contact）
+function CalendarFollowBar({payments,bookings,todayStr,storeId,firstStoreId,onOpenPatient}){
+  const CL=window.ChurnLogic;
+  const ver=useSharedSettingsVersion();
+  const [open,setOpen]=React.useState(null); // "cancelled" | "noVisit" | null
+  const readContacts=()=>{ try{ const v=JSON.parse(localStorage.getItem(CHURN_CONTACT_KEY)||"null"); return v&&typeof v==="object"?v:{}; }catch(e){ return {}; } };
+  const [contacts,setContacts]=React.useState(readContacts);
+  React.useEffect(()=>{ setContacts(readContacts()); },[ver]);
+  const f=React.useMemo(()=>CL?CL.followCandidates({payments,bookings,today:todayStr,storeId,firstStoreId}):{cancelled:[],noVisit:[]},[payments,bookings,todayStr,storeId,firstStoreId]);
+  if(!CL) return null;
+  const staffName=id=>{ const s=STAFF_ACCOUNTS.find(x=>x.id===id); return s?s.name:""; };
+  const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  // 連絡済み：基準の日（キャンセル日・最後の来院）より後に付けたものだけ
+  const doneOf=(r,since)=>{ const c=contacts[r.key]; return c&&c.date>=since?c:null; };
+  async function toggle(r,since){
+    const cur=readContacts();
+    if(doneOf(r,since)) delete cur[r.key];
+    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={date:todayStr,by:(u&&u.name)||""}; }
+    setContacts(cur);
+    const ok=await sharedSettings.saveNow({[CHURN_CONTACT_KEY]:JSON.stringify(cur)});
+    if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+  }
+  const left=(list,sinceOf)=>list.filter(r=>!doneOf(r,sinceOf(r))).length;
+  const groups=[
+    {id:"cancelled",icon:"✕",label:"キャンセル・次の予約なし",color:"#dc2626",bg:"#fef2f2",list:f.cancelled,since:r=>r.cancelDate},
+    {id:"noVisit",icon:"⏳",label:"20〜30日 来院なし",color:"#d97706",bg:"#fffbeb",list:f.noVisit,since:r=>r.lastVisit},
+  ];
+  const g=groups.find(x=>x.id===open);
+  const nameBtn=r=>onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:<b>{r.name}</b>;
+  return(
+    <div className="staff-filter" style={{flexDirection:"column",alignItems:"stretch",gap:6}}>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <span style={{fontSize:12,fontWeight:800,color:"#475569"}}>📞 フォローが必要な方</span>
+        {groups.map(x=>{ const on=open===x.id, n=left(x.list,x.since); return(
+          <button key={x.id} type="button" onClick={()=>setOpen(on?null:x.id)} aria-expanded={on} className="staff-chip"
+            style={{background:on?x.color:"white",color:on?"white":x.color,borderColor:x.color,fontWeight:800}}>
+            {x.icon} {x.label}：{n}人{x.list.length>n?<span style={{fontWeight:600,opacity:.8}}>（連絡済み {x.list.length-n}人）</span>:""} {on?"▲":"▼"}
+          </button>); })}
+      </div>
+      {g&&(
+        <div style={{background:g.bg,border:`1.5px solid ${g.color}33`,borderRadius:10,padding:"8px 10px",maxHeight:260,overflowY:"auto"}}>
+          {g.list.length===0?<div style={{fontSize:12.5,color:"#64748b",padding:4}}>該当する方はいません</div>:
+          <table style={{borderCollapse:"collapse",width:"100%",fontSize:12.5}}>
+            <thead><tr style={{color:"#64748b",textAlign:"left"}}>
+              <th style={{padding:"3px 6px"}}>連絡</th><th style={{padding:"3px 6px"}}>患者様</th>
+              {g.id==="cancelled"?<><th style={{padding:"3px 6px"}}>キャンセルした予約</th><th style={{padding:"3px 6px"}}>理由</th></>:<><th style={{padding:"3px 6px"}}>最終来院</th><th style={{padding:"3px 6px"}}>経過</th></>}
+              <th style={{padding:"3px 6px"}}>担当</th><th style={{padding:"3px 6px"}}>来院回数</th><th style={{padding:"3px 6px"}}>電話</th>
+            </tr></thead>
+            <tbody>{g.list.map(r=>{ const d=doneOf(r,g.since(r)); return(
+              <tr key={r.key} style={{borderTop:"1px solid rgba(0,0,0,.06)",opacity:d?.55:1}}>
+                <td style={{padding:"4px 6px"}}><input type="checkbox" aria-label={`${r.name}に連絡した`} checked={!!d} onChange={()=>toggle(r,g.since(r))} style={{width:17,height:17,accentColor:"#059669"}}/>{d&&<span style={{fontSize:10.5,color:"#059669",marginLeft:4}}>{md(d.date)}{d.by?` ${d.by}`:""}</span>}</td>
+                <td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{nameBtn(r)}</td>
+                {g.id==="cancelled"
+                  ?<><td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{md(r.cancelDate)} {r.cancelTime}{r.viaLine&&<span style={{fontSize:10.5,color:"#06C755",fontWeight:800,marginLeft:4}}>LINE</span>}</td><td style={{padding:"4px 6px",color:"#64748b"}}>{r.cancelReason||"—"}</td></>
+                  :<><td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{md(r.lastVisit)}</td><td style={{padding:"4px 6px",fontWeight:800,color:g.color}}>{r.days}日</td></>}
+                <td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{staffName(r.staffId)||"—"}</td>
+                <td style={{padding:"4px 6px"}}>{r.visits?`${r.visits}回`:"—"}</td>
+                <td style={{padding:"4px 6px",whiteSpace:"nowrap"}}>{r.phone?<a href={`tel:${String(r.phone).replace(/[^\d]/g,"")}`} style={{color:"#1d4ed8"}}>{r.phone}</a>:"—"}</td>
+              </tr>); })}</tbody>
+          </table>}
+          <div style={{fontSize:11,color:"#64748b",marginTop:6}}>
+            {g.id==="cancelled"?"キャンセルした予約（30日前〜先）のあと、次の予約が無く、来院もしていない方です。":"最後の来院（会計）から20〜30日たち、次の予約が無い方です（1か月で離反になる前の方）。"}
+            名前を押すと患者様の来院履歴が開きます。連絡したらチェック（スタッフで共有。「離反の推移・最終来院チェック」と同じ記録）。
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ChurnAlertPanel({bookings,todayStr}){
   // 期間ごとの区分（日数の範囲）とデフォルトの文面
   const CHURN_BANDS=[
@@ -19118,6 +19190,8 @@ function Dashboard({user,onLogout}){
   const [refundPaymentId,setRefundPaymentId]=React.useState(null); // 「返金」ボタンから返金管理を開いたときの対象会計
   function openRefund(paymentId){ setRefundPaymentId(paymentId||null); setView("refund"); }
   // 名前から患者管理を開く（回数券・FPの登録名と予約の名前で空白の有無が違っても、同じ方として探す）
+  // カレンダーにはスタッフの選択欄が無いので、一覧で選んだスタッフはカレンダーに戻ったら外す（全員を表示）
+  React.useEffect(()=>{ if(view==="calendar"&&selStaff!=null) setSelStaff(null); },[view]);
   function openPatientByName(name){
     const norm=v=>String(v||"").replace(/[\s　]/g,"");
     const hit=(allBookings||[]).filter(b=>norm(b.patient_name)===norm(name)).sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];
@@ -20446,8 +20520,10 @@ function Dashboard({user,onLogout}){
             </div>
           )}
 
-          {/* スタッフフィルター（カレンダー・一覧のみ） */}
-          {(view==="calendar"||view==="list")&&(
+          {/* カレンダーの上：スタッフ選択欄のかわりに「フォローが必要な方」（キャンセル・次の予約なし／20〜30日来院なし） */}
+          {view==="calendar"&&<CalendarFollowBar payments={payments} bookings={bookings} todayStr={todayStr} storeId={selStoreId} firstStoreId={(stores[0]&&stores[0].id)||1} onOpenPatient={openPatientByName}/>}
+          {/* スタッフフィルター（一覧のみ） */}
+          {view==="list"&&(
             <div className="staff-filter">
               {isAdmin&&(<button onClick={()=>setSelStaff(null)} className="staff-chip" style={{background:!selStaff?"#1e3a5f":"white",color:!selStaff?"white":"#374151",borderColor:!selStaff?"#1e3a5f":"#e2e8f0",boxShadow:!selStaff?"0 2px 8px rgba(30,58,95,.35)":"0 1px 3px rgba(0,0,0,.08)"}}>全員</button>)}
               {storeStaff.map(s=>(<button key={s.id} onClick={()=>setSelStaff(s.id)} className="staff-chip" style={{background:selStaff===s.id?s.color:"white",color:selStaff===s.id?"white":"#374151",borderColor:selStaff===s.id?s.color:"#e2e8f0",boxShadow:selStaff===s.id?`0 2px 8px ${s.color}55`:"0 1px 3px rgba(0,0,0,.08)"}}>{s.name}</button>))}
