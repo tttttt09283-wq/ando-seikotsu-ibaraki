@@ -169,10 +169,10 @@ const CONFIG = {
       benefits: ['ext10', 'pelvis', 'posture'] },
     '小吉': { weight: 35, color: '#fffaf2', text: '#b8282e', title: '小吉が出ました！',
       karada: '<b>からだ運：じわじわ上昇。</b>冷えが大敵。お風呂で湯船につかって、腰とおなかを温めると運気アップ。',
-      benefits: ['pelvis', 'ext10', 'heat'] },
+      benefits: ['pelvis', 'ext10', 'ems'] },
     '吉':   { weight: 40, color: '#f8dcdc', text: '#b8282e', title: '吉が出ました！',
       karada: '<b>からだ運：安定。</b>寝る前の深呼吸3回で、首と背中がゆるみます。ぐっすり眠れる一年に。',
-      benefits: ['heat', 'posture', 'stretch'] },
+      benefits: ['ems', 'posture', 'stretch'] },
   },
   // ルーレットのマス（時計回り・上から）
   slices: ['中吉', '吉', '小吉', '中吉', '吉', '小吉', '大吉', '吉'],
@@ -181,7 +181,7 @@ const CONFIG = {
     ext10:   { name: '施術時間 10分延長',  desc: '料金そのままで、施術を10分長くします。', icon: 'clock' },
     pelvis:  { name: '骨盤チェック 無料',  desc: '骨盤のゆがみをくわしく確かめます。', icon: 'pelvis' },
     posture: { name: '姿勢分析 無料',      desc: '写真で姿勢をはかり、結果をお渡しします。', icon: 'posture' },
-    heat:    { name: '温熱ケア 無料',      desc: 'じんわり温めて、筋肉をゆるめます。', icon: 'heat' },
+    ems:     { name: 'EMS 無料',           desc: '電気の刺激で、筋肉をしっかり動かします。', icon: 'ems' },
     stretch: { name: 'セルフケア指導',     desc: 'ご自宅でできるストレッチをお伝えします。', icon: 'stretch' },
   },
 };
@@ -193,7 +193,7 @@ const ICONS = {
   clock: '<svg width="36" height="36" viewBox="0 0 36 36"><circle cx="17" cy="19" r="13" fill="none" stroke="#2f6b4f" stroke-width="2.5"/><path d="M17 11v8l6 4" stroke="#b8282e" stroke-width="2.5" fill="none" stroke-linecap="round"/><text x="34" y="9" font-size="8" fill="#b8282e" text-anchor="end" font-weight="700">+10</text></svg>',
   pelvis: '<svg width="38" height="34" viewBox="0 0 38 34"><path d="M19 3v12" stroke="#3a2a22" stroke-width="3" stroke-linecap="round"/><path d="M5 15c4 0 7 4 14 4s10-4 14-4c0 8-6 14-14 14S5 23 5 15z" fill="none" stroke="#b8282e" stroke-width="2.5"/><path d="M2 18h34" stroke="#c9a24a" stroke-dasharray="3 2"/></svg>',
   posture: '<svg width="34" height="38" viewBox="0 0 34 38"><circle cx="17" cy="7" r="4" fill="#2f6b4f"/><path d="M17 12v13M10 17h14M17 25l-5 10M17 25l5 10" stroke="#2f6b4f" stroke-width="2.5" stroke-linecap="round"/><path d="M4 2v34M30 2v34" stroke="#b8282e" stroke-dasharray="2 3"/></svg>',
-  heat: '<svg width="40" height="34" viewBox="0 0 40 34"><path d="M13 4c-3 4 3 6 0 10M20 4c-3 4 3 6 0 10M27 4c-3 4 3 6 0 10" stroke="#c9a24a" stroke-width="2" fill="none" stroke-linecap="round"/><rect x="5" y="19" width="30" height="10" rx="3" fill="#b8282e"/><rect x="5" y="22" width="30" height="2" fill="#fff" opacity=".7"/></svg>',
+  ems: '<svg width="40" height="34" viewBox="0 0 40 34"><rect x="4" y="12" width="13" height="18" rx="4" fill="#2f6b4f"/><rect x="23" y="12" width="13" height="18" rx="4" fill="#2f6b4f"/><path d="M10 12V7h20v5" stroke="#3a2a22" stroke-width="2" fill="none"/><path d="M22 1l-6 9h5l-3 7 7-10h-5z" fill="#c9a24a" stroke="#b8282e" stroke-width="1"/></svg>',
   stretch: '<svg width="38" height="36" viewBox="0 0 38 36"><circle cx="19" cy="6" r="4" fill="#b8282e"/><path d="M19 11v12M19 14L7 6M19 14l12-8M19 23l-7 10M19 23l7 10" stroke="#b8282e" stroke-width="2.5" stroke-linecap="round"/></svg>',
 };
 
@@ -234,7 +234,7 @@ function pt(deg, r){ const a = (deg - 90) * Math.PI / 180; return [r * Math.cos(
 })();
 
 /* ---- 状態の保存（この端末に1回分） ---- */
-function load(){ try { return JSON.parse(localStorage.getItem(CONFIG.storageKey)) || null; } catch { return null; } }
+function load(){ try { const st = JSON.parse(localStorage.getItem(CONFIG.storageKey)) || null; if (st && st.benefit === 'heat') st.benefit = 'ems'; return st; } catch { return null; } }
 function save(st){ try { localStorage.setItem(CONFIG.storageKey, JSON.stringify(st)); } catch {} }
 
 function pickFortune(){
