@@ -35,7 +35,9 @@ create or replace function public.system_requests_guard() returns trigger langua
 declare admin boolean;
 begin
   new.updated_at := now();
-  if auth.role() = 'service_role' or current_user in ('postgres','supabase_admin') then return new; end if;
+  -- サーバー（service_role）と、ログインなしの直接操作（AI の自動実行が使うデータベース接続）は通す
+  -- （security definer の中では current_user が持ち主になるので、current_user では判定しない）
+  if auth.role() = 'service_role' or auth.uid() is null then return new; end if;
   select exists(select 1 from public.clinic_staff where auth_uid = auth.uid() and role in ('admin','manager')) into admin;
   if new.status is distinct from old.status and new.status in ('承認','見送り') and not coalesce(admin,false) then
     raise exception '承認・見送りは管理者だけができます';
