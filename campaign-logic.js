@@ -20,7 +20,7 @@
   // 企画ごとの特典。weight＝3つの候補に入りやすさ（大きいほど出やすい）
   const CAMPAIGNS={
     xmas2026:{
-      id:"xmas2026", name:"2026 クリスマスプレゼント", path:"/christmas", expire:"2027年1月31日", offerCount:3,
+      id:"xmas2026", name:"2026 クリスマスプレゼント", label:"クリスマスプレゼント", path:"/christmas", expire:"2027年1月31日", offerCount:3,
       gifts:[
         {key:"ext10",   name:"施術時間 10分延長",    desc:"料金そのままで、施術を10分長くします。",            weight:20, icon:"clock"},
         {key:"off10",   name:"自費メニュー 10%オフ", desc:"自費のメニューが10%オフになります。",              weight:20, icon:"pct"},
@@ -28,6 +28,18 @@
         {key:"beauty",  name:"美容メニュー 無料",    desc:"美容メニューを無料で体験できます。",                weight:10, icon:"beauty"},
         {key:"skeletal",name:"骨格矯正 1回お試し",   desc:"骨格のゆがみを整える施術を1回お試しできます。",      weight:15, icon:"spine"},
         {key:"stretch", name:"ストレッチ 1回お試し", desc:"からだをしっかり伸ばすストレッチを1回お試しできます。", weight:15, icon:"stretch"},
+      ],
+    },
+    // お正月の運だめし：ルーレットの運勢ごとに、決まった3つの特典から1つ選ぶ（運勢と特典の組み合わせは omikuji.html）
+    newyear2027:{
+      id:"newyear2027", name:"2027 お正月 運だめし", label:"お正月の運だめし", path:"/omikuji", expire:"2027年2月28日", offerCount:3,
+      gifts:[
+        {key:"half",    name:"施術1回 半額",      desc:"次回の施術料金が半額になります。",           icon:"ticket"},
+        {key:"ext10",   name:"施術時間 10分延長", desc:"料金そのままで、施術を10分長くします。",       icon:"clock"},
+        {key:"pelvis",  name:"骨盤チェック 無料", desc:"骨盤のゆがみをくわしく確かめます。",          icon:"pelvis"},
+        {key:"posture", name:"姿勢分析 無料",     desc:"写真で姿勢をはかり、結果をお渡しします。",    icon:"posture"},
+        {key:"ems",     name:"EMS 無料",          desc:"電気の刺激で、筋肉をしっかり動かします。",     icon:"ems"},
+        {key:"stretch", name:"セルフケア指導",    desc:"ご自宅でできるストレッチをお伝えします。",    icon:"stretch"},
       ],
     },
   };
@@ -50,8 +62,8 @@
     return (head||"XM")+c.slice(0,2)+"-"+c.slice(2);
   }
 
-  function lineMessage(clinic,gift,code){
-    return `あんど整骨院 ${clinic.name}さん、こんにちは。\nクリスマスプレゼントで「${gift.name}」が当たりました！（コード：${code}）\nこの特典を使って予約をお願いします。`;
+  function lineMessage(clinic,gift,code,label){
+    return `あんど整骨院 ${clinic.name}さん、こんにちは。\n${label||"クリスマスプレゼント"}で「${gift.name}」が当たりました！（コード：${code}）\nこの特典を使って予約をお願いします。`;
   }
   // 文章入りでトークを開くURL（ベーシックIDがあるときだけ）。無ければ null
   function lineSendUrl(clinic,message){
