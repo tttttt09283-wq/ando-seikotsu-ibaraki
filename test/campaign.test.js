@@ -84,3 +84,16 @@ test("集計：記録が無くても壊れない", () => {
   assert.equal(s.total.opened, 0); assert.equal(s.total.chooseRate, null);
   assert.equal(s.gifts.every((g) => g.pickRate === null), true);
 });
+
+test("お正月の運だめし：特典6種、LINEの文章に企画名が入る", () => {
+  const N = L.CAMPAIGNS.newyear2027;
+  assert.equal(N.gifts.length, 6);
+  assert.equal(new Set(N.gifts.map((g) => g.key)).size, 6);
+  const msg = L.lineMessage(L.clinicByCode("katano"), L.giftOf("newyear2027", "ems"), "KTAB-CDEF", N.label);
+  assert.match(msg, /交野院さん/); assert.match(msg, /お正月の運だめしで「EMS 無料」/);
+  // 企画名を渡さないときはクリスマス（既存の呼び方）
+  assert.match(L.lineMessage(L.clinicByCode("katano"), { name: "x" }, "KTAB-CDEF"), /クリスマスプレゼントで/);
+  // 運だめしの運勢ごとの特典キーは、すべて newyear2027 にある（omikuji.html の設定と合わせる）
+  const html = readFileSync(new URL("../omikuji.html", import.meta.url), "utf8");
+  for (const m of html.matchAll(/benefits: \[([^\]]+)\]/g)) for (const k of m[1].match(/'([a-z0-9_]+)'/g).map((x) => x.slice(1, -1))) assert.ok(L.giftOf("newyear2027", k), k);
+});
