@@ -254,7 +254,7 @@ const BOOKING_JIFEE_MENU_PRICE={
   "アジャスト・超音波 5回券":4400,"アジャスト・超音波 11回券":8800,"アジャスト・超音波 23回券":17600,
   "鍼治療・ハイボルテージ 5回券":6000,"鍼治療・ハイボルテージ 11回券":12000,"鍼治療・ハイボルテージ 23回券":24000,
   "姿勢矯正・骨盤矯正・ストレッチ・鍼治療 8回券":26400,"姿勢矯正・骨盤矯正・ストレッチ・鍼治療 16回券":50400,"姿勢矯正・骨盤矯正・ストレッチ・鍼治療 24回券":72000,
-  "SIXPAD 体験":1000,"SIXPAD":3600,"SIXPAD 8回券":28200,"SIXPAD 16回券":54600,"SIXPAD 24回券":79200,"SIXPAD 32回券":80000,
+  "SIXPAD 体験":1000,"SIXPAD":3600,"SIXPAD 8回券":26400,"SIXPAD 16回券":50400,"SIXPAD 24回券":72000,"SIXPAD 32回券":80000,
   "フリーパス 1ヶ月":13200,"フリーパス 3ヶ月":38000,"フリーパス 6ヶ月":72600,"フリーパス 12ヶ月":132000,
 };
 
@@ -287,9 +287,9 @@ const JIFEE_CATEGORIES=[
       {label:"姿勢矯正等 16回券",amount:50400},
       {label:"姿勢矯正等 24回券",amount:72000},
       // SIXPAD（管理画面の予約メニューと同じ金額）
-      {label:"SIXPAD 8回券",amount:28200},
-      {label:"SIXPAD 16回券",amount:54600},
-      {label:"SIXPAD 24回券",amount:79200},
+      {label:"SIXPAD 8回券",amount:26400},
+      {label:"SIXPAD 16回券",amount:50400},
+      {label:"SIXPAD 24回券",amount:72000},
       {label:"SIXPAD 32回券",amount:80000},
     ]
   },
@@ -537,7 +537,36 @@ function getVisitTierForType(type,visit){
   if(type==="鍼灸のみ"||type==="鍼灸併用") return visit===1?"初診":"2回目以降";
   return getInsMenuByVisit(visit);
 }
+// ===== 鍼灸保険の償還払い =====
+// 患者様が窓口で全額を払い、あとでご自身で保険者に請求する方法（院からは保険請求しない）
+// 料金・色は管理画面の各種設定「鍼灸保険の償還払い」（app_settings acu_reimburse）。患者様の印は patient_marks.acu_reimburse
+let ACU_REIMBURSE={color:"#0891b2",fees:{}};
+async function loadAcuReimburse(){
+  try{
+    const rows=await sbGet("app_settings","?key=eq.acu_reimburse&select=value");
+    const v=Array.isArray(rows)&&rows[0]?JSON.parse(rows[0].value||"{}"):{};
+    ACU_REIMBURSE={color:/^#[0-9a-fA-F]{6}$/.test(v.color||"")?v.color:"#0891b2",fees:v.fees||{}};
+  }catch(e){}
+  try{
+    const key=String(booking&&booking.patient_name||"").replace(/[\s　]/g,"");
+    const m=key?await sbGet("patient_marks",`?patient_key=eq.${encodeURIComponent(key)}&select=acu_reimburse`):null;
+    state.acuReimbursePatient=!!(Array.isArray(m)&&m[0]&&m[0].acu_reimburse);
+    if(state.acuReimburse==null) state.acuReimburse=state.acuReimbursePatient;
+  }catch(e){}
+}
+function acuReimburseFee(type,tier){
+  const n=parseInt(((ACU_REIMBURSE.fees||{})[type]||{})[tier],10);
+  return Number.isFinite(n)&&n>=0?n:null;
+}
+function toggleAcuReimburse(on){
+  state.acuReimburse=!!on;
+  // いま選んでいる段階で、金額を入れ直す
+  if(state.insuranceType===INS_COMBINED){ if(state.insuranceTier||state.acuTier){ state.insuranceAmount=combinedInsuranceAmount(); state.acuAmount=null; } }
+  else if(state.insuranceTier&&(state.insuranceType==="鍼灸のみ"||state.insuranceType==="鍼灸併用")) state.insuranceAmount=getInsuranceAmountFor(state.insuranceType,state.insuranceRate,state.insuranceTier);
+  render();
+}
 function getInsuranceAmountFor(type,rate,tier){
+  if(state.acuReimburse&&(type==="鍼灸のみ"||type==="鍼灸併用")){ const fee=acuReimburseFee(type,tier); if(fee!=null) return fee; }
   const table=INSURANCE_AMOUNT_TABLE[type];
   return (table&&table[rate]&&table[rate][tier])||0;
 }
@@ -1501,6 +1530,7 @@ async function loadExistingPayments(bookingId){
 // 会計データから画面の状態を復元する（レシートは確定時と同じ内容で出る）
 function restorePaidState(pay){
   state.insuranceAmount=parseInt(pay.insurance_amount)||0;
+  state.acuReimburse=!!pay.acu_reimburse;
   // 保険診療＋鍼灸併用は、保存した鍼灸の金額で分ける
   state.acuAmount=(pay.insurance_type===INS_COMBINED&&pay.acu_insurance_amount!=null)?Number(pay.acu_insurance_amount)||0:null;
   if(Array.isArray(pay.jifee_items)&&pay.jifee_items.length>0){
@@ -1710,7 +1740,7 @@ function paySnapshot(p){
   return {insurance_amount:p.insurance_amount||0,jifee_amount:p.jifee_amount||0,total_amount:p.total_amount||0,
     payment_method:p.payment_method||"",
     jifee_items:(p.jifee_items||[]).map(i=>({label:i.label,amount:parseInt(i.amount)||0,staff_id:i.staff_id||p.staff_id||booking.staff_id||null})),
-    insurance_type:p.insurance_type||null,memo:p.memo||null,
+    insurance_type:p.insurance_type||null,acu_reimburse:!!p.acu_reimburse,memo:p.memo||null,
     ...(paymentSplitSupported&&p.insurance_type===INS_COMBINED?{ju_insurance_amount:Number(p.ju_insurance_amount)||0,acu_insurance_amount:Number(p.acu_insurance_amount)||0}:{}),
     insurance_staff_id:(parseInt(p.insurance_amount)||0)>0?(p.insurance_staff_id||p.staff_id||booking.staff_id||null):null,
     ...(acuStaffSupported?{acu_insurance_staff_id:(Number(p.acu_insurance_amount)||0)>0?(p.acu_insurance_staff_id||p.insurance_staff_id||p.staff_id||booking.staff_id||null):null}:{})};
@@ -1728,6 +1758,7 @@ async function saveFix(){
     payment_method:state.payments.map(p=>`${p.method}:${fmt(p.amount)}`).join("・"),
     jifee_items:jifeeItemsForSave(),
     insurance_type:state.insuranceType||null,
+    acu_reimburse:!!(state.acuReimburse&&insuranceHasAcu()),
     memo:state.jifeeItems.map(i=>i.label).join("・")||null,
     ...(paymentSplitSupported&&state.insuranceType===INS_COMBINED?{ju_insurance_amount:insuranceSplitForSave().ju,acu_insurance_amount:insuranceSplitForSave().acu}:{}),
     insurance_staff_id:insuranceStaffForSave(),
@@ -1795,6 +1826,7 @@ async function save(){
     const result=await sbPost("payments",{
       booking_id:booking.id,treatment_id:treatment?treatment.id:null,patient_name:booking.patient_name,
       payment_date:booking.date,insurance_amount:parseInt(state.insuranceAmount)||0,jifee_amount:jifeeTotal,
+      acu_reimburse:!!(state.acuReimburse&&insuranceHasAcu()), // 鍼灸保険の償還払い（保険請求の見込みに数えない）
       total_amount:total,payment_method:methodStr,staff_id:booking.staff_id,
       memo:state.jifeeItems.map(i=>i.label).join("・")||null,
       // 日計表（巻き爪・自賠の件数／売上）を自動集計するため、項目ごとの金額も保存しておく（担当も項目ごとに）
@@ -2014,6 +2046,13 @@ function render(){
               <div class="ins-tab-row">
                 ${[{value:"手技療法",label:"保険診療"},{value:"鍼灸併用",label:"鍼灸併用"},{value:"鍼灸のみ",label:"鍼灸のみ"}].map(t=>`<button class="ins-tab-btn${selectedInsuranceParts().includes(t.value)?" sel":""}" onclick="selectInsuranceType('${t.value}')">${t.label}</button>`).join("")}
               </div>
+              ${insuranceHasAcu()?(()=>{ const c=ACU_REIMBURSE.color, on=!!state.acuReimburse; const t=state.insuranceType===INS_COMBINED?"鍼灸併用":state.insuranceType; const f1=acuReimburseFee(t,"初診"), f2=acuReimburseFee(t,"2回目以降"); return `
+                <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:8px 10px;border-radius:10px;border:2px solid ${on?c:"#e2e8f0"};background:${on?c+"14":"white"};cursor:pointer;">
+                  <input type="checkbox" ${on?"checked":""} onchange="toggleAcuReimburse(this.checked)" style="width:18px;height:18px;accent-color:${c};" aria-label="鍼灸保険の償還払い"/>
+                  <span style="font-weight:800;font-size:13px;color:${on?c:"#334155"};">💴 鍼灸保険を償還払いで受ける（窓口で全額）</span>
+                  ${state.acuReimbursePatient?`<span style="background:${c};color:white;border-radius:4px;padding:0 6px;font-size:11px;font-weight:900;">償還の方</span>`:""}
+                </label>
+                ${on?`<div style="font-size:11.5px;color:#475569;margin:-4px 0 10px;line-height:1.6;">${f1==null&&f2==null?`<b style="color:#b91c1c;">⚠ 償還払いの料金が未設定です。</b>管理画面の「各種設定」→「鍼灸保険の償還払い」で入れてください（それまでは下の金額を手で入れてください）`:`${t}の償還払い：初診 ${f1!=null?fmt(f1):"未設定"}／2回目以降 ${f2!=null?fmt(f2):"未設定"}（保険の割合に関係なく同じ金額。院からは保険請求しません）`}</div>`:""}`; })():""}
               ${state.insuranceType?`
                 <div class="ins-rate-row">
                   ${["3割","2割","1割","医療助成"].map(r=>`<button class="ins-rate-pill${state.insuranceRate===r?" sel":""}" onclick="selectInsuranceRate('${r}')">${r}</button>`).join("")}
@@ -2180,6 +2219,7 @@ async function init(){
     }
     treatment=treatments[0]||null;
     await applyGoodsSettings(); // 物販ボタン（予約の院の商品）
+    await loadAcuReimburse();   // 鍼灸保険の償還払い（料金・この方が償還払いか）
     const samePatient=await sbGet("bookings",`?patient_name=eq.${encodeURIComponent(booking.patient_name)}&order=date.asc`);
     visitCount=Array.isArray(samePatient)?samePatient.length:1;
     detectPaymentSplitColumns();
@@ -2222,7 +2262,11 @@ async function init(){
       let autoInsurance=0;
       bookingMenus.forEach(name=>{
         if(BOOKING_INSURANCE_MENU_PRICE[name]!==undefined){
-          autoInsurance+=BOOKING_INSURANCE_MENU_PRICE[name];
+          // 償還払いの方の鍼灸の予約は、設定の償還払いの料金にする（鍼灸保険の区分も選んでおく）
+          const am=String(name).match(/^(鍼灸のみ|鍼灸併用)\s+(\S+)\s+(初診|2回目以降)$/);
+          const fee=am&&state.acuReimbursePatient?acuReimburseFee(am[1],am[3]):null;
+          if(fee!=null){ autoInsurance+=fee; state.insuranceType=am[1]; state.insuranceRate=am[2]; state.insuranceTier=am[3]; state.acuReimburse=true; }
+          else autoInsurance+=BOOKING_INSURANCE_MENU_PRICE[name];
         }else if(BOOKING_JIFEE_MENU_PRICE[name]!==undefined){
           state.jifeeItems.push({label:name,amount:BOOKING_JIFEE_MENU_PRICE[name]});
         }
