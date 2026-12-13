@@ -151,6 +151,8 @@ $$;
 revoke all on function public.record_campaign_draw(jsonb) from public;
 revoke all on function public.record_campaign_action(jsonb) from public;
 revoke all on function public.redeem_campaign_code(text, boolean) from public;
+-- Supabase は新しい関数を anon にも既定で許可するので、明示的に外す（関数の中でもスタッフ以外は止めている）
+revoke execute on function public.redeem_campaign_code(text, boolean) from anon;
 grant execute on function public.record_campaign_draw(jsonb) to anon, authenticated;
 grant execute on function public.record_campaign_action(jsonb) to anon, authenticated;
 grant execute on function public.redeem_campaign_code(text, boolean) to authenticated;
