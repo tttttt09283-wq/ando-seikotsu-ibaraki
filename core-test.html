@@ -624,7 +624,9 @@ function StaffSettings({staff,reload,toast}){
   </div></form>;
 }
 
-// ===================== イベント企画（クリスマスプレゼントなど） =====================
+// ===================== イベント集計（クリスマスプレゼントなど） =====================
+// Supabase は1回に1000件までしか返さないので、id順に1000件ずつ読む
+async function apiAll(path){ const out=[]; for(let off=0;;off+=1000){ const r=await api(`${path}&order=id.asc&limit=1000&offset=${off}`)||[]; out.push(...r); if(r.length<1000) return out; } }
 // 患者様のページで袋をあけた・特典を選んだ・LINEを押した・来院で使った、を院ごと・特典ごとに数える。
 // 数字は全院分を表示（今選んでいる院の行を強調）。個人情報は入っていない。
 const CL_=window.CampaignLogic;
@@ -639,10 +641,10 @@ function CampaignPanel({toast}){
   const loadCampaigns=useCallback(async()=>{ try{
     const cs=await api("campaigns?order=start_date.desc.nullslast,created_at.desc")||[]; setCampaigns(cs);
     setCid(c=>c&&cs.some(x=>x.id===c)?c:(cs[0]&&cs[0].id)||null);
-    const all=await api("campaign_draws?select=campaign_id&limit=50000")||[]; const n={}; all.forEach(r=>n[r.campaign_id]=(n[r.campaign_id]||0)+1); setCounts(n);
+    const all=await apiAll("campaign_draws?select=id,campaign_id"); const n={}; all.forEach(r=>n[r.campaign_id]=(n[r.campaign_id]||0)+1); setCounts(n);
   }catch(e){ setCampaigns([]); toast("❌ "+e.message); } },[toast]);
   const loadRows=useCallback(async()=>{ if(!cid) return; setRows(null); try{
-    setRows(await api(`campaign_draws?campaign_id=eq.${enc(cid)}&select=clinic,offered,chosen,created_at,line_at,booking_at,redeemed_at&order=id&limit=50000`)||[]);
+    setRows(await apiAll(`campaign_draws?campaign_id=eq.${enc(cid)}&select=id,clinic,offered,chosen,created_at,line_at,booking_at,redeemed_at`));
   }catch(e){ setRows([]); toast("❌ "+e.message); } },[cid,toast]);
   useEffect(()=>{ loadCampaigns(); },[loadCampaigns]);
   useEffect(()=>{ loadRows(); },[loadRows]);
@@ -767,7 +769,7 @@ function App(){
     {auth==="ok"&&!clinic&&<ClinicChooser onChoose={choose}/>}
     {auth==="ok"&&clinic&&<React.Fragment key={clinic}>
       <div className="tabs no-print">
-        {[["measure","📝 測定する"],["manage","📊 記録一覧・管理"],["events","📅 イベント・設定"],["campaign","🎁 イベント企画"]].map(([k,l])=><button key={k} className={"tab"+(tab===k?" on":"")} onClick={()=>setTab(k)}>{l}</button>)}
+        {[["measure","📝 測定する"],["manage","📊 記録一覧・管理"],["events","📅 イベント・設定"],["campaign","🎁 イベント集計"]].map(([k,l])=><button key={k} className={"tab"+(tab===k?" on":"")} onClick={()=>setTab(k)}>{l}</button>)}
       </div>
       <div className="container"><div className="panel">
         {tab==="measure"&&<Measure events={events} staff={staff} toast={toast}/>}

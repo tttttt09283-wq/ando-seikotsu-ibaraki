@@ -15,6 +15,7 @@
 <script src="/sales-report-logic.js"></script>
 <script src="/inventory-logic.js"></script>
 <script src="/churn-logic.js"></script>
+<script src="/campaign-logic.js"></script>
 <script src="/sales-simulator-logic.js"></script>
 <script src="/attendance-logic.js"></script>
 <script src="/shift-logic.js"></script>
@@ -14083,6 +14084,134 @@ function AcuPatientsPanel({payments,bookings,patientMarks,onMarkSaved,user,today
   );
 }
 
+// ===== イベント集計（クリスマスプレゼントなどの患者様向け企画） =====
+// 患者様のページ（/christmas/院コード）で袋をあけた・特典を選んだ・LINEを押した・来院で使った、を7院・特典ごとに数える。
+// 記録（campaign_draws）に個人情報は入っていない。読めるのはログイン中のスタッフだけ（RLS）。院・特典の設定は campaign-logic.js。
+function EventStatsPanel(){
+  const CL=window.CampaignLogic;
+  const [campaigns,setCampaigns]=React.useState(null);
+  const [counts,setCounts]=React.useState({});
+  const [cid,setCid]=React.useState(null);
+  const [rows,setRows]=React.useState(null);
+  const [err,setErr]=React.useState("");
+  const [code,setCode]=React.useState(""); const [msg,setMsg]=React.useState(null);
+  const [form,setForm]=React.useState({id:"",name:"",start_date:"",end_date:"",notes:""});
+  const asList=r=>{ if(Array.isArray(r)) return r; throw new Error((r&&(r.message||r.hint))||"読み込めませんでした"); };
+  const loadCampaigns=async()=>{ try{
+    const cs=asList(await sb.select("campaigns","?order=start_date.desc.nullslast,created_at.desc&limit=200"));
+    setCampaigns(cs); setCid(c=>c&&cs.some(x=>x.id===c)?c:(cs[0]&&cs[0].id)||null);
+    const all=asList(await sb.select("campaign_draws","?select=id,campaign_id")); const n={}; all.forEach(r=>n[r.campaign_id]=(n[r.campaign_id]||0)+1); setCounts(n);
+  }catch(e){ setCampaigns([]); setErr(e.message); } };
+  const loadRows=async()=>{ if(!cid) return; setRows(null); try{
+    setRows(asList(await sb.select("campaign_draws",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,clinic,offered,chosen,created_at,line_at,booking_at,redeemed_at&order=id.asc`)));
+  }catch(e){ setRows([]); setErr(e.message); } };
+  React.useEffect(()=>{ loadCampaigns(); },[]);
+  React.useEffect(()=>{ loadRows(); },[cid]);
+  const sum=React.useMemo(()=>rows?CL.summarize(rows,cid):null,[rows,cid]);
+  const fmtPct=v=>v==null?"—":Math.round(v*100)+"%";
+  const fmtD=s=>{ if(!s) return ""; const [y,m,d]=String(s).slice(0,10).split("-"); return `${y}年${Number(m)}月${Number(d)}日`; };
+  const redeem=async undo=>{ const c=code.trim(); if(!c) return; try{
+    const r=await sb.query("rpc/redeem_campaign_code","POST",{p_code:c,p_undo:!!undo});
+    if(!r||r.ok===undefined) throw new Error((r&&r.message)||"記録できませんでした");
+    const cl=r.clinic?(CL.clinicByCode(r.clinic)||{name:r.clinic}).name:""; const g=r.chosen?(CL.giftOf(r.campaign,r.chosen)||{name:r.chosen}).name:"";
+    if(r.ok){ setMsg({ok:true,text:undo?`取り消しました（${cl}・${g}）`:`✅ 使用済みにしました：${cl}・${g}`}); if(!undo) setCode(""); loadRows(); }
+    else setMsg({ok:false,already:r.reason==="already",text:r.reason==="not_found"?"このコードは見つかりません。打ち間違いがないか確かめてください。":r.reason==="already"?`すでに使用済みです（${cl}・${g}・${fmtD(r.redeemed_at)}）`:"特典がまだ選ばれていないコードです。"});
+  }catch(e){ setMsg({ok:false,text:e.message}); } };
+  const addCampaign=async e=>{ e.preventDefault(); try{
+    const r=await sb.insert("campaigns",{id:form.id.trim().toLowerCase(),name:form.name.trim(),start_date:form.start_date||null,end_date:form.end_date||null,notes:form.notes.trim()||null});
+    asList(r); setForm({id:"",name:"",start_date:"",end_date:"",notes:""}); loadCampaigns();
+  }catch(e2){ alert("追加できませんでした："+e2.message); } };
+
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const h={fontSize:13,fontWeight:800,color:"#1e3a5f",marginBottom:10};
+  const inp={width:"100%",padding:"8px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:14,fontFamily:"inherit",boxSizing:"border-box"};
+  const btn=(bg,fg)=>({padding:"8px 14px",borderRadius:8,border:"none",background:bg,color:fg||"white",fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit"});
+  const big=(label,value,sub)=>(<div key={label} style={{flex:"1 1 120px",background:"#f8fafc",borderRadius:10,padding:"10px 12px",minWidth:0}}>
+    <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{label}</div><div style={{fontSize:24,fontWeight:900,color:"#1e293b",marginTop:2}}>{value}</div>
+    {sub&&<div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>{sub}</div>}</div>);
+  const th={padding:"6px 8px",textAlign:"right",whiteSpace:"nowrap",background:"#f1f5f9",color:"#475569",fontSize:12};
+  const td={padding:"6px 8px",textAlign:"right",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const cur=(campaigns||[]).find(c=>c.id===cid);
+  const T=sum&&sum.total; const maxDay=sum?Math.max(1,...sum.days.map(d=>d.count)):1;
+  return(
+    <div style={{maxWidth:900,margin:"0 auto"}}>
+      <div style={card}>
+        <div style={{fontWeight:800,fontSize:16,color:"#1e3a5f"}}>🎁 イベント集計</div>
+        <div style={{fontSize:12,color:"#64748b",marginTop:4,lineHeight:1.6}}>クリスマスプレゼントなど、患者様向けの企画の参加を7院・特典ごとに数えます。記録しているのは院・特典・押したボタン・来院で使ったかだけで、お名前や電話番号は記録していません。</div>
+        {err&&<div style={{color:"#dc2626",fontWeight:700,fontSize:13,marginTop:8}}>読み込めませんでした：{err}</div>}
+      </div>
+
+      <div style={card}>
+        <div style={h}>🎫 受付：特典の確認コード</div>
+        <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>患者様の画面に出ている確認コード（例：KRAB-CDEF）を入れて「使用済みにする」を押すと、来院につながった数に入ります。</div>
+        <div style={{display:"flex",gap:8}}>
+          <input value={code} onChange={e=>{ setCode(e.target.value.toUpperCase()); setMsg(null); }} placeholder="確認コード" autoCapitalize="characters" style={{...inp,fontFamily:"monospace",letterSpacing:".1em"}}/>
+          <button type="button" onClick={()=>redeem(false)} disabled={!code.trim()} style={{...btn("#059669"),whiteSpace:"nowrap",opacity:code.trim()?1:.5}}>使用済みにする</button>
+        </div>
+        {msg&&<div style={{marginTop:8,fontWeight:700,fontSize:13,color:msg.ok?"#047857":"#b91c1c"}}>{msg.text}</div>}
+        {msg&&msg.already&&<button type="button" onClick={()=>redeem(true)} style={{...btn("white","#374151"),border:"1.5px solid #e2e8f0",marginTop:6,fontSize:12}}>使用済みを取り消す</button>}
+      </div>
+
+      <div style={card}>
+        <div style={h}>実施した企画　<span style={{background:"#eef2ff",color:"#1e3a5f",borderRadius:10,padding:"1px 8px",fontSize:12}}>{campaigns?campaigns.length:"…"}件</span></div>
+        {campaigns===null?<div style={{color:"#94a3b8"}}>読み込み中…</div>:campaigns.length===0?<div style={{color:"#94a3b8",fontSize:13}}>まだ企画がありません</div>:
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{campaigns.map(c=>{ const on=c.id===cid; return <button key={c.id} type="button" onClick={()=>setCid(c.id)} style={{padding:"6px 12px",borderRadius:16,fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(on?"#1e3a5f":"#e2e8f0"),background:on?"#1e3a5f":"white",color:on?"white":"#475569"}}>{c.name}（{counts[c.id]||0}人）</button>; })}</div>}
+        {cur&&<div style={{fontSize:12,color:"#64748b",marginTop:8}}>{cur.start_date?fmtD(cur.start_date):"開始日未定"} 〜 {cur.end_date?fmtD(cur.end_date):"終了日未定"}{cur.page_path?`・ページ ${cur.page_path}`:""}{cur.notes?`・${cur.notes}`:""}</div>}
+      </div>
+
+      {cur&&!sum&&<div style={{...card,textAlign:"center",color:"#94a3b8"}}>読み込み中…</div>}
+      {sum&&<>
+        <div style={card}>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            {big("袋をあけた",T.opened)}{big("特典を決めた",T.chosen,"あけた人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}
+          </div>
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:6}}>分母が0のときは「—」と表示します。</div>
+        </div>
+
+        <div style={card}>
+          <div style={h}>🏥 院ごと</div>
+          <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
+            <thead><tr><th style={{...th,textAlign:"left"}}>院</th><th style={th}>あけた</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>予約ページ</th><th style={th}>来院で使った</th><th style={th}>使用率</th></tr></thead>
+            <tbody>{sum.clinics.map(c=><tr key={c.code}><td style={{...td,textAlign:"left",fontWeight:700}}>{c.name}</td><td style={td}>{c.opened}</td><td style={td}>{c.chosen}</td><td style={td}>{c.line}</td><td style={td}>{c.booking}</td><td style={td}>{c.redeemed}</td><td style={td}>{fmtPct(c.redeemRate)}</td></tr>)}
+              <tr><td style={{...td,textAlign:"left",fontWeight:900}}>合計</td><td style={{...td,fontWeight:900}}>{T.opened}</td><td style={{...td,fontWeight:900}}>{T.chosen}</td><td style={{...td,fontWeight:900}}>{T.line}</td><td style={{...td,fontWeight:900}}>{T.booking}</td><td style={{...td,fontWeight:900}}>{T.redeemed}</td><td style={{...td,fontWeight:900}}>{fmtPct(T.redeemRate)}</td></tr></tbody>
+          </table></div>
+        </div>
+
+        <div style={card}>
+          <div style={h}>✨ 特典ごと（どれが求められているか）</div>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>「選ばれた割合」＝3つの候補に出たうち、選ばれた割合。高いほど患者様のニーズが強い特典です。</div>
+          {sum.gifts.map(g=><div key={g.key} style={{marginBottom:10}}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:13.5,fontWeight:700,color:"#1e293b"}}><span>{g.name}</span><span>{fmtPct(g.pickRate)}</span></div>
+            <div style={{height:8,background:"#f1f5f9",borderRadius:99,marginTop:4,overflow:"hidden"}}><div style={{height:"100%",width:Math.round((g.pickRate||0)*100)+"%",background:"#d62f35",borderRadius:99}}/></div>
+            <div style={{fontSize:11.5,color:"#64748b",marginTop:2}}>候補に出た {g.offered}回・選ばれた {g.chosen}回・来院で使った {g.redeemed}回</div>
+          </div>)}
+        </div>
+
+        <div style={card}>
+          <div style={h}>📅 日ごとの参加（袋をあけた数）</div>
+          {sum.days.length?sum.days.map(d=><div key={d.date} style={{display:"flex",alignItems:"center",gap:8,marginBottom:4,fontSize:12.5}}>
+            <span style={{width:50}}>{d.date.slice(5).replace("-","/")}</span>
+            <div style={{flex:1,height:8,background:"#f1f5f9",borderRadius:99,overflow:"hidden"}}><div style={{height:"100%",width:(d.count/maxDay*100)+"%",background:"#1e3a5f",borderRadius:99}}/></div>
+            <b style={{width:32,textAlign:"right"}}>{d.count}</b></div>):<div style={{color:"#94a3b8",fontSize:13}}>まだ参加がありません</div>}
+        </div>
+      </>}
+
+      <form style={card} onSubmit={addCampaign}>
+        <div style={h}>＋ 企画を追加（記録用）</div>
+        <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>実施した企画の数・期間を残すための記録です。患者様のページを新しく作る企画は、システム担当にページ作成を依頼してください。</div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:10}}>
+          <label style={{fontSize:12,fontWeight:700}}>企画名（必須）<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="例：2027 お正月 運だめし" style={inp}/></label>
+          <label style={{fontSize:12,fontWeight:700}}>企画のID（英小文字・数字、必須）<input value={form.id} onChange={e=>setForm({...form,id:e.target.value})} placeholder="例：newyear2027" style={inp}/></label>
+          <label style={{fontSize:12,fontWeight:700}}>開始日<input type="date" value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})} style={inp}/></label>
+          <label style={{fontSize:12,fontWeight:700}}>終了日<input type="date" value={form.end_date} onChange={e=>setForm({...form,end_date:e.target.value})} style={inp}/></label>
+        </div>
+        <label style={{fontSize:12,fontWeight:700,display:"block",marginTop:10}}>メモ<input value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} style={inp}/></label>
+        <button type="submit" disabled={!form.name.trim()||!/^[a-z0-9_-]{2,40}$/.test(form.id.trim().toLowerCase())} style={{...btn("#1e3a5f"),width:"100%",marginTop:10,opacity:(!form.name.trim()||!/^[a-z0-9_-]{2,40}$/.test(form.id.trim().toLowerCase()))?.5:1}}>追加する</button>
+      </form>
+    </div>
+  );
+}
+
 // ===== カラダ年齢チェック（LINE配信など）の利用数の自動集計 =====
 // body-check アプリが匿名で送る記録（body_check_results）を、期間を選んで数える。個人情報は持たない
 function BodyCheckStatsPanel({bookings,todayStr}){
@@ -20554,6 +20683,7 @@ function Dashboard({user,onLogout}){
       {id:"churn_track",label:"離反の推移・最終来院チェック",icon:"trending",special:""},
       {id:"churn_alert",label:"離反防止アラート",icon:"bell",special:""},
       {id:"body_check_stats",label:"カラダ年齢チェックの集計",icon:"trending",special:""},
+      {id:"event_stats",label:"イベント集計（クリスマスプレゼントなど）",icon:"trending",special:""},
       {id:"acu_patients",label:"鍼灸保険対応者（同意書の期限）",icon:"users",special:""},
       {id:"pass_holders",label:"回数券・FP 来院フォロー",icon:"receipt",special:""},
       {id:"referral_mgmt",label:"紹介キャンペーン管理",icon:"users",special:""},
@@ -21239,6 +21369,7 @@ function Dashboard({user,onLogout}){
           {view==="churn_track"&&<ChurnTrackPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_alert"&&<ChurnAlertPanel bookings={bookings} todayStr={todayStr}/>}
           {view==="body_check_stats"&&<BodyCheckStatsPanel bookings={bookings} todayStr={todayStr}/>}
+          {view==="event_stats"&&<EventStatsPanel/>}
           {view==="acu_patients"&&<AcuPatientsPanel payments={paymentsNet} bookings={bookings} patientMarks={patientMarks} onMarkSaved={updatePatientMark} user={user} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
                     {view==="line_link_check"&&<LineLinkCheckPanel bookings={bookings}/>}
                              {view==="staff_kpi"&&<StaffKPIPanel onOpenPatient={openPatientByName} bookings={bookings} payments={paymentsNet} storeStaff={storeStaff} selStoreId={selStoreId} todayStr={todayStr} trainingMode={trainingMode}/>}
