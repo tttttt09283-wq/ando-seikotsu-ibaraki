@@ -605,7 +605,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -2849,7 +2849,25 @@ const BOOKING_MENU_COLORS=[
   {key:"beauty",label:"美容鍼",color:"#db2777",grad:"linear-gradient(135deg,#f472b6,#be185d)"},
   {key:"slim",label:"痩身",color:"#c2410c",grad:"linear-gradient(135deg,#fb923c,#c2410c)"},
   {key:"pass",label:"パス更新時期（FP期限2週間以内・回数券残り3回以下）",short:"パス更新時期",color:"#b91c1c",grad:"linear-gradient(135deg,#ef4444,#b91c1c)"},
+  {key:"acuRe",label:"鍼灸保険 償還払いの方",short:"鍼灸 償還払い",color:"#0891b2",grad:"linear-gradient(135deg,#0891b2,#0891b2)"},
 ];
+// ===== 鍼灸保険の償還払い =====
+// 償還払い＝患者様が窓口で全額を払い、あとでご自身が保険者に請求する方法（院からは保険請求しない）
+// 設定：app_settings「acu_reimburse」＝{color, fees:{"鍼灸のみ":{"初診":円,"2回目以降":円},"鍼灸併用":{...}}}（各種設定で変える）
+// 患者様：patient_marks.acu_reimburse（カルテの印で切り替え）。会計：payments.acu_reimburse（会計画面）
+const ACU_REIMBURSE_DEFAULT={color:"#0891b2",fees:{"鍼灸のみ":{"初診":"","2回目以降":""},"鍼灸併用":{"初診":"","2回目以降":""}}};
+function readAcuReimburse(){
+  let v={}; try{ v=JSON.parse(localStorage.getItem("acu_reimburse")||"null")||{}; }catch(e){}
+  const fees={}; Object.keys(ACU_REIMBURSE_DEFAULT.fees).forEach(t=>{ fees[t]={...ACU_REIMBURSE_DEFAULT.fees[t],...((v.fees||{})[t]||{})}; });
+  return {color:/^#[0-9a-fA-F]{6}$/.test(v.color||"")?v.color:ACU_REIMBURSE_DEFAULT.color,fees};
+}
+// 予約の色（償還払い）を設定の色にする
+function applyAcuReimburseColor(){
+  const c=readAcuReimburse().color, e=BOOKING_MENU_COLORS.find(x=>x.key==="acuRe");
+  if(e){ e.color=c; e.grad=`linear-gradient(135deg,${c},${c})`; }
+}
+// 償還払いの方（患者様のキー＝空白なしの名前）。Dashboard が patient_marks から作る
+let ACU_REIMBURSE_KEYS=new Set();
 const PASS_ALERT_FP_DAYS=14;     // フリーパスの期限まで何日で色を変えるか
 const PASS_ALERT_TICKET_LEFT=3;  // 回数券の残り何回以下で色を変えるか
 // 患者様（空白なしの名前・電話番号）→ 更新時期のパス。更新済み（あとで別のパスを購入）のものは除く
@@ -2883,6 +2901,7 @@ function bookingMenuKind(b,acuConsentKeys,passAlert){
   if(sp) return by(sp.key==="nail"?"nail":"beauty");
   const text=[b.menu,...(Array.isArray(b.menus)?b.menus:[]),b.memo].filter(Boolean).join(" ");
   if(/痩身|ダイエット|脂肪|EMS|ボディメイク|スリム/i.test(text)) return by("slim");
+  if(ACU_REIMBURSE_KEYS.has(patientMarkKey(b.patient_name))){ applyAcuReimburseColor(); return by("acuRe"); } // 償還払いの方は設定の色
   if(acuConsentKeys&&acuConsentKeys.has(patientMarkKey(b.patient_name))) return by("acu"); // 鍼灸同意者も鍼灸と同じ色
   if(b._seg==="acu") return by("acu");
   if(b._seg==="ju") return by("ju");
@@ -7773,6 +7792,7 @@ function SettingsPanel(){
       {toast&&<div style={{background:"#f0fdf4",border:"1px solid #86efac",borderRadius:8,padding:"10px 14px",marginBottom:12,color:"#15803d",fontWeight:700,fontSize:13}}>{toast}</div>}
 
 
+      <AcuReimburseCard/>
       <FollowRulesCard/>
       <LineFollowupCard/>
       <OnlineBookingRulesCard/>
@@ -14374,6 +14394,51 @@ function SystemRequestPanel({user,isAdmin,stores}){
   );
 }
 
+// 各種設定：鍼灸保険の償還払い（料金と色）
+function AcuReimburseCard(){
+  const ver=useSharedSettingsVersion();
+  const [v,setV]=React.useState(readAcuReimburse());
+  const [dirty,setDirty]=React.useState(false);
+  const [msg,setMsg]=React.useState("");
+  React.useEffect(()=>{ if(!dirty) setV(readAcuReimburse()); },[ver]);
+  const setFee=(t,tier,x)=>{ setV(o=>({...o,fees:{...o.fees,[t]:{...o.fees[t],[tier]:String(x).replace(/[^\d]/g,"")}}})); setDirty(true); setMsg(""); };
+  async function save(){
+    const ok=await sharedSettings.saveNow({acu_reimburse:JSON.stringify(v)});
+    if(ok){ setDirty(false); setMsg("✓ 保存しました。会計画面とカレンダーにすぐ反映されます"); } else setMsg("⚠ 保存できませんでした（ログインし直して、もう一度保存してください）");
+  }
+  const COLORS=["#0891b2","#0d9488","#4f46e5","#be185d","#ca8a04","#475569"];
+  const inp={width:90,padding:"5px 8px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:14,fontWeight:700,textAlign:"right"};
+  return(
+    <div style={{background:"white",borderRadius:12,marginBottom:14,boxShadow:"0 1px 4px rgba(0,0,0,.06)",border:"1px solid #f1f5f9",overflow:"hidden"}}>
+      <div style={{padding:"14px 16px",borderBottom:"1px solid #f1f5f9",fontWeight:800,fontSize:14,color:"#1e3a5f"}}>💴 鍼灸保険の償還払い（料金・色）</div>
+      <div style={{padding:"8px 16px 16px"}}>
+        <div style={{fontSize:12,color:"#64748b",lineHeight:1.7,marginBottom:8}}>
+          償還払い＝患者様が窓口で全額を払い、あとでご自身で保険者に請求する方法です。院からは保険請求しません。<br/>
+          ・償還払いの方は、患者様の画面（カルテの印）の「💴 鍼灸保険の支払い方」で「償還払い」にします。<br/>
+          ・会計画面で鍼灸保険を選ぶと、償還払いの方は下の料金になります（保険の割合に関係なく同じ金額）。保険請求の見込みには数えません。
+        </div>
+        <table style={{borderCollapse:"collapse",fontSize:13}}>
+          <thead><tr style={{color:"#64748b"}}><th style={{textAlign:"left",padding:"4px 8px"}}>窓口で受け取る金額</th><th style={{padding:"4px 8px"}}>初診</th><th style={{padding:"4px 8px"}}>2回目以降</th></tr></thead>
+          <tbody>{Object.keys(v.fees).map(t=><tr key={t} style={{borderTop:"1px solid #f1f5f9"}}>
+            <td style={{padding:"6px 8px",fontWeight:800}}>{t}</td>
+            {["初診","2回目以降"].map(tier=><td key={tier} style={{padding:"6px 8px"}}><input inputMode="numeric" aria-label={`償還払い ${t} ${tier}`} value={v.fees[t][tier]} onChange={e=>setFee(t,tier,e.target.value)} placeholder="未設定" style={inp}/> 円</td>)}
+          </tr>)}</tbody>
+        </table>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginTop:10,flexWrap:"wrap"}}>
+          <span style={{fontSize:13,fontWeight:800}}>カレンダー・カルテの色</span>
+          {COLORS.map(c=><button key={c} type="button" aria-label={`色 ${c}`} onClick={()=>{ setV(o=>({...o,color:c})); setDirty(true); setMsg(""); }} style={{width:28,height:28,borderRadius:8,background:c,border:v.color===c?"3px solid #1e293b":"2px solid white",boxShadow:"0 0 0 1px #cbd5e1",cursor:"pointer"}}/>)}
+          <input type="color" aria-label="色を自由に選ぶ" value={v.color} onChange={e=>{ setV(o=>({...o,color:e.target.value})); setDirty(true); setMsg(""); }} style={{width:36,height:30,border:"none",background:"none",cursor:"pointer"}}/>
+          <span style={{background:v.color,color:"white",borderRadius:4,padding:"0 6px",fontSize:11,fontWeight:900}}>償還</span>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:10,marginTop:12,flexWrap:"wrap"}}>
+          <button type="button" onClick={save} disabled={!dirty} style={{padding:"9px 18px",borderRadius:8,border:"none",background:dirty?"#059669":"#cbd5e1",color:"white",fontWeight:800,cursor:dirty?"pointer":"default",fontFamily:"inherit"}}>{dirty?"💾 保存する":"保存済み"}</button>
+          {msg&&<span style={{fontSize:12.5,fontWeight:700,color:msg.startsWith("⚠")?"#b91c1c":"#047857"}}>{msg}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ===== フォロー・離反の日数の設定（各種設定 →「フォロー・離反の日数」で変えられる） =====
 // app_settings「follow_rules」：{cancelDays, noVisitMin, noVisitMax, band1, band2, band3}
 const FOLLOW_RULES_DEFAULT={cancelDays:14,noVisitMin:20,noVisitMax:30,band1:20,band2:60,band3:90};
@@ -14915,7 +14980,8 @@ function VisitChips({items}){
 function PatientMarkChips({mark,month}){
   if(!mark) return null;
   const prop=isProposing(mark)?{...MARK_PROPOSAL,label:`提案中：${mark.proposal_menus.join("・")||"メニュー未選択"}${mark.proposal_note?`（${mark.proposal_note}）`:""}`}:null;
-  const items=[prop,mark.review&&MARK_REVIEW[mark.review],mark.acu&&MARK_ACU[mark.acu],reseDone(mark,month)&&MARK_RESE].filter(Boolean);
+  const re=mark.acu_reimburse?(()=>{ const c=readAcuReimburse().color; return {label:"鍼灸保険 償還払いの方",chip:"償還",color:"#ffffff",bg:c}; })():null;
+  const items=[prop,re,mark.review&&MARK_REVIEW[mark.review],mark.acu&&MARK_ACU[mark.acu],reseDone(mark,month)&&MARK_RESE].filter(Boolean);
   if(!items.length) return null;
   return <>{items.map(m=><span key={m.chip} title={m.label} style={{display:"inline-block",background:m.bg,color:m.color,borderRadius:4,padding:"0 3px",marginRight:2,fontSize:9,fontWeight:900,textShadow:"none",textDecoration:"none",verticalAlign:"1px",lineHeight:1.4}}>{m.chip}</span>)}</>;
 }
@@ -14968,6 +15034,13 @@ function PatientMarkEditor({name,mark,onSaved,staffId,compact,month}){
           {btn(!rv,null,()=>set({review:null}),"未")}
           {btn(rv==="requested",MARK_REVIEW.requested,()=>set({review:"requested"}),"依頼済み")}
           {btn(rv==="got",MARK_REVIEW.got,()=>set({review:"got"}),"獲得")}
+        </div>
+      </div>
+      <div>
+        <div style={head}>💴 鍼灸保険の支払い方</div>
+        <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+          {btn(!(mark&&mark.acu_reimburse),null,()=>set({acu_reimburse:false}),"受領委任（いつもの）")}
+          {btn(!!(mark&&mark.acu_reimburse),{color:"#ffffff",bg:readAcuReimburse().color},()=>set({acu_reimburse:true}),"償還払い")}
         </div>
       </div>
       <div>
@@ -19405,6 +19478,10 @@ function Dashboard({user,onLogout}){
     return set;
   },[allPayments,patientMarks]);
   const passAlert=React.useMemo(()=>passAlertIndex(calPasses,fmtDate(new Date()),trainingMode),[calPasses,trainingMode]);
+  // 鍼灸保険の償還払いの方（カレンダーの色・印）
+  useSharedSettingsVersion();
+  ACU_REIMBURSE_KEYS=React.useMemo(()=>new Set(Object.values(patientMarks||{}).filter(m=>m&&m.acu_reimburse&&m.patient_key).map(m=>m.patient_key)),[patientMarks]);
+  applyAcuReimburseColor();
   // 患者様ごとの鍼灸保険の来院日（会計の保険区分が鍼灸。同じ日は1回）
   const acuInsDates=React.useMemo(()=>{
     const m={};
