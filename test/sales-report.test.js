@@ -93,8 +93,8 @@ test("部門：保険診療＋鍼灸併用は両方に数え、請求（見込�
     P(3, "架空 二", "2026-11-02", 800, "手技療法", 800, 0),
     P(4, "架空 三", "2026-11-03", 0, "鍼灸のみ", 0, 0), // 医療助成0円でも鍼灸の部門
   ], { from: "2026-11-01", to: "2026-11-30", bookings: [] });
-  assert.deepEqual(plain(r.dept.ju), { visits: 3, amount: 2400, peopleCount: 2, claim: 3000 });
-  assert.deepEqual(plain(r.dept.acu), { visits: 3, amount: 1200, peopleCount: 2, claim: 3000 });
+  assert.deepEqual(plain(r.dept.ju), { visits: 3, claimVisits: 3, amount: 2400, peopleCount: 2, reimburseVisits: 0, claim: 3000 });
+  assert.deepEqual(plain(r.dept.acu), { visits: 3, claimVisits: 3, amount: 1200, peopleCount: 2, reimburseVisits: 0, claim: 3000 });
 });
 
 test("月次KPI：売上＝窓口＋保険請求、カルテ枚数・新患・再診・離反・単価", () => {
@@ -184,4 +184,18 @@ test("レジ締め：過不足があった日と、最後に締めた日の過�
   assert.equal(r.register.lastDiff, 0);
   assert.equal(r.register.lastDate, "2026-11-30");
   assert.deepEqual(plain(r.register.diffDays), [{ date: "2026-11-07", diff: -1000, memo: "釣り銭ミス？" }]);
+});
+
+test("鍼灸保険の償還払い：窓口の売上には入れ、保険請求の見込みには数えない", () => {
+  const P = (id, b, name, date, ins, type, re) => ({ id, booking_id: b, patient_name: name, payment_date: date, staff_id: 1, insurance_amount: ins, jifee_amount: 0, total_amount: ins, jifee_items: [], payment_method: "現金:¥" + ins, insurance_type: type, acu_reimburse: !!re });
+  const pays = [P(1, 1, "受領 一郎", "2026-12-01", 800, "鍼灸のみ"), P(2, 2, "償還 二郎", "2026-12-01", 3000, "鍼灸のみ", true), P(3, 3, "償還 二郎", "2026-12-08", 2000, "鍼灸のみ", true)];
+  const r = SR.buildReport(pays, { from: "2026-12-01", to: "2026-12-31", bookings: [] });
+  assert.equal(r.dept.acu.visits, 3);
+  assert.equal(r.dept.acu.claimVisits, 1);
+  assert.equal(r.dept.acu.reimburseVisits, 2);
+  assert.equal(r.dept.acu.claim, SR.CLAIM_PER_VISIT.acu);
+  assert.equal(r.total.amount, 5800);
+  const k = SR.buildMonthlyKpi(pays, { bookings: [], months: ["2026-12"], today: "2026-12-31" });
+  const row = k.find((x) => x.month === "2026-12");
+  assert.equal(row.claimAcu, SR.CLAIM_PER_VISIT.acu); // 3回のうち請求は1回だけ
 });
