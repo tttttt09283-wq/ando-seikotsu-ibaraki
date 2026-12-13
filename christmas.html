@@ -81,6 +81,24 @@
   .note{font-size:12.5px;opacity:.85;margin-top:8px;text-align:center}
   .foot{font-size:12px;opacity:.75;margin-top:24px;text-align:left}
   .hidden{display:none!important}
+  .offers{background:#fff;color:var(--ink);border-radius:18px;padding:18px 14px;margin:14px 0;box-shadow:0 0 0 4px var(--gold),0 0 40px rgba(245,200,76,.55);text-align:left}
+  .offers h2{margin:4px 0 2px;text-align:center;font-size:21px;color:var(--red)}
+  .offers>p{margin:0 0 6px;text-align:center;font-size:13.5px;color:var(--sub)}
+  .opt{display:flex;align-items:center;gap:12px;width:100%;margin-top:10px;padding:10px 12px;border:2px solid #eadfcf;border-radius:14px;background:#fffaf0;font-family:inherit;color:inherit;text-align:left;cursor:pointer;animation:reveal .7s cubic-bezier(.2,1.4,.4,1) both}
+  .opt:nth-child(3){animation-delay:.15s}.opt:nth-child(4){animation-delay:.3s}.opt:nth-child(5){animation-delay:.45s}
+  .opt[aria-pressed="true"]{border-color:var(--red);background:#fff0f0;box-shadow:0 0 0 2px var(--red) inset}
+  .opt .oi{flex:0 0 54px;height:54px;background:#fff;border-radius:10px;padding:6px}
+  .opt .ot{flex:1}.opt .ot b{display:block;font-size:16.5px}.opt .ot span{font-size:12.5px;color:var(--sub)}
+  .opt .rd{flex:0 0 24px;height:24px;border-radius:50%;border:2px solid #d9c3a8}
+  .opt[aria-pressed="true"] .rd{border-color:var(--red);background:radial-gradient(var(--red) 45%,#fff 50%)}
+  .decide{margin-top:14px;background:var(--red);box-shadow:0 4px 0 #9c1f24}
+  .decide[disabled]{opacity:.55}
+  .modal{position:fixed;inset:0;background:rgba(10,15,30,.6);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
+  .modal .box{background:#fff;color:var(--ink);border-radius:16px;padding:20px 18px;max-width:360px;width:100%;text-align:center}
+  .modal .box b{display:block;font-size:20px;color:var(--red);margin-bottom:6px}
+  .modal .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .modal .row .btn{font-size:16px;padding:12px}
+  .btn.ghost{background:#fff;color:var(--red);border:2px solid var(--red)}
   .clist{display:grid;gap:10px;margin-top:12px}
   .clist button{font-family:inherit;font-size:17px;font-weight:800;color:var(--ink);background:#fff;border:none;border-radius:14px;padding:14px;cursor:pointer;box-shadow:0 3px 0 rgba(0,0,0,.2)}
   @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;animation-iteration-count:1!important}#snow{display:none}}
@@ -142,7 +160,18 @@
     </div>
   </div>
 
-  <!-- 当たった特典 -->
+  <!-- 袋から出た3つの特典から1つ選ぶ -->
+  <section id="choose" class="hidden">
+    <div class="offers">
+      <span class="ribbon" style="display:table;margin:0 auto">メリークリスマス！</span>
+      <h2>プレゼントが3つ出てきました</h2>
+      <p>いまのお体に合うものを、1つえらんでください。<br>決めたあとは変えられません。</p>
+      <div id="opts"></div>
+      <button class="btn decide" id="decideBtn" disabled>特典を1つえらんでください</button>
+    </div>
+  </section>
+
+  <!-- 決めた特典 -->
   <section id="result" class="hidden">
     <div class="gift">
       <span class="ribbon">メリークリスマス！</span>
@@ -151,25 +180,29 @@
       <p class="desc" id="gDesc"></p>
       <div class="code" id="gCode"></div>
       <dl>
-        <dt>当たった日</dt><dd id="gDate"></dd>
+        <dt>もらった日</dt><dd id="gDate"></dd>
         <dt>使える期限</dt><dd id="gExpire"></dd>
+        <dt>使える院</dt><dd id="gClinic"></dd>
       </dl>
     </div>
 
     <div class="cta">
       <h3>特典を使ってご予約ください</h3>
-      <div class="steps">
-        <div><b>1</b>下の緑の<br>ボタンを押す</div>
-        <div><b>2</b>LINEが開いて<br>文章が入っています</div>
-        <div><b>3</b>そのまま<br>送信するだけ</div>
-      </div>
+      <div class="steps" id="steps"></div>
       <div class="preview"><small>送られる文章</small><span id="msgPreview"></span></div>
-      <a class="btn line" id="lineBtn" href="#">LINEで予約する（送信するだけ）</a>
-      <p class="note" id="lineNote">ご希望の日時は、院からのお返事でうかがいます。</p>
+      <a class="btn line" id="lineBtn" href="#" target="_blank" rel="noopener">LINEで予約する</a>
+      <p class="note" id="lineNote"></p>
       <a class="btn web" id="bookBtn" href="#">予約ページから予約する</a>
     </div>
     <p class="note">この画面はスクリーンショットで保存しておくと安心です。</p>
   </section>
+
+  <div class="modal hidden" id="modal" role="dialog" aria-modal="true">
+    <div class="box">
+      <b id="mdName"></b>この特典に決めますか？<br>決めたあとは変えられません。
+      <div class="row"><button class="btn ghost" id="mdNo">もどる</button><button class="btn decide" id="mdYes" style="margin:0">決める</button></div>
+    </div>
+  </div>
 
   <div class="foot">
     ※特典はおひとり様1回、ほかの割引とは併用できません。<br>
@@ -177,33 +210,16 @@
   </div>
 </main>
 
+<script src="/campaign-logic.js"></script>
 <script>
-/* ===== ここを書き換えると内容が変わります ===== */
+/* ===== 院・特典・LINEの設定は campaign-logic.js にまとめてある ===== */
+const L = window.CampaignLogic;
+const CAMPAIGN = L.CAMPAIGNS.xmas2026;
 const CONFIG = {
-  brand: 'あんど整骨院',
-  expire: '2027年1月31日',
   storageKey: 'ando_xmas_2026',
-  // 院ごとの設定。URLは /christmas/院のコード（例：/christmas/ibaraki）。
-  //   lineBasicId：公式LINEのベーシックID（@から始まるもの）。入れると文章入りでトークが開き、送信するだけになる。
-  //                空のときは lineUrl（友だち追加リンク）を開き、文章はコピーして貼ってもらう。
-  //   bookingUrl：Web予約のページ。無い院は空にすると予約ページのボタンを出さない。
-  //   codeHead：確認コードの頭につく2文字（受付でどの院の特典か分かるように）。
-  clinics: {
-    kourien: { name: '香里園駅前院', codeHead: 'KR', lineBasicId: '', lineUrl: 'https://lin.ee/UmNuuyy', bookingUrl: '/booking.html' },
-    ibaraki: { name: '茨木院',       codeHead: 'IB', lineBasicId: '', lineUrl: 'https://lin.ee/UmNuuyy', bookingUrl: '/booking-ibaraki.html' },
-    owada:   { name: '大和田院',     codeHead: 'OW', lineBasicId: '', lineUrl: '', bookingUrl: '' },
-    // ↓ 残りの院をここに足す
-  },
-  // weight＝当たりやすさ（合計に対する割合）
-  gifts: [
-    { name: '施術時間 10分延長',     desc: '料金そのままで、施術を10分長くします。', weight: 20, icon: 'clock' },
-    { name: '自費メニュー 10%オフ',  desc: '自費のメニューが10%オフになります。', weight: 20, icon: 'pct' },
-    { name: 'EMS 無料',              desc: '電気の刺激で、筋肉をしっかり動かします。', weight: 20, icon: 'ems' },
-    { name: '美容メニュー 無料',     desc: '美容メニューを無料で体験できます。', weight: 10, icon: 'beauty' },
-    { name: '骨格矯正 1回お試し',    desc: '骨格のゆがみを整える施術を1回お試しできます。', weight: 15, icon: 'spine' },
-    { name: 'ストレッチ 1回お試し',  desc: 'からだをしっかり伸ばすストレッチを1回お試しできます。', weight: 15, icon: 'stretch' },
-  ],
-  message: (c, g) => `${CONFIG.brand} ${c.name}さん、こんにちは。\nクリスマスプレゼントで「${g.name}」が当たりました！（コード：${g.code}）\nこの特典を使って予約をお願いします。`,
+  supabaseUrl: 'https://dctlirxcwitcupaewiyt.supabase.co',
+  // 公開用のキー（anon）。読み書きできるのは記録用の関数だけで、表の中身は見られない
+  supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRjdGxpcnhjd2l0Y3VwYWV3aXl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzOTI1NTgsImV4cCI6MjA5Nzk2ODU1OH0.ym1WINmz3W7T2HWvtzWkQcKs96RB5JU1JZL7EiMz704',
 };
 /* ============================================ */
 {
@@ -219,9 +235,9 @@ const ICONS = {
 };
 
 /* ---- どの院か（URLの /christmas/院コード、または ?clinic=） ---- */
-let CODE = null, CL = null;
+let CL = null;
 { const m = location.pathname.match(/\/christmas\/([a-z0-9_-]+)/i), q = new URLSearchParams(location.search).get('clinic');
-  const c = ((m && m[1]) || q || '').toLowerCase(); if (CONFIG.clinics[c]){ CODE = c; CL = CONFIG.clinics[c]; } }
+  CL = L.clinicByCode(((m && m[1]) || q || '').toLowerCase()); }
 
 /* ---- 雪 ---- */
 const cv = $('snow'), ctx = cv.getContext('2d'); let flakes = [];
@@ -234,16 +250,28 @@ function snow(t){ ctx.clearRect(0, 0, cv.width, cv.height); ctx.fillStyle = 'rgb
 addEventListener('resize', size); size();
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches) requestAnimationFrame(snow);
 
-/* ---- 保存（この端末に1回分） ---- */
-const KEY = () => CONFIG.storageKey + '_' + CODE;
-function load(){ try { return JSON.parse(localStorage.getItem(KEY())) || null; } catch { return null; } }
+/* ---- 保存（この端末・この院に1回分） ---- */
+const KEY = () => CONFIG.storageKey + '_' + CL.code;
+function load(){ try { const st = JSON.parse(localStorage.getItem(KEY())); return st && Array.isArray(st.offered) ? st : null; } catch { return null; } }
 function save(st){ try { localStorage.setItem(KEY(), JSON.stringify(st)); } catch {} }
-const giftOf = st => CONFIG.gifts.find(g => g.name === st.gift);
-function pick(){ const total = CONFIG.gifts.reduce((a, g) => a + g.weight, 0); let r = Math.random() * total;
-  for (const g of CONFIG.gifts){ if ((r -= g.weight) < 0) return g.name; } return CONFIG.gifts[CONFIG.gifts.length - 1].name; }
-function makeCode(){ const cs = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', a = new Uint32Array(6); crypto.getRandomValues(a);
-  const c = [...a].map(v => cs[v % cs.length]).join(''); return (CL.codeHead || 'XM') + c.slice(0, 2) + '-' + c.slice(2); }
+function visitorId(){
+  try { let v = localStorage.getItem('ando_visitor'); if (!v){ v = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2, 12); localStorage.setItem('ando_visitor', v); } return v; }
+  catch { return 'tmp-' + Math.random().toString(36).slice(2, 14); }
+}
+function rand(){ const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296; }
 function today(){ const d = new Date(); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; }
+
+/* ---- 院への記録（失敗しても画面はそのまま進む） ---- */
+function rpc(fn, body){
+  return fetch(`${CONFIG.supabaseUrl}/rest/v1/rpc/${fn}`, { method: 'POST', keepalive: true,
+    headers: { apikey: CONFIG.supabaseAnonKey, Authorization: `Bearer ${CONFIG.supabaseAnonKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p: body }) }).then(r => r.ok ? r.json() : false).catch(() => false);
+}
+function record(st){
+  return rpc('record_campaign_draw', { campaign: CAMPAIGN.id, clinic: CL.code, visitor_id: st.visitor, code: st.code, offered: st.offered, chosen: st.chosen || null })
+    .then(ok => { if (ok === true){ st.synced = st.chosen ? 'chosen' : 'offered'; save(st); } });
+}
+function action(st, kind){ rpc('record_campaign_action', { code: st.code, visitor_id: st.visitor, action: kind }); }
 
 /* ---- キラキラ ---- */
 function sparkle(x, y){
@@ -258,64 +286,102 @@ function sparkle(x, y){
   }
 }
 
-/* ---- 結果を出す ---- */
-function show(st){
-  const g = { ...giftOf(st), code: st.code };
+/* ---- 3つの中から選ぶ ---- */
+function showChoose(st){
+  $('lead').textContent = 'サンタさんの袋から、プレゼントが出てきました！';
+  $('stage').classList.add('sack-open');
+  $('opts').innerHTML = st.offered.map(k => { const g = L.giftOf(CAMPAIGN.id, k);
+    return `<button class="opt" data-k="${k}" aria-pressed="false"><span class="oi">${ICONS[g.icon]}</span><span class="ot"><b>${g.name}</b><span>${g.desc}</span></span><span class="rd"></span></button>`; }).join('');
+  let chosen = null;
+  $('opts').querySelectorAll('.opt').forEach(el => el.onclick = () => {
+    chosen = el.dataset.k;
+    $('opts').querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === el)));
+    $('decideBtn').disabled = false; $('decideBtn').textContent = 'この特典に決める';
+  });
+  $('decideBtn').onclick = () => { if (!chosen) return; $('mdName').textContent = L.giftOf(CAMPAIGN.id, chosen).name; $('modal').classList.remove('hidden'); };
+  $('mdNo').onclick = () => $('modal').classList.add('hidden');
+  $('mdYes').onclick = () => {
+    $('modal').classList.add('hidden');
+    st.chosen = chosen; st.date = today(); save(st); record(st);
+    const r = $('choose').getBoundingClientRect(); sparkle(innerWidth / 2, Math.max(120, r.top + 80));
+    $('choose').classList.add('hidden'); showResult(st);
+    setTimeout(() => $('result').scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+  };
+  $('choose').classList.remove('hidden');
+}
+
+/* ---- 決めた特典と予約への案内 ---- */
+function showResult(st){
+  const g = L.giftOf(CAMPAIGN.id, st.chosen);
   $('gIcon').innerHTML = ICONS[g.icon];
   $('gName').textContent = g.name;
   $('gDesc').textContent = g.desc;
-  $('gCode').textContent = g.code;
+  $('gCode').textContent = st.code;
   $('gDate').textContent = st.date;
-  $('gExpire').textContent = CONFIG.expire + ' まで';
-  const msg = CONFIG.message(CL, g);
+  $('gExpire').textContent = CAMPAIGN.expire + ' まで';
+  $('gClinic').textContent = 'あんど整骨院 ' + CL.name;
+  const msg = L.lineMessage(CL, g, st.code);
   $('msgPreview').textContent = msg;
-  if (CL.bookingUrl) $('bookBtn').href = CL.bookingUrl; else $('bookBtn').classList.add('hidden');
-  if (CL.lineBasicId){
-    $('lineBtn').href = `https://line.me/R/oaMessage/${encodeURIComponent(CL.lineBasicId)}/?${encodeURIComponent(msg)}`;
-  } else if (!CL.lineUrl){
-    $('lineBtn').href = '#';
-    $('lineBtn').textContent = '文章をコピーする';
-    $('lineNote').textContent = '院の公式LINEのトーク画面に貼りつけて送信してください。';
-    $('lineBtn').addEventListener('click', e => { e.preventDefault(); try { navigator.clipboard.writeText(msg); $('lineBtn').textContent = 'コピーしました'; } catch {} });
+  const direct = L.lineSendUrl(CL, msg);
+  const steps = direct
+    ? ['下の緑の<br>ボタンを押す', 'LINEが開いて<br>文章が入っています', 'そのまま<br>送信するだけ']
+    : ['下の緑の<br>ボタンを押す', 'LINEが開いたら<br>トークを開く', '入力欄を長押しで<br>貼りつけて送信'];
+  $('steps').innerHTML = steps.map((t, i) => `<div><b>${i + 1}</b>${t}</div>`).join('');
+  const btn = $('lineBtn');
+  if (direct){
+    btn.href = direct; btn.textContent = 'LINEで予約する（送信するだけ）';
+    $('lineNote').textContent = 'ご希望の日時は、院からのお返事でうかがいます。';
+  } else if (CL.lineUrl){
+    btn.href = CL.lineUrl; btn.textContent = '文章をコピーしてLINEを開く';
+    $('lineNote').textContent = '文章はボタンを押したときにコピーされます。ご希望の日時は、院からのお返事でうかがいます。';
   } else {
-    $('lineBtn').href = CL.lineUrl;
-    $('lineBtn').textContent = '文章をコピーしてLINEを開く';
-    $('lineNote').textContent = 'LINEが開いたら、トーク画面に貼りつけて送信してください。';
-    $('lineBtn').addEventListener('click', () => { try { navigator.clipboard.writeText(msg); } catch {} });
+    btn.href = '#'; btn.textContent = '文章をコピーする';
+    $('lineNote').textContent = '院の公式LINEのトーク画面に貼りつけて送信してください。';
   }
+  btn.onclick = e => {
+    action(st, 'line');
+    if (!direct){ try { navigator.clipboard.writeText(msg).catch(() => {}); } catch {} }
+    if (!direct && !CL.lineUrl){ e.preventDefault(); btn.textContent = 'コピーしました'; }
+  };
+  if (CL.bookingUrl){ $('bookBtn').href = CL.bookingUrl; $('bookBtn').classList.remove('hidden'); $('bookBtn').onclick = () => action(st, 'booking'); }
+  else $('bookBtn').classList.add('hidden');
   $('lead').textContent = 'サンタさんからプレゼントが届きました！';
   $('stage').classList.add('sack-open');
   $('result').classList.remove('hidden');
 }
 
+/* ---- 袋をあける ---- */
 function open(){
   if (load()) return;
   const r = $('sack').getBoundingClientRect();
-  const st = { gift: pick(), code: makeCode(), date: today() };
-  save(st);
+  const st = { offered: L.drawOffers(CAMPAIGN.gifts, CAMPAIGN.offerCount, rand), code: L.makeCode(CL.codeHead, rand), visitor: visitorId(), chosen: null };
+  save(st); record(st);
   $('stage').classList.add('sack-open');
   sparkle(r.left + r.width / 2, r.top + r.height / 3);
-  setTimeout(() => { show(st); $('result').scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 650);
+  setTimeout(() => { showChoose(st); $('choose').scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 650);
 }
 $('sack').addEventListener('click', open);
 $('sack').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); open(); } });
 
 function start(){
-  $('clinicName').textContent = `${CONFIG.brand}　${CL.name}`;
+  $('clinicName').textContent = `あんど整骨院　${CL.name}`;
   $('clinicPick').classList.add('hidden');
   $('stage').classList.remove('hidden');
-  const saved = load();
-  if (saved && giftOf(saved)) show(saved);
+  $('lead').textContent = 'サンタさんの袋をタッチしてね。何が出るかな？';
+  const st = load();
+  if (!st) return;
+  // 前に記録が届かなかったときは、もう一度送る
+  if (st.synced !== (st.chosen ? 'chosen' : 'offered')) record(st);
+  if (st.chosen && L.giftOf(CAMPAIGN.id, st.chosen)) showResult(st); else showChoose(st);
 }
 if (CL) start();
 else {
-  $('clinicName').textContent = CONFIG.brand;
+  $('clinicName').textContent = 'あんど整骨院';
   $('lead').textContent = '';
-  $('clinicList').innerHTML = Object.entries(CONFIG.clinics).map(([k, c]) => `<button data-k="${k}">${c.name}</button>`).join('');
+  $('clinicList').innerHTML = L.CLINICS.map(c => `<button data-k="${c.code}">${c.name}</button>`).join('');
   $('clinicList').querySelectorAll('button').forEach(b => b.onclick = () => {
-    CODE = b.dataset.k; CL = CONFIG.clinics[CODE];
-    $('lead').textContent = 'サンタさんの袋をタッチしてね。何が出るかな？';
-    try { history.replaceState(null, '', '/christmas/' + CODE); } catch {}
+    CL = L.clinicByCode(b.dataset.k);
+    try { history.replaceState(null, '', '/christmas/' + CL.code); } catch {}
     start(); scrollTo(0, 0);
   });
   $('clinicPick').classList.remove('hidden');
