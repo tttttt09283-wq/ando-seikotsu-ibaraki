@@ -80,7 +80,9 @@
   .btn:active{transform:translateY(2px)}
   .note{font-size:12.5px;opacity:.85;margin-top:8px;text-align:center}
   .foot{font-size:12px;opacity:.75;margin-top:24px;text-align:left}
-  .hidden{display:none}
+  .hidden{display:none!important}
+  .clist{display:grid;gap:10px;margin-top:12px}
+  .clist button{font-family:inherit;font-size:17px;font-weight:800;color:var(--ink);background:#fff;border:none;border-radius:14px;padding:14px;cursor:pointer;box-shadow:0 3px 0 rgba(0,0,0,.2)}
   @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;animation-iteration-count:1!important}#snow{display:none}}
 </style>
 </head>
@@ -92,7 +94,12 @@
   <h1>サンタさんから<br><em>クリスマスプレゼント</em></h1>
   <p class="lead" id="lead">サンタさんの袋をタッチしてね。何が出るかな？</p>
 
-  <div class="stage" id="stage">
+  <section id="clinicPick" class="hidden">
+    <p class="lead" style="margin-top:14px">通っている院をえらんでください</p>
+    <div id="clinicList" class="clist"></div>
+  </section>
+
+  <div class="stage hidden" id="stage">
     <div class="moon"></div>
     <svg class="tree" style="left:14px" width="70" height="110" viewBox="0 0 70 110" aria-hidden="true"><path d="M35 4 60 50H47L66 86H4L23 50H10Z" fill="#1f7a4d"/><rect x="30" y="86" width="10" height="16" fill="#6b4a2f"/><circle cx="28" cy="44" r="3" fill="#f5c84c"/><circle cx="44" cy="66" r="3" fill="#d62f35"/><circle cx="24" cy="76" r="3" fill="#f5c84c"/><path d="M35 0l2 4h4l-3 3 1 4-4-2-4 2 1-4-3-3h4z" fill="#f5c84c"/></svg>
     <svg class="tree" style="right:6px;bottom:46px" width="50" height="80" viewBox="0 0 70 110" aria-hidden="true"><path d="M35 4 60 50H47L66 86H4L23 50H10Z" fill="#17603c"/><rect x="30" y="86" width="10" height="16" fill="#6b4a2f"/><circle cx="40" cy="60" r="3" fill="#f5c84c"/></svg>
@@ -173,35 +180,48 @@
 <script>
 /* ===== ここを書き換えると内容が変わります ===== */
 const CONFIG = {
-  clinicName: 'あんど整骨院',
+  brand: 'あんど整骨院',
   expire: '2027年1月31日',
   storageKey: 'ando_xmas_2026',
-  bookingUrl: '/booking.html',
-  // 公式LINEのベーシックID（@から始まるもの）。入れると、文章が入った状態でトークが開く。
-  // 空のときは友だち追加リンクを開き、文章はコピーして貼ってもらう。
-  lineBasicId: '',
-  lineFallbackUrl: 'https://lin.ee/UmNuuyy',
-  // weight＝当たりやすさ
+  // 院ごとの設定。URLは /christmas/院のコード（例：/christmas/ibaraki）。
+  //   lineBasicId：公式LINEのベーシックID（@から始まるもの）。入れると文章入りでトークが開き、送信するだけになる。
+  //                空のときは lineUrl（友だち追加リンク）を開き、文章はコピーして貼ってもらう。
+  //   bookingUrl：Web予約のページ。無い院は空にすると予約ページのボタンを出さない。
+  //   codeHead：確認コードの頭につく2文字（受付でどの院の特典か分かるように）。
+  clinics: {
+    kourien: { name: '香里園駅前院', codeHead: 'KR', lineBasicId: '', lineUrl: 'https://lin.ee/UmNuuyy', bookingUrl: '/booking.html' },
+    ibaraki: { name: '茨木院',       codeHead: 'IB', lineBasicId: '', lineUrl: 'https://lin.ee/UmNuuyy', bookingUrl: '/booking-ibaraki.html' },
+    owada:   { name: '大和田院',     codeHead: 'OW', lineBasicId: '', lineUrl: '', bookingUrl: '' },
+    // ↓ 残りの院をここに足す
+  },
+  // weight＝当たりやすさ（合計に対する割合）
   gifts: [
-    { name: '施術1回 半額',      desc: '次回の施術料金が半額になります。', weight: 5,  icon: 'ticket' },
-    { name: '施術時間 10分延長', desc: '料金そのままで、施術を10分長くします。', weight: 25, icon: 'clock' },
-    { name: 'EMS 無料',          desc: '電気の刺激で、筋肉をしっかり動かします。', weight: 35, icon: 'ems' },
-    { name: '骨盤チェック 無料', desc: '骨盤のゆがみをくわしく確かめます。', weight: 35, icon: 'pelvis' },
+    { name: '施術時間 10分延長',     desc: '料金そのままで、施術を10分長くします。', weight: 20, icon: 'clock' },
+    { name: '自費メニュー 10%オフ',  desc: '自費のメニューが10%オフになります。', weight: 20, icon: 'pct' },
+    { name: 'EMS 無料',              desc: '電気の刺激で、筋肉をしっかり動かします。', weight: 20, icon: 'ems' },
+    { name: '美容メニュー 無料',     desc: '美容メニューを無料で体験できます。', weight: 10, icon: 'beauty' },
+    { name: '骨格矯正 1回お試し',    desc: '骨格のゆがみを整える施術を1回お試しできます。', weight: 15, icon: 'spine' },
+    { name: 'ストレッチ 1回お試し',  desc: 'からだをしっかり伸ばすストレッチを1回お試しできます。', weight: 15, icon: 'stretch' },
   ],
-  message: g => `あんど整骨院さん、こんにちは。\nクリスマスプレゼントで「${g.name}」が当たりました！（コード：${g.code}）\nこの特典を使って予約をお願いします。`,
+  message: (c, g) => `${CONFIG.brand} ${c.name}さん、こんにちは。\nクリスマスプレゼントで「${g.name}」が当たりました！（コード：${g.code}）\nこの特典を使って予約をお願いします。`,
 };
 /* ============================================ */
 {
 const $ = id => document.getElementById(id);
 const ICONS = {
-  ticket: '<svg viewBox="0 0 40 40"><path d="M3 9h34v7a4 4 0 0 0 0 8v7H3v-7a4 4 0 0 0 0-8z" fill="#d62f35"/><path d="M28 11v18" stroke="#fff" stroke-dasharray="2 2"/><text x="15" y="24" font-size="9" fill="#fff" text-anchor="middle" font-weight="700">半額</text></svg>',
+  pct: '<svg viewBox="0 0 40 40"><path d="M4 10h22l10 10-10 10H4z" fill="#d62f35"/><circle cx="30" cy="20" r="2" fill="#fff"/><text x="15" y="24.5" font-size="11" fill="#fff" text-anchor="middle" font-weight="800">10%</text></svg>',
+  beauty: '<svg viewBox="0 0 40 40"><circle cx="18" cy="22" r="12" fill="#ffd9c2"/><circle cx="14" cy="21" r="1.6" fill="#2b2320"/><circle cx="22" cy="21" r="1.6" fill="#2b2320"/><path d="M15 27c2 1.5 4 1.5 6 0" stroke="#d62f35" stroke-width="1.6" fill="none" stroke-linecap="round"/><circle cx="11" cy="25" r="2" fill="#f6a5a0"/><circle cx="25" cy="25" r="2" fill="#f6a5a0"/><path d="M32 3l1.5 4.5L38 9l-4.5 1.5L32 15l-1.5-4.5L26 9l4.5-1.5z" fill="#f5c84c"/></svg>',
+  spine: '<svg viewBox="0 0 40 40"><circle cx="20" cy="6" r="4" fill="#2b2320"/><g fill="#1f7a4d"><rect x="16" y="11" width="8" height="4" rx="2"/><rect x="16" y="16.5" width="8" height="4" rx="2"/><rect x="16" y="22" width="8" height="4" rx="2"/><rect x="16" y="27.5" width="8" height="4" rx="2"/></g><path d="M9 34c4-3 18-3 22 0" stroke="#d62f35" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M6 12v20M34 12v20" stroke="#d62f35" stroke-dasharray="2 3"/></svg>',
   clock: '<svg viewBox="0 0 40 40"><circle cx="19" cy="21" r="14" fill="#fff" stroke="#1f7a4d" stroke-width="3"/><path d="M19 12v9l7 4" stroke="#d62f35" stroke-width="3" fill="none" stroke-linecap="round"/><text x="39" y="9" font-size="9" fill="#d62f35" text-anchor="end" font-weight="700">+10</text></svg>',
   ems: '<svg viewBox="0 0 40 40"><rect x="4" y="12" width="13" height="18" rx="4" fill="#1f7a4d"/><rect x="23" y="12" width="13" height="18" rx="4" fill="#1f7a4d"/><path d="M10 12V7h20v5" stroke="#2b2320" stroke-width="2" fill="none"/><path d="M22 2l-6 9h5l-3 7 7-10h-5z" fill="#f5c84c" stroke="#d62f35" stroke-width="1"/></svg>',
+  stretch: '<svg viewBox="0 0 40 40"><circle cx="20" cy="6" r="4" fill="#d62f35"/><path d="M20 11v13M20 14L7 5M20 14l13-9M20 24l-8 12M20 24l8 12" stroke="#d62f35" stroke-width="3" stroke-linecap="round"/><path d="M4 22c2-2 4-2 6 0M30 22c2-2 4-2 6 0" stroke="#f5c84c" stroke-width="2" fill="none" stroke-linecap="round"/></svg>',
   pelvis: '<svg viewBox="0 0 40 40"><path d="M20 5v12" stroke="#2b2320" stroke-width="3" stroke-linecap="round"/><path d="M6 17c4 0 7 4 14 4s10-4 14-4c0 8-6 14-14 14S6 25 6 17z" fill="none" stroke="#d62f35" stroke-width="3"/><path d="M3 20h34" stroke="#1f7a4d" stroke-dasharray="3 2"/></svg>',
 };
 
-$('clinicName').textContent = CONFIG.clinicName;
-$('bookBtn').href = CONFIG.bookingUrl;
+/* ---- どの院か（URLの /christmas/院コード、または ?clinic=） ---- */
+let CODE = null, CL = null;
+{ const m = location.pathname.match(/\/christmas\/([a-z0-9_-]+)/i), q = new URLSearchParams(location.search).get('clinic');
+  const c = ((m && m[1]) || q || '').toLowerCase(); if (CONFIG.clinics[c]){ CODE = c; CL = CONFIG.clinics[c]; } }
 
 /* ---- 雪 ---- */
 const cv = $('snow'), ctx = cv.getContext('2d'); let flakes = [];
@@ -215,12 +235,14 @@ addEventListener('resize', size); size();
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches) requestAnimationFrame(snow);
 
 /* ---- 保存（この端末に1回分） ---- */
-function load(){ try { return JSON.parse(localStorage.getItem(CONFIG.storageKey)) || null; } catch { return null; } }
-function save(st){ try { localStorage.setItem(CONFIG.storageKey, JSON.stringify(st)); } catch {} }
+const KEY = () => CONFIG.storageKey + '_' + CODE;
+function load(){ try { return JSON.parse(localStorage.getItem(KEY())) || null; } catch { return null; } }
+function save(st){ try { localStorage.setItem(KEY(), JSON.stringify(st)); } catch {} }
+const giftOf = st => CONFIG.gifts.find(g => g.name === st.gift);
 function pick(){ const total = CONFIG.gifts.reduce((a, g) => a + g.weight, 0); let r = Math.random() * total;
-  for (let i = 0; i < CONFIG.gifts.length; i++){ if ((r -= CONFIG.gifts[i].weight) < 0) return i; } return CONFIG.gifts.length - 1; }
+  for (const g of CONFIG.gifts){ if ((r -= g.weight) < 0) return g.name; } return CONFIG.gifts[CONFIG.gifts.length - 1].name; }
 function makeCode(){ const cs = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', a = new Uint32Array(6); crypto.getRandomValues(a);
-  const c = [...a].map(v => cs[v % cs.length]).join(''); return 'XM' + c.slice(0, 2) + '-' + c.slice(2); }
+  const c = [...a].map(v => cs[v % cs.length]).join(''); return (CL.codeHead || 'XM') + c.slice(0, 2) + '-' + c.slice(2); }
 function today(){ const d = new Date(); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`; }
 
 /* ---- キラキラ ---- */
@@ -238,19 +260,25 @@ function sparkle(x, y){
 
 /* ---- 結果を出す ---- */
 function show(st){
-  const g = { ...CONFIG.gifts[st.gift], code: st.code };
+  const g = { ...giftOf(st), code: st.code };
   $('gIcon').innerHTML = ICONS[g.icon];
   $('gName').textContent = g.name;
   $('gDesc').textContent = g.desc;
   $('gCode').textContent = g.code;
   $('gDate').textContent = st.date;
   $('gExpire').textContent = CONFIG.expire + ' まで';
-  const msg = CONFIG.message(g);
+  const msg = CONFIG.message(CL, g);
   $('msgPreview').textContent = msg;
-  if (CONFIG.lineBasicId){
-    $('lineBtn').href = `https://line.me/R/oaMessage/${encodeURIComponent(CONFIG.lineBasicId)}/?${encodeURIComponent(msg)}`;
+  if (CL.bookingUrl) $('bookBtn').href = CL.bookingUrl; else $('bookBtn').classList.add('hidden');
+  if (CL.lineBasicId){
+    $('lineBtn').href = `https://line.me/R/oaMessage/${encodeURIComponent(CL.lineBasicId)}/?${encodeURIComponent(msg)}`;
+  } else if (!CL.lineUrl){
+    $('lineBtn').href = '#';
+    $('lineBtn').textContent = '文章をコピーする';
+    $('lineNote').textContent = '院の公式LINEのトーク画面に貼りつけて送信してください。';
+    $('lineBtn').addEventListener('click', e => { e.preventDefault(); try { navigator.clipboard.writeText(msg); $('lineBtn').textContent = 'コピーしました'; } catch {} });
   } else {
-    $('lineBtn').href = CONFIG.lineFallbackUrl;
+    $('lineBtn').href = CL.lineUrl;
     $('lineBtn').textContent = '文章をコピーしてLINEを開く';
     $('lineNote').textContent = 'LINEが開いたら、トーク画面に貼りつけて送信してください。';
     $('lineBtn').addEventListener('click', () => { try { navigator.clipboard.writeText(msg); } catch {} });
@@ -272,8 +300,26 @@ function open(){
 $('sack').addEventListener('click', open);
 $('sack').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); open(); } });
 
-const saved = load();
-if (saved && CONFIG.gifts[saved.gift]) show(saved);
+function start(){
+  $('clinicName').textContent = `${CONFIG.brand}　${CL.name}`;
+  $('clinicPick').classList.add('hidden');
+  $('stage').classList.remove('hidden');
+  const saved = load();
+  if (saved && giftOf(saved)) show(saved);
+}
+if (CL) start();
+else {
+  $('clinicName').textContent = CONFIG.brand;
+  $('lead').textContent = '';
+  $('clinicList').innerHTML = Object.entries(CONFIG.clinics).map(([k, c]) => `<button data-k="${k}">${c.name}</button>`).join('');
+  $('clinicList').querySelectorAll('button').forEach(b => b.onclick = () => {
+    CODE = b.dataset.k; CL = CONFIG.clinics[CODE];
+    $('lead').textContent = 'サンタさんの袋をタッチしてね。何が出るかな？';
+    try { history.replaceState(null, '', '/christmas/' + CODE); } catch {}
+    start(); scrollTo(0, 0);
+  });
+  $('clinicPick').classList.remove('hidden');
+}
 }
 </script>
 </body>
