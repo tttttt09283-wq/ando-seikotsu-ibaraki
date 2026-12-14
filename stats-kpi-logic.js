@@ -55,6 +55,7 @@
     if(fmt==="yen") return yen(x);
     if(fmt==="people") return Math.round(x)+"人";
     if(fmt==="times1") return (Math.round(x*10)/10).toFixed(1)+"回";
+    if(fmt==="pct") return (x*100).toFixed(1)+"%";
     return Math.round(x)+"回";
   }
   // 1か月前の同じ期間（日は月末に丸める）
@@ -71,7 +72,20 @@
     const e=isEom?new Date(Date.UTC(y,m-1,0)).toISOString().slice(0,10):shiftMonth(end,-1);
     return {start:s,end:e};
   }
-  const api={tileKpis,TILES,fmtTile,prevRange,shiftMonth};
+  // 離反（churn-logic.js と同じ「最後の来院から1か月来なかった方」。1か月たった日＝離反日がこの期間の方）
+  // 離反率＝離反数 ÷ 前の期間（1か月前の同じ日付の範囲）に来院した実人数。byKey・events は ChurnLogic.visitsByPatient / churnEvents の結果
+  function churnKpis({byKey,events,start,end}){
+    const pr=prevRange(start,end);
+    const ev=(events||[]).filter(e=>e.churnDate>=start&&e.churnDate<=end);
+    const base=new Set();
+    Object.values(byKey||{}).forEach(e=>{ if(e.visits.some(v=>v.date>=pr.start&&v.date<=pr.end)) base.add(e.key); });
+    return {churn:ev.length,churnBase:base.size,churnRate:base.size?ev.length/base.size:null,churnBack:ev.filter(e=>e.back).length,churnList:ev};
+  }
+  TILES.push(
+    {key:"churn",label:"離反数",fmt:"people",fx:v=>`最後の来院から1か月来なかった方（1か月たった日がこの期間）${v.churnBack!=null?`。うち戻った ${v.churnBack}人`:""}`},
+    {key:"churnRate",label:"離反率",fmt:"pct",fx:v=>`離反数 ${v.churn}人 ÷ 前の期間に来院した実人数 ${v.churnBase}人`},
+  );
+  const api={tileKpis,TILES,fmtTile,prevRange,shiftMonth,churnKpis};
   if(typeof module!=="undefined"&&module.exports) module.exports=api;
   root.StatsKpi=api;
 })(typeof window!=="undefined"?window:globalThis);

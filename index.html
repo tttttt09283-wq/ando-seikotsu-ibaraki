@@ -6684,19 +6684,31 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
               const cur=K.tileKpis({bookings:scopedBookings,payments:scopedPayments,start:range.start,end:range.end});
               const pr=K.prevRange(range.start,range.end);
               const prev=K.tileKpis({bookings:scopedBookings,payments:scopedPayments,start:pr.start,end:pr.end});
+              // 離反（最後の来院から1か月来なかった方。月次KPI・離反の推移と同じ数え方）
+              const CLg=window.ChurnLogic;
+              if(CLg){
+                const byKey=CLg.visitsByPatient(scopedPayments,scopedBookings,{});
+                const evs=CLg.churnEvents(byKey,todayStr);
+                Object.assign(cur,K.churnKpis({byKey,events:evs,start:range.start,end:range.end}));
+                Object.assign(prev,K.churnKpis({byKey,events:evs,start:pr.start,end:pr.end}));
+              }
+              const LOWER_IS_BETTER=new Set(["churn","churnRate"]);
               const md=d=>`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`;
               const card=(t,wide)=>{
                 const v=cur[t.key], p=prev[t.key];
                 const diff=v!=null&&p!=null?v-p:null;
-                const pctCh=v!=null&&p?((v-p)/p*100):null;
+                const pctCh0=v!=null&&p?((v-p)/p*100):null;
                 const up=diff!=null&&diff>0, down=diff!=null&&diff<0;
-                const onClick=t.key==="newCount"&&newPatientsList.length>0?()=>setListModal({title:`新規患者（${newPatientsList.length}名）`,items:newPatientsList}):null;
+                const good=LOWER_IS_BETTER.has(t.key)?down:up; // 離反は減ったほうが良い
+                const pctCh=t.fmt==="pct"?null:pctCh0;
+                const onClick=t.key==="newCount"&&newPatientsList.length>0?()=>setListModal({title:`新規患者（${newPatientsList.length}名）`,items:newPatientsList})
+                  :t.key==="churn"&&cur.churnList&&cur.churnList.length?()=>setListModal({title:`離反（${cur.churnList.length}名・最後の来院から1か月来なかった方）`,items:cur.churnList.map(e=>({name:e.name,sub:`最終来院：${e.lastVisit}　離反日：${e.churnDate}${e.back?`　→ ${e.back} に来院`:""}`}))}):null;
                 return(
                   <div key={t.key} onClick={onClick||undefined} title={`${t.label}＝${t.fx(cur)}`} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px",textAlign:"center",cursor:onClick?"pointer":"default"}}>
                     <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{t.label}{onClick&&<span style={{color:"#94a3b8",marginLeft:2}}>›</span>}</div>
                     <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{K.fmtTile(t.fmt,v)}</div>
                     <div style={{fontSize:10.5,color:"#94a3b8",marginTop:2}}>先月 {K.fmtTile(t.fmt,p)}
-                      {diff!=null&&diff!==0&&<span style={{marginLeft:4,fontWeight:800,color:up?"#059669":"#dc2626"}}>{up?"▲":"▼"}{K.fmtTile(t.fmt,Math.abs(diff)).replace(/^¥/,"¥")}{pctCh!=null?`（${pctCh>0?"+":""}${pctCh.toFixed(1)}%）`:""}</span>}
+                      {diff!=null&&diff!==0&&<span style={{marginLeft:4,fontWeight:800,color:good?"#059669":"#dc2626"}}>{up?"▲":"▼"}{t.fmt==="pct"?(Math.abs(diff)*100).toFixed(1)+"pt":K.fmtTile(t.fmt,Math.abs(diff))}{pctCh!=null?`（${pctCh>0?"+":""}${pctCh.toFixed(1)}%）`:""}</span>}
                       {diff===0&&<span style={{marginLeft:4}}>±0</span>}
                     </div>
                     {showStatsFx&&<div style={{fontSize:10.5,color:"#475569",marginTop:4,background:"white",borderRadius:6,padding:"3px 5px",textAlign:"left",lineHeight:1.5}}>🧮 {t.fx(cur)}</div>}
@@ -6712,7 +6724,7 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
                   {["allUnit","windowUnit","newUnit","ltv"].map(k=>card(T(k)))}
                 </div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginTop:10}}>
-                  {["totalUnique","newCount","revisitCount","juKarte","acuKarte","continued","avgVisits","confirmedBk"].map(k=>card(T(k)))}
+                  {["totalUnique","newCount","revisitCount","juKarte","acuKarte","continued","avgVisits","confirmedBk","churn","churnRate"].map(k=>card(T(k)))}
                 </div>
               </>);
             })()}
@@ -6727,7 +6739,7 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>
           {[
             {label:"新規来院率",val:newRate+"%",sub:`新規${newCount}名 / 全${totalUnique}名`,color:"#059669",onClick:newPatientsList.length>0?()=>setListModal({title:`新規患者（${newPatientsList.length}名）`,items:newPatientsList}):null},
-            {label:"離反率",val:churnRate+"%",sub:`${churnCount}名が30日以上未来院`,color:"#ef4444",onClick:churnedPatientsList.length>0?()=>setListModal({title:`離反患者（${churnedPatientsList.length}名）`,items:churnedPatientsList}):null},
+            {label:"30日以上 来院なし（いま）",val:churnRate+"%",sub:`${churnCount}名が30日以上来院なし（離反数・離反率は上のカード）`,color:"#ef4444",onClick:churnedPatientsList.length>0?()=>setListModal({title:`離反患者（${churnedPatientsList.length}名）`,items:churnedPatientsList}):null},
           ].map(item=>(
             <div key={item.label} onClick={item.onClick||undefined} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:"1px solid #f1f5f9",cursor:item.onClick?"pointer":"default"}}>
               <div><div style={{fontSize:13,color:"#64748b",fontWeight:700}}>{item.label}{item.onClick&&<span style={{color:"#94a3b8",marginLeft:4}}>›</span>}</div><div style={{fontSize:11,color:"#94a3b8"}}>{item.sub}</div></div>

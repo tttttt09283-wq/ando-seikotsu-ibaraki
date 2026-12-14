@@ -46,3 +46,21 @@ test("先月の同じ期間", () => {
   assert.equal(p.totalUnique, 1);
   assert.equal(p.juKarte, 1);
 });
+
+test("離反のカード：離反数・離反率（前の期間に来院した実人数で割る）", () => {
+  const byKey = {
+    A: { key: "A", visits: [{ date: "2026-11-02" }] }, // 12/2 に離反
+    B: { key: "B", visits: [{ date: "2026-11-10" }, { date: "2026-12-01" }] },
+    C: { key: "C", visits: [{ date: "2026-10-20" }] }, // 11/20 に離反（前の期間の離反）
+  };
+  const events = [
+    { key: "A", churnDate: "2026-12-02", back: null },
+    { key: "C", churnDate: "2026-11-20", back: null },
+  ];
+  const c = K.churnKpis({ byKey, events, start: "2026-12-01", end: "2026-12-31" });
+  assert.equal(c.churn, 1);
+  assert.equal(c.churnBase, 2); // 11月に来院した A・B
+  assert.equal(c.churnRate, 0.5);
+  assert.equal(K.fmtTile("pct", c.churnRate), "50.0%");
+  assert.ok(K.TILES.some((t) => t.key === "churnRate"));
+});
