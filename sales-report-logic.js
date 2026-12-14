@@ -135,6 +135,9 @@
   }
   // 保険の請求（見込み）：部門ごとに 来院回数 × この金額（あとで実際の請求額に合わせて変えられるよう定数にしておく）
   const CLAIM_PER_VISIT={ju:1000,acu:1000};
+  // 鍼灸保険の償還払い（payments.acu_reimburse）は、患者様ご自身が保険者に請求するので、院の保険請求の見込みに数えない
+  // 1回の来院の鍼灸の会計が全部 償還払いなら請求しない来院
+  const acuClaimable=payments=>(payments||[]).some(p=>insuranceDepts(p).acu&&!p.acu_reimburse);
   const DEPTS=[{key:"ju",label:"柔整（保険診療）"},{key:"acu",label:"鍼灸保険"}];
 
   // ===== 会計1件の内訳 =====
@@ -171,7 +174,7 @@
       total:zero(),tech:zero(),goods:zero(),
       techRows:Object.fromEntries(TECH_ROWS.map(t=>[t.key,zero()])),
       juIns:zero(), acuIns:zero(),
-      dept:{ju:{visits:0,people:new Set(),amount:0},acu:{visits:0,people:new Set(),amount:0}},
+      dept:{ju:{visits:0,claimVisits:0,people:new Set(),amount:0},acu:{visits:0,claimVisits:0,people:new Set(),amount:0}},
       goodsRows:Object.fromEntries([...GOODS_KINDS.map(g=>g.key),"other"].map(k=>[k,zero()])),
       visitClass:Object.fromEntries(VISIT_CLASSES.map(c=>[c.key,zero()])),
       gender:Object.fromEntries(GENDERS.map(g=>[g.key,zero()])),
@@ -207,8 +210,8 @@
       r.nonTaxable+=sum.ins; r.taxable+=sum.total-sum.ins;
       // 部門ごとの来院数・実人数・窓口負担（保険診療＋鍼灸併用は両方に数える）
       const dj=v.payments.some(p=>insuranceDepts(p).ju), da=v.payments.some(p=>insuranceDepts(p).acu);
-      if(dj){ r.dept.ju.visits++; r.dept.ju.people.add(v.patient||v.key); r.dept.ju.amount+=sum.ju; }
-      if(da){ r.dept.acu.visits++; r.dept.acu.people.add(v.patient||v.key); r.dept.acu.amount+=sum.acu; }
+      if(dj){ r.dept.ju.visits++; r.dept.ju.claimVisits++; r.dept.ju.people.add(v.patient||v.key); r.dept.ju.amount+=sum.ju; }
+      if(da){ r.dept.acu.visits++; r.dept.acu.people.add(v.patient||v.key); r.dept.acu.amount+=sum.acu; if(acuClaimable(v.payments)) r.dept.acu.claimVisits++; }
       if(sum.ju>0){ r.juIns.count++; r.juIns.amount+=sum.ju; }
       if(sum.acu>0){ r.acuIns.count++; r.acuIns.amount+=sum.acu; }
       const c=cls[v.key]||"guest"; r.visitClass[c].count++; r.visitClass[c].amount+=sum.total;
@@ -230,7 +233,8 @@
     });
     r.staffCount=[...staff].filter(Boolean).length;
     // 実人数と請求（見込み）
-    DEPTS.forEach(d=>{ const x=r.dept[d.key]; x.peopleCount=x.people.size; x.claim=x.visits*CLAIM_PER_VISIT[d.key]; delete x.people; });
+    // 請求（見込み）＝請求する来院回数×金額（鍼灸の償還払いは院から請求しないので数えない）
+    DEPTS.forEach(d=>{ const x=r.dept[d.key]; x.peopleCount=x.people.size; x.reimburseVisits=x.visits-x.claimVisits; x.claim=x.claimVisits*CLAIM_PER_VISIT[d.key]; delete x.people; });
     r.taxIncluded=Math.round(r.taxable*10/110);
     r.netSales=r.total.amount-r.taxIncluded;
 
@@ -296,12 +300,12 @@
         v.payments.forEach(p=>{ window_+=Number(p.total_amount)||0; });
         const dj=v.payments.some(p=>insuranceDepts(p).ju), da=v.payments.some(p=>insuranceDepts(p).acu);
         if(dj){ counter.ju.visits++; counter.ju.people.add(v.patient||v.key); }
-        if(da){ counter.acu.visits++; counter.acu.people.add(v.patient||v.key); }
+        if(da){ counter.acu.visits++; counter.acu.people.add(v.patient||v.key); if(acuClaimable(v.payments)) counter.acu.claimVisits=(counter.acu.claimVisits||0)+1; }
       });
       refunds.forEach(p=>{ window_+=Number(p.total_amount)||0; });
       const m=manual[month]||{};
       const claimJu=num(m.claimJu)!==null?num(m.claimJu):counter.ju.visits*CLAIM_PER_VISIT.ju;
-      const claimAcu=num(m.claimAcu)!==null?num(m.claimAcu):counter.acu.visits*CLAIM_PER_VISIT.acu;
+      const claimAcu=num(m.claimAcu)!==null?num(m.claimAcu):(counter.acu.claimVisits||0)*CLAIM_PER_VISIT.acu;
       const claimEstimated=num(m.claimJu)===null||num(m.claimAcu)===null;
       const therapists=num(m.therapists)!==null?num(m.therapists):[...staff].filter(Boolean).length;
       const sales=window_+claimJu+claimAcu;
