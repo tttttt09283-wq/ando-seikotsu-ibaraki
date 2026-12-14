@@ -6701,7 +6701,9 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
                 const up=diff!=null&&diff>0, down=diff!=null&&diff<0;
                 const good=LOWER_IS_BETTER.has(t.key)?down:up; // 離反は減ったほうが良い
                 const pctCh=t.fmt==="pct"?null:pctCh0;
-                const onClick=t.key==="newCount"&&newPatientsList.length>0?()=>setListModal({title:`新規患者（${newPatientsList.length}名）`,items:newPatientsList})
+                // 人数のカードは押すと名前の一覧（この期間の来院回数・最後の来院日）
+                const pl=cur.lists&&cur.lists[t.key];
+                const onClick=pl&&pl.length?()=>setListModal({title:`${t.label}（${pl.length}名）`,items:pl.map(x=>({name:x.name,sub:`この期間 ${x.visits}回来院${x.last?`・最後 ${x.last}`:""}${t.key==="newCount"&&x.first?`・初回 ${x.first}`:""}`}))})
                   :t.key==="churn"&&cur.churnList&&cur.churnList.length?()=>setListModal({title:`離反（${cur.churnList.length}名・最後の来院から1か月来なかった方）`,items:cur.churnList.map(e=>({name:e.name,sub:`最終来院：${e.lastVisit}　離反日：${e.churnDate}${e.back?`　→ ${e.back} に来院`:""}`}))}):null;
                 return(
                   <div key={t.key} onClick={onClick||undefined} title={`${t.label}＝${t.fx(cur)}`} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px",textAlign:"center",cursor:onClick?"pointer":"default"}}>

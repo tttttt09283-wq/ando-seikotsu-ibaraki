@@ -64,3 +64,14 @@ test("離反のカード：離反数・離反率（前の期間に来院した�
   assert.equal(K.fmtTile("pct", c.churnRate), "50.0%");
   assert.ok(K.TILES.some((t) => t.key === "churnRate"));
 });
+
+test("人の一覧：総人数・新規・再訪・柔整/鍼灸カルテ", () => {
+  const v = K.tileKpis({ bookings, payments, start: "2026-12-01", end: "2026-12-31" });
+  assert.deepEqual([...v.lists.newCount.map((x) => x.name)], ["佐藤 花子"]);
+  assert.deepEqual([...v.lists.revisitCount.map((x) => x.name)], ["山田 太郎"]);
+  assert.deepEqual([...v.lists.acuKarte.map((x) => x.name)], ["山田 太郎"]);
+  assert.equal(v.lists.totalUnique.length, v.totalUnique);
+  const y = v.lists.juKarte.find((x) => x.name === "山田 太郎");
+  assert.equal(y.visits, 1);
+  assert.equal(y.last, "2026-12-03");
+});
