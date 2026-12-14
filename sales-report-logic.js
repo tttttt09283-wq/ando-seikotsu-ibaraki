@@ -320,7 +320,7 @@
         month, empty:n===0,
         sales, windowSales:window_, claimJu, claimAcu, claim:claimJu+claimAcu, claimEstimated,
         visits:n, karte,
-        karteJu:counter.ju.people.size, karteAcu:counter.acu.people.size, acuVisits:counter.acu.visits, juVisits:counter.ju.visits,
+        karteJu:counter.ju.people.size, karteAcu:counter.acu.people.size, acuVisits:counter.acu.visits, juVisits:counter.ju.visits, acuClaimVisits:counter.acu.claimVisits||0, prevPeople:prevPeople.size, manualClaimJu:num(m.claimJu)!==null, manualClaimAcu:num(m.claimAcu)!==null,
         newPatients:mv.filter(v=>firstVisit.has(v.key)).length, revisits:mv.filter(v=>revisit.has(v.key)).length,
         windowUnit:div(window_,n), claimUnit:div(claimJu+claimAcu,n),
         claimUnitJu:div(claimJu,counter.ju.visits), claimUnitAcu:div(claimAcu,counter.acu.visits),
