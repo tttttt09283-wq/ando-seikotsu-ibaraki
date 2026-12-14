@@ -75,3 +75,9 @@ test("人の一覧：総人数・新規・再訪・柔整/鍼灸カルテ", () =
   assert.equal(y.visits, 1);
   assert.equal(y.last, "2026-12-03");
 });
+
+test("先月との差の人：今月だけ・先月だけ", () => {
+  const d = K.diffPeople([{ name: "山田 太郎" }, { name: "佐藤 花子" }], [{ name: "山田太郎" }, { name: "鈴木 一郎" }]);
+  assert.deepEqual([...d.added.map((x) => x.name)], ["佐藤 花子"]);
+  assert.deepEqual([...d.removed.map((x) => x.name)], ["鈴木 一郎"]);
+});

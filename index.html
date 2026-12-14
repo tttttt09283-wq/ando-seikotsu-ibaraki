@@ -6703,6 +6703,19 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
                 const pctCh=t.fmt==="pct"?null:pctCh0;
                 // 人数のカードは押すと名前の一覧（この期間の来院回数・最後の来院日）
                 const pl=cur.lists&&cur.lists[t.key];
+                // 先月との差の人：今月だけの方・先月だけの方
+                const curPeople=t.key==="churn"?(cur.churnList||[]).map(e=>({name:e.name,sub:`最終来院 ${e.lastVisit}・離反日 ${e.churnDate}`})):pl;
+                const prevPeople=t.key==="churn"?(prev.churnList||[]).map(e=>({name:e.name,sub:`最終来院 ${e.lastVisit}・離反日 ${e.churnDate}`})):(prev.lists&&prev.lists[t.key]);
+                const diffPeopleOf=curPeople&&prevPeople?()=>{
+                  const d=K.diffPeople(curPeople,prevPeople);
+                  const row=x=>({name:x.name,sub:x.sub||`${x.visits!=null?`${x.visits}回来院`:""}${x.last?`・最後 ${x.last}`:""}`});
+                  setListModal({title:`${t.label}：先月との差 ${curPeople.length-prevPeople.length>0?"+":""}${curPeople.length-prevPeople.length}人`,items:[
+                    {header:`今月だけの方（先月はいなかった）${d.added.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#dc2626":"#059669"},
+                    ...(d.added.length?d.added.map(row):[{name:"—",sub:"いません"}]),
+                    {header:`先月だけの方（今月はいない）${d.removed.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#059669":"#dc2626"},
+                    ...(d.removed.length?d.removed.map(row):[{name:"—",sub:"いません"}]),
+                  ]});
+                }:null;
                 const onClick=pl&&pl.length?()=>setListModal({title:`${t.label}（${pl.length}名）`,items:pl.map(x=>({name:x.name,sub:`この期間 ${x.visits}回来院${x.last?`・最後 ${x.last}`:""}${t.key==="newCount"&&x.first?`・初回 ${x.first}`:""}`}))})
                   :t.key==="churn"&&cur.churnList&&cur.churnList.length?()=>setListModal({title:`離反（${cur.churnList.length}名・最後の来院から1か月来なかった方）`,items:cur.churnList.map(e=>({name:e.name,sub:`最終来院：${e.lastVisit}　離反日：${e.churnDate}${e.back?`　→ ${e.back} に来院`:""}`}))}):null;
                 return(
@@ -6710,7 +6723,7 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
                     <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{t.label}{onClick&&<span style={{color:"#94a3b8",marginLeft:2}}>›</span>}</div>
                     <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{K.fmtTile(t.fmt,v)}</div>
                     <div style={{fontSize:10.5,color:"#94a3b8",marginTop:2}}>先月 {K.fmtTile(t.fmt,p)}
-                      {diff!=null&&diff!==0&&<span style={{marginLeft:4,fontWeight:800,color:good?"#059669":"#dc2626"}}>{up?"▲":"▼"}{t.fmt==="pct"?(Math.abs(diff)*100).toFixed(1)+"pt":K.fmtTile(t.fmt,Math.abs(diff))}{pctCh!=null?`（${pctCh>0?"+":""}${pctCh.toFixed(1)}%）`:""}</span>}
+                      {diff!=null&&diff!==0&&<span onClick={diffPeopleOf?e=>{e.stopPropagation();diffPeopleOf();}:undefined} title={diffPeopleOf?"押すと、先月との差の方の名前":undefined} style={{marginLeft:4,fontWeight:800,color:good?"#059669":"#dc2626",cursor:diffPeopleOf?"pointer":"default",textDecoration:diffPeopleOf?"underline":"none"}}>{up?"▲":"▼"}{t.fmt==="pct"?(Math.abs(diff)*100).toFixed(1)+"pt":K.fmtTile(t.fmt,Math.abs(diff))}{pctCh!=null?`（${pctCh>0?"+":""}${pctCh.toFixed(1)}%）`:""}</span>}
                       {diff===0&&<span style={{marginLeft:4}}>±0</span>}
                     </div>
                     {showStatsFx&&<div style={{fontSize:10.5,color:"#475569",marginTop:4,background:"white",borderRadius:6,padding:"3px 5px",textAlign:"left",lineHeight:1.5}}>🧮 {t.fx(cur)}</div>}
@@ -7047,7 +7060,9 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
               <button onClick={()=>setListModal(null)} style={{background:"#f1f5f9",border:"none",borderRadius:"50%",width:26,height:26,cursor:"pointer",color:"#64748b",fontSize:14}}>✕</button>
             </div>
             <div style={{overflowY:"auto",padding:"6px 18px"}}>
-              {listModal.items.map((it,i)=>(
+              {listModal.items.map((it,i)=>it.header?(
+                <div key={i} style={{padding:"10px 0 4px",fontSize:12.5,fontWeight:900,color:it.color||"#1e3a5f",borderBottom:"2px solid "+(it.color||"#1e3a5f")}}>{it.header}</div>
+              ):(
                 <div key={i} style={{padding:"10px 0",borderBottom:i<listModal.items.length-1?"1px solid #f1f5f9":"none"}}>
                   <div style={{fontSize:13,fontWeight:700,color:"#1e293b"}}>{it.name}</div>
                   <div style={{fontSize:11,color:"#94a3b8",marginTop:1}}>{it.sub}</div>

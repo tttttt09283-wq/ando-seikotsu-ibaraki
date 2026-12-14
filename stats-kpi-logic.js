@@ -99,7 +99,13 @@
     {key:"churn",label:"離反数",fmt:"people",fx:v=>`最後の来院から1か月来なかった方（1か月たった日がこの期間）${v.churnBack!=null?`。うち戻った ${v.churnBack}人`:""}`},
     {key:"churnRate",label:"離反率",fmt:"pct",fx:v=>`離反数 ${v.churn}人 ÷ 前の期間に来院した実人数 ${v.churnBase}人`},
   );
-  const api={tileKpis,TILES,fmtTile,prevRange,shiftMonth,churnKpis};
+  // 先月との差の「人」：今月だけの方（増えた）・先月だけの方（減った）。名前の空白は同じ人とみなす
+  function diffPeople(curList,prevList){
+    const key=x=>norm(x&&x.name);
+    const ck=new Set((curList||[]).map(key)), pk=new Set((prevList||[]).map(key));
+    return {added:(curList||[]).filter(x=>!pk.has(key(x))),removed:(prevList||[]).filter(x=>!ck.has(key(x)))};
+  }
+  const api={tileKpis,TILES,fmtTile,prevRange,shiftMonth,churnKpis,diffPeople};
   if(typeof module!=="undefined"&&module.exports) module.exports=api;
   root.StatsKpi=api;
 })(typeof window!=="undefined"?window:globalThis);
