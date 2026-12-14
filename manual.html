@@ -166,6 +166,7 @@ const root = document.getElementById("root");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const yen = (v) => "¥" + Math.round(v).toLocaleString("ja-JP");
 function fmtTarget(e) {
+  if (e && e.targetText) return e.targetText; // 月次評価と同じ目標（クラス別の個人生産性・口コミなど）
   if (!e || e.target === null || e.target === undefined) return "";
   const v = e.unit === "円" ? yen(e.target) : `${Number(e.target).toLocaleString("ja-JP")}${e.unit || ""}`;
   return `${v}${e.direction || ""}`;
@@ -225,7 +226,7 @@ function render() {
     `<button class="btn btn-outline" onclick="load(true)">↻ 更新</button>` +
     `<a class="btn btn-outline" href="/incentive">📝 評価</a><a class="btn btn-outline" href="/mandala">🧭 マンダラ</a>`;
   const others = data.people.filter((p) => p.key !== v.personKey);
-  const tabs = [["rinen", "🌸 理念・共通"], ["behavior", "📗 行動マニュアル"], ["class", "📘 クラス別"], ["curriculum", "🎓 カリキュラム"], ["eval", "📊 評価基準"]];
+  const tabs = [["rinen", "🌸 理念・共通"], ["behavior", "📗 行動マニュアル"], ["class", "📘 クラス別"], ["curriculum", "🎓 カリキュラム"], ["eval", "📊 評価基準"], ...(data.pay ? [["pay", "💴 給与・昇給"]] : [])];
   if (others.length) tabs.push(["staff", "👥 スタッフ状況"]);
   if (!tabs.some(([k]) => k === view)) view = "rinen";
   let html = `<div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${view === k ? "sel" : ""}" onclick="setView('${k}')">${l}</button>`).join("")}</div>`;
@@ -238,6 +239,7 @@ function render() {
   else if (view === "class") html += classView();
   else if (view === "curriculum") html += curriculumView();
   else if (view === "eval") html += evalView();
+  else if (view === "pay") html += payView();
   else if (view === "staff") html += staffView();
   root.innerHTML = html;
 }
@@ -404,12 +406,49 @@ async function delBehavior(id) {
   await act({ action: "deleteBehavior", id });
 }
 
+// ===== 給与・昇給（評価・インセンティブと同じ数字。金額は社長・GMだけ） =====
+const monthName = (k) => { const [y, m] = String(k).split("-"); return `${y}年${Number(m)}月`; };
+const manYen = (v) => (v === null || v === undefined ? "-" : v >= 10000 && v % 1000 === 0 ? `${(v / 10000).toLocaleString("ja-JP")}万円` : `${Math.round(v).toLocaleString("ja-JP")}円`);
+function payView() {
+  const p = data.pay;
+  const pr = p.productivity;
+  const step = (x) => (x.from <= 12 ? `${x.from}か月目〜` : `${Math.ceil(x.from / 12)}年目〜`);
+  let html = `<div class="note">評価・インセンティブ（📝 評価）と同じ基準・数字です。${p.canSeeAmounts ? "金額は社長・GMにだけ表示しています。" : "給与・昇給の金額は社長・GMに確認してください。"}</div>`;
+  html += `<div class="card"><div class="card-h">🎯 クラス別の個人生産性（月の個人売上の目標）</div><div class="card-b"><table class="tbl">
+    <tr><th>クラス</th><th>目標</th></tr>
+    <tr><td>院長</td><td>${manYen(pr.manager)}</td></tr>
+    <tr><td>副院長</td><td>${manYen(pr.sub_manager)}</td></tr>
+    <tr><td>スタッフ（勤続で段階）</td><td>${pr.staff_steps.map((x) => `${step(x)} ${manYen(x.from <= 12 ? Math.min(x.target, pr.first_year_cap) : x.target)}`).join("<br>")}<div class="small">1年目は${manYen(pr.first_year_cap)}が上限。入社した月を1か月目として数えます</div></td></tr>
+    ${Object.entries(pr.special).map(([k, v]) => `<tr><td>スペシャリスト ${esc(k)}</td><td>${manYen(v.target)}</td></tr>`).join("")}
+  </table><div class="small" style="margin-top:6px;">個人売上 ＝ 窓口実績＋保険請求。時短勤務の人は 目標 × 常勤換算。月給30万円以上のスタッフは副院長のクラスの目標になることがあります。</div></div></div>`;
+  html += `<div class="card"><div class="card-h">💴 給与のしくみ</div><div class="card-b">
+    <div>月給 ＝ <b>基本給 ＋ 資格手当 ＋ 固定残業代 ＋ 役職手当（マネジメント）／技術手当（スペシャリスト）</b></div>
+    <div class="small" style="margin-top:4px;">同じ段（G3〜G6）なら、基本給・資格手当・固定残業代はコースが違っても同じ。スペシャリストの技術手当は、マネジメントの役職手当より少なくなります。スペシャリストは、売上に応じた給与（個人売上 × 給与率。保障給を下回らない）も検討中です。</div>
+    ${p.table ? `<table class="tbl" style="margin-top:8px;"><tr><th>段</th><th>基本給</th><th>資格手当</th><th>固定残業代</th><th>役職手当</th><th>技術手当</th></tr>${p.table.map((r) => `<tr><td>${esc(r.level)}</td><td>${manYen(r.base)}</td><td>${manYen(r.license)}</td><td>${manYen(r.overtime)}</td><td>${manYen(r.mgmt)}</td><td>${r.special === null ? "—" : manYen(r.special)}</td></tr>`).join("")}</table><div class="small">（社長・GMだけに表示）評価・インセンティブの「キャリアコース・給与」と同じ金額です。</div>` : ""}
+  </div></div>`;
+  const o = p.overall;
+  html += `<div class="card"><div class="card-h">📈 昇給・降給・昇格（半期の総合評価 ${o.max}点）</div><div class="card-b">
+    <div class="small">総合点 ＝ 半期査定（100点）＋ 月次評価の半期平均（100点）。半期は1〜6月・7〜12月。</div>
+    <table class="tbl" style="margin-top:6px;"><tr><th>ランク</th><th>総合点</th><th>給与</th>${p.canSeeAmounts ? "<th>改定額（月額）</th>" : ""}<th>役職</th></tr>
+    ${o.rules.map((r) => `<tr><td><b>${esc(r.rank)}</b></td><td>${r.min}点以上</td><td>${esc(r.salary)}</td>${p.canSeeAmounts ? `<td>${r.raise ? `${r.salary === "降給" ? "−" : "＋"}${manYen(r.raise)}` : "-"}</td>` : ""}<td>${esc(r.position)}</td></tr>`).join("")}</table>
+    <ul class="small" style="margin-top:8px;line-height:1.8;">
+      <li><b>時短正社員</b>：評価は正社員と同じ。改定額は「正社員の額 × 常勤換算」。</li>
+      <li><b>アルバイト・パート</b>：行動と社会人の基本で評価し、時給で改定します（S・Aは時給を上げる${p.partTimeHourly ? `：S＋${p.partTimeHourly.S}円・A＋${p.partTimeHourly.A}円` : ""}。B〜Dは据え置き。時給は下げません）。</li>
+      <li><b>昇格</b>：次のクラスの昇格要件を満たし、半期の月次評価の平均がA（80点）以上。<b>降格・改善指導</b>：今のクラスの降格の条件に当たる、または月次評価がD（50点未満）が2か月連続。Cは改善指導。</li>
+      <li>有給休暇の取得や、急な病気などやむを得ない休みそのものは評価しません。</li>
+    </ul></div></div>`;
+  html += `<div class="card"><div class="card-h">🎁 インセンティブ規定</div><div class="card-b"><table class="tbl"><tr><th>対象</th><th>条件</th>${p.canSeeAmounts ? "<th>金額</th>" : ""}</tr>
+    ${p.incentive.map((r) => `<tr><td>${esc(r.label)}</td><td>${esc(r.condition)}</td>${p.canSeeAmounts ? `<td>${esc(r.amount || "")}</td>` : ""}</tr>`).join("")}</table></div></div>`;
+  return html;
+}
+
 // ===== 評価基準（評価項目との対応） =====
 function evalView() {
   const g = grade;
   const rows = data.evaluation[g] || [];
   let html = gradeChips("setGrade", g);
   html += `<div class="note">月次評価（📝 評価）の項目を、<b>施術者／社会人</b> と <b>定量（数字）／定性（行動・姿勢）</b> に分けて表示しています。点数は「獲得点÷満点×100」で、配分は評価画面の「評価配分」で決まります。</div>`;
+  if (data.pay && data.pay.reviewUpcoming) html += `<div class="note">⭐ ${esc(monthName(data.pay.reviewUpcoming))}から、口コミは<b>院全体の成果</b>として評価します。個人の「口コミ獲得数」はなくなり、副院長・院長だけが「自院口コミ獲得目標達成率」（目標＝前月の自院新患数×${data.pay.reviewPolicy.rate_pct}%）で評価されます。${esc(data.pay.reviewRule)}</div>`;
   const cell = (area, measure) => rows.filter((r) => r.area === area && r.measure === measure);
   const unassigned = rows.filter((r) => !r.area);
   const list = (l) => l.length ? l.map((r) => `<div class="item"><div class="t">${esc(r.label)}${r.required ? ` <span class="tag tag-req">必須</span>` : ""}</div>
