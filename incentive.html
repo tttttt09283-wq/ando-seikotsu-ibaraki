@@ -324,7 +324,7 @@ async function savePayroll(month) {
 async function logout() {
   ssSet(PIN_KEY, null);
   await supabaseClient.auth.signOut().catch(() => {});
-  data = null; halfKey = null; evalData = null; evalSelected = null; loginsData = null; view = "incentive";
+  data = null; halfKey = null; evalData = null; evalSelected = null; loginsData = null; reviewData = null; view = "incentive";
   renderLogin();
 }
 
@@ -336,14 +336,18 @@ function render() {
   document.getElementById("topActions").innerHTML =
     `<a class="btn btn-outline" style="text-decoration:none;" href="/manual">📘 マニュアル</a>` +
     `<a class="btn btn-outline" style="text-decoration:none;" href="/mandala">🧭 マンダラ・KDI</a>` +
-    `<button class="btn btn-outline" onclick="${view === "evaluation" ? "loadEval(true)" : view === "logins" ? "loginsData=null;render()" : "load(true)"}">↻ 最新に更新</button>` +
+    `<button class="btn btn-outline" onclick="${view === "evaluation" ? "loadEval(true)" : view === "reviews" ? "loadReviews(true)" : view === "logins" ? "loginsData=null;render()" : "load(true)"}">↻ 最新に更新</button>` +
     `<button class="btn btn-outline" onclick="logout()">ログアウト</button>`;
 
-  const tabs = `<div class="tabs"><button class="tab ${view === "incentive" ? "sel" : ""}" onclick="view='incentive';render()">💰 インセンティブ</button><button class="tab ${view === "evaluation" ? "sel" : ""}" onclick="view='evaluation';render()">📝 月次評価</button>${data.canManageLogins ? `<button class="tab ${view === "logins" ? "sel" : ""}" onclick="view='logins';render()">🔑 ログイン設定</button>` : ""}</div>`;
+  const tabs = `<div class="tabs"><button class="tab ${view === "incentive" ? "sel" : ""}" onclick="view='incentive';render()">💰 インセンティブ</button><button class="tab ${view === "evaluation" ? "sel" : ""}" onclick="view='evaluation';render()">📝 月次評価</button><button class="tab ${view === "reviews" ? "sel" : ""}" onclick="view='reviews';render()">⭐ 口コミ（院別）</button>${data.canManageLogins ? `<button class="tab ${view === "logins" ? "sel" : ""}" onclick="view='logins';render()">🔑 ログイン設定</button>` : ""}</div>`;
   root.classList.toggle("wide", view === "evaluation" && !!itemEditor); // 表形式の設定画面は横に広く
   root.classList.toggle("with-side", view === "incentive");
   if (view === "evaluation") {
     root.innerHTML = tabs + renderEvaluation();
+    return;
+  }
+  if (view === "reviews") {
+    root.innerHTML = tabs + renderReviews();
     return;
   }
   if (view === "logins") {
@@ -557,6 +561,122 @@ function rulesCard() {
 }
 
 // ===== 月次評価 =====
+// ===== 院別口コミ管理・全社ダッシュボード（/api/evaluation?__reviews=1） =====
+// 口コミは院全体の成果。目標 ＝ 前月の自院新患数 × 30%（切り上げ）、実績 ＝ 当月末の口コミ件数 − 前月末の件数
+let reviewData = null, reviewMonth = null, reviewLoading = false, reviewMsg = "";
+const REVIEW_COLORS = { green: "#16a34a", yellow: "#eab308", red: "#dc2626", gray: "#94a3b8" };
+async function loadReviews(refresh) {
+  if (reviewLoading) return;
+  reviewLoading = true;
+  if (view === "reviews") root.innerHTML = `<div class="center">口コミを読み込み中...</div>`;
+  try {
+    const auth = await authHeader();
+    if (!auth) { renderLogin(); return; }
+    const res = await fetch(`/api/evaluation?__reviews=1&month=${encodeURIComponent(reviewMonth || "")}${refresh ? "&refresh=1" : ""}`, { headers: { Authorization: auth } });
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 401) { renderLogin(json.error); return; }
+    if (!res.ok) throw new Error(json.error || `読み込みに失敗しました（HTTP ${res.status}）`);
+    reviewData = json; reviewMonth = json.month;
+  } catch (e) { reviewData = { error: e.message }; }
+  finally { reviewLoading = false; }
+  render();
+}
+async function reviewPost(body) {
+  const auth = await authHeader();
+  if (!auth) { renderLogin(); return; }
+  reviewMsg = "保存中...";
+  render();
+  try {
+    const res = await fetch("/api/evaluation?__reviews=1", { method: "POST", headers: { Authorization: auth, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, month: body.month || reviewMonth }) });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || `保存できませんでした（HTTP ${res.status}）`);
+    reviewData = json; reviewMonth = json.month; reviewMsg = "✅ 保存しました";
+  } catch (e) { reviewMsg = `⚠️ ${e.message}`; }
+  render();
+}
+function saveReviewCountForm(clinic) {
+  const v = (id) => (document.getElementById(id) || {}).value || "";
+  reviewPost({ action: "saveCount", clinic, month: v(`rvm_${clinic}`), total: v(`rvt_${clinic}`), recordedOn: v(`rvd_${clinic}`), memo: v(`rvn_${clinic}`) }).then(() => { reviewMonth = reviewData && reviewData.month; });
+}
+function saveReviewPolicyForm() {
+  reviewPost({ action: "savePolicy", start_month: (document.getElementById("rvp_start") || {}).value, rate_pct: (document.getElementById("rvp_rate") || {}).value });
+}
+const rvPct = (r) => (r === null || r === undefined ? "-" : `${Math.round(r * 1000) / 10}%`);
+const rvNum = (v, unit = "") => (v === null || v === undefined ? "-" : `${v}${unit}`);
+// 進捗バー：表示は100%を超えてもよい（バーの長さは100%まで）。色は100%以上 緑・70%以上 黄・70%未満 赤・未入力や対象外 灰
+function reviewBar(rate, color, label) {
+  const c = REVIEW_COLORS[color] || REVIEW_COLORS.gray;
+  const w = rate === null || rate === undefined ? 0 : Math.max(0, Math.min(1, rate)) * 100;
+  return `<div style="min-width:140px;"><div style="height:10px;background:#f1f5f9;border-radius:6px;overflow:hidden;"><div style="height:100%;width:${w}%;background:${c};"></div></div><div class="small" style="color:${c};font-weight:800;margin-top:2px;">${rate === null || rate === undefined ? esc(label || "-") : rvPct(rate)}</div></div>`;
+}
+// 縦棒グラフ（月別推移）：実績の棒と目標の線
+function reviewMonthChart(history) {
+  const max = Math.max(1, ...history.map((h) => Math.max(h.actual || 0, h.target || 0)));
+  const bars = history.map((h) => {
+    const ah = h.actual && h.actual > 0 ? (h.actual / max) * 100 : 0, th = h.target ? (h.target / max) * 100 : null;
+    const col = REVIEW_COLORS[h.status === "ok" ? (h.displayRate >= 1 ? "green" : h.displayRate >= 0.7 ? "yellow" : "red") : "gray"];
+    return `<div style="flex:1;min-width:22px;display:flex;flex-direction:column;align-items:center;gap:2px;" title="${esc(monthLabel(h.month))}：実績${rvNum(h.actual, "件")}／目標${rvNum(h.target, "件")}">
+      <div style="position:relative;height:90px;width:100%;display:flex;align-items:flex-end;justify-content:center;">
+        <div style="width:60%;height:${ah}%;background:${col};border-radius:3px 3px 0 0;"></div>
+        ${th !== null ? `<div style="position:absolute;left:10%;right:10%;bottom:${th}%;border-top:2px dashed #1e3a5f;"></div>` : ""}
+      </div><div class="small">${Number(h.month.slice(5))}月</div><div class="small" style="font-weight:800;">${rvNum(h.actual)}</div></div>`;
+  }).join("");
+  return `<div style="display:flex;gap:4px;align-items:flex-end;overflow-x:auto;">${bars}</div><div class="small" style="margin-top:4px;">棒＝実績（件）、点線＝目標（件）。灰色＝未入力・対象外</div>`;
+}
+// 横棒グラフ（院別比較）：達成率
+function reviewClinicChart(clinics) {
+  return clinics.map((c) => `<div style="display:grid;grid-template-columns:70px 1fr;gap:8px;align-items:center;margin:6px 0;"><div class="small" style="font-weight:800;">${esc(c.clinic)}</div>${reviewBar(c.displayRate, c.color, c.label)}</div>`).join("");
+}
+function renderReviews() {
+  if (!reviewData && !reviewLoading) { loadReviews(); return `<div class="center">口コミを読み込み中...</div>`; }
+  if (!reviewData) return `<div class="center">口コミを読み込み中...</div>`;
+  if (reviewData.error && !reviewData.clinics) return `<div class="card"><div class="card-b"><div class="err">${esc(reviewData.error)}</div><button class="btn btn-blue" onclick="reviewData=null;render()">もう一度読み込む</button></div></div>`;
+  const d = reviewData, m = d.month;
+  let html = `<div class="card"><div class="card-h">⭐ 口コミ（院全体の成果）<span style="display:flex;gap:6px;align-items:center;"><button class="chip" onclick="reviewMonth=shiftMonth(reviewMonth,-1);reviewData=null;render()">◀</button><b>${esc(monthLabel(m))}</b><button class="chip" onclick="reviewMonth=shiftMonth(reviewMonth,1);reviewData=null;render()">▶</button></span></div><div class="card-b">
+    <div class="banner" style="background:#eff6ff;border:1px solid #bfdbfe;margin-top:0;">📌 ${esc(d.rule)}</div>
+    <div class="small" style="margin-top:8px;line-height:1.7;">目標 ＝ 前月の自院新患数 × ${d.policy.rate_pct}%（小数点以下切り上げ）。実績 ＝ 当月末の口コミ件数（Googleマップ・累計）− 前月末の件数。副院長・院長の月次評価「自院口コミ獲得目標達成率」に自動で入ります（評価に使う達成率は100%まで）。前月の新患が0名の院は評価の対象外です。<br>新しい口コミ評価の適用開始：<b>${esc(monthLabel(d.policy.start_month))}</b>${d.applies ? "" : `（${esc(monthLabel(m))}は適用前のため参考表示）`}</div>
+    ${d.canEditPolicy ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;"><span class="small">設定（社長・GM）：適用開始年月</span><input type="month" id="rvp_start" value="${esc(d.policy.start_month)}"/><span class="small">割合</span><input id="rvp_rate" class="num" style="width:56px;" value="${d.policy.rate_pct}"/>%<button class="btn btn-save" onclick="saveReviewPolicyForm()">設定を保存</button></div>` : ""}
+    ${reviewMsg ? `<div class="small" style="margin-top:6px;font-weight:800;">${esc(reviewMsg)}</div>` : ""}
+    ${d.error ? `<div class="err" style="margin-top:6px;">${esc(d.error)}</div>` : ""}${d.npError ? `<div class="err" style="margin-top:6px;">${esc(d.npError)}</div>` : ""}
+  </div></div>`;
+  if (d.dashboard && d.total) {
+    const t = d.total;
+    html += `<div class="card"><div class="card-h">🏢 全院の口コミ獲得状況（${esc(monthLabel(m))}）</div><div class="card-b"><div class="scroll"><table>
+      <tr><th class="l">院名</th><th>前月新患数</th><th>当月目標</th><th>当月実績</th><th class="l">達成率</th><th>残り</th><th class="l">達成状況</th></tr>
+      ${d.clinics.map((c) => `<tr><td class="l"><b>${esc(c.clinic)}</b></td><td>${rvNum(c.newPatientsPrev, "名")}</td><td>${rvNum(c.target, "件")}</td><td>${rvNum(c.actual, "件")}</td><td class="l">${reviewBar(c.displayRate, c.color, c.label)}</td><td>${rvNum(c.remaining, "件")}</td><td class="l">${esc(c.label)}</td></tr>`).join("")}
+      <tr style="border-top:2px solid #1e3a5f;"><td class="l"><b>全院合計</b></td><td>${rvNum(t.newPatientsPrev, "名")}</td><td>${rvNum(t.target, "件")}</td><td>${rvNum(t.actual, "件")}</td><td class="l">${reviewBar(t.displayRate, t.color, "対象の院なし")}</td><td>${rvNum(t.remaining, "件")}</td><td class="l small">${t.counted}院で集計${t.missing ? `／未入力 ${t.missing}院` : ""}${t.excluded ? `／対象外 ${t.excluded}院` : ""}</td></tr>
+    </table></div><div class="small" style="margin-top:6px;">全院の達成率 ＝ 全院の実績の合計 ÷ 全院の目標の合計（院ごとの達成率の平均ではありません）。未入力・対象外の院は合計に入れていません。GM・BMの人事評価の項目にはしていません。</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:12px;"><div><div class="small" style="font-weight:800;margin-bottom:4px;">月別推移（全院合計）</div>${reviewMonthChart(d.totalHistory.map((h) => ({ ...h, status: h.target ? "ok" : "missing_new" })))}</div><div><div class="small" style="font-weight:800;margin-bottom:4px;">院別比較（達成率）</div>${reviewClinicChart(d.clinics)}</div></div>
+    </div></div>`;
+  }
+  for (const c of d.clinics) {
+    const rec = c.records.slice().reverse();
+    html += `<div class="card"><div class="card-h">🏥 ${esc(c.clinic)}院 の口コミ（${esc(monthLabel(m))}）</div><div class="card-b">
+      <div class="kpis">
+        <div class="kpi"><div class="k">前月の新患数</div><div class="v">${rvNum(c.newPatientsPrev, "名")}</div><div class="s">${esc(monthLabel(c.prevMonth))}</div></div>
+        <div class="kpi"><div class="k">口コミ獲得目標</div><div class="v">${rvNum(c.target, "件")}</div><div class="s">前月新患 × ${d.policy.rate_pct}%</div></div>
+        <div class="kpi"><div class="k">当月の獲得実績</div><div class="v">${rvNum(c.actual, "件")}</div></div>
+        <div class="kpi"><div class="k">目標達成率</div>${reviewBar(c.displayRate, c.color, c.label)}</div>
+        <div class="kpi"><div class="k">目標までの残り</div><div class="v">${rvNum(c.remaining, "件")}</div><div class="s">${esc(c.label)}</div></div>
+        <div class="kpi"><div class="k">累計の口コミ数</div><div class="v">${rvNum(c.cumulative, "件")}</div></div>
+      </div>
+      <div style="margin-top:12px;"><div class="small" style="font-weight:800;margin-bottom:4px;">月別の口コミ獲得推移</div>${reviewMonthChart(c.history)}</div>
+      ${c.canEdit ? `<div style="margin-top:12px;padding:10px;border-radius:10px;background:#f8fafc;"><div class="small" style="font-weight:800;margin-bottom:6px;">月末の口コミ件数（Googleマップの累計）を記録する（月1回・月末）</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input type="month" id="rvm_${esc(c.clinic)}" value="${esc(m)}"/>
+          <input id="rvt_${esc(c.clinic)}" inputmode="numeric" placeholder="例 41" style="width:90px;" value="${(c.records.find((r) => r.month === m) || {}).total ?? ""}"/>件
+          <input type="date" id="rvd_${esc(c.clinic)}" value="${esc(todayKey())}"/>
+          <input id="rvn_${esc(c.clinic)}" placeholder="メモ（任意）" style="width:160px;"/>
+          <button class="btn btn-save" onclick="saveReviewCountForm('${esc(c.clinic)}')">記録</button>
+        </div><div class="small" style="margin-top:4px;">当月の獲得実績は、前月末の件数との差で自動で出ます。前月末の件数も記録してください。</div></div>` : ""}
+      ${rec.length ? `<details style="margin-top:10px;"><summary class="small">記録の一覧（${rec.length}件）</summary><div class="scroll"><table><tr><th class="l">月</th><th>月末の件数</th><th class="l">見た日</th><th class="l">記録した人</th><th class="l">メモ</th></tr>${rec.map((r) => `<tr><td class="l">${esc(monthLabel(r.month))}</td><td>${r.total}件</td><td class="l">${esc(r.recordedOn || "-")}</td><td class="l">${esc(r.by || "-")}</td><td class="l">${esc(r.memo || "")}</td></tr>`).join("")}</table></div></details>` : ""}
+    </div></div>`;
+  }
+  if (!d.clinics.length) html += `<div class="card"><div class="card-b muted">表示できる院がありません。</div></div>`;
+  return html;
+}
+const todayKey = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+
 let evalData = null;
 let evalMonth = null;     // "2027-01"
 let evalSelected = null;  // 開いている人のkey
