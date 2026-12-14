@@ -460,6 +460,117 @@
     };
   }
 
+  // ===== クラス別の個人生産性（月の個人売上の目標）とスペシャリストの売上連動給与 =====
+  // 個人売上 ＝ 窓口＋保険請求（台帳「進捗売上実績」の個人）。目標はクラスで決める：
+  //   院長 120万・副院長 130万（院長は管理業務の時間があるので副院長より低い）
+  //   スタッフ 100万。勤続で段階を踏む（入社からの月数で区切る）。1年目は上限 80万（firstYearCap）
+  //   スペシャリスト（S1〜S3）：目標に加えて、給与を売上から計算する（売上 × 給与率。ただし保障給を下回らない）
+  //   BM・GM・受付・本部など、直接売上で見ない人は対象外
+  //   常勤換算（fte）が1未満の人（時短など）は、目標 × 常勤換算
+  const PRODUCTIVITY_DEFAULTS = {
+    manager: 1200000,
+    sub_manager: 1300000,
+    first_year_cap: 800000,
+    // 入社からの月数（入社した月＝1か月目）→ 目標。1〜12か月目が1年目
+    staff_steps: [
+      { from: 1, target: 400000 }, { from: 4, target: 600000 }, { from: 7, target: 800000 },
+      { from: 13, target: 900000 }, { from: 25, target: 1000000 },
+    ],
+    // スペシャリスト：給与率（売上に対する割合。0.3 ＝ 30%）と保障給（月）は社長が決める（未設定なら計算しない）
+    // 給与率・保障給は別の設定 productivity_pay に保存する（給与を見てよい人だけが読める）
+    special: {
+      S1: { target: 1100000, rate: null, guarantee: null },
+      S2: { target: 1300000, rate: null, guarantee: null },
+      S3: { target: 1500000, rate: null, guarantee: null },
+    },
+  };
+  const PRODUCTIVITY_CLASS_LABELS = { manager: "院長", sub_manager: "副院長", staff: "スタッフ", S1: "スペシャリスト S1", S2: "スペシャリスト S2", S3: "スペシャリスト S3" };
+  const SPECIAL_OF_LEVEL = { G3: "S1", G4: "S2", G5: "S3", G6: "S3" };
+
+  // 保存してある設定（ehms_settings の productivity と productivity_pay）に初期値を重ねる。おかしな値は初期値に戻す
+  function productivitySettings(raw, payRaw) {
+    const r = raw || {}, d = PRODUCTIVITY_DEFAULTS;
+    const pos = (v, def) => (num(v) !== null && num(v) > 0 ? num(v) : def);
+    const steps = Array.isArray(r.staff_steps)
+      ? r.staff_steps.map((s) => ({ from: Math.round(num(s && s.from)), target: num(s && s.target) })).filter((s) => s.from >= 1 && s.target > 0).sort((a, b) => a.from - b.from)
+      : [];
+    if (steps.length && steps[0].from !== 1) steps.unshift({ from: 1, target: steps[0].target });
+    const special = {};
+    for (const k of ["S1", "S2", "S3"]) {
+      const s = (r.special && r.special[k]) || {};
+      const pp = (payRaw && payRaw.special && payRaw.special[k]) || {};
+      const rate = num(pp.rate);
+      special[k] = { target: pos(s.target, d.special[k].target), rate: rate !== null && rate > 0 && rate < 1 ? rate : null, guarantee: num(pp.guarantee) !== null && num(pp.guarantee) >= 0 ? num(pp.guarantee) : null };
+    }
+    return {
+      manager: pos(r.manager, d.manager), sub_manager: pos(r.sub_manager, d.sub_manager), first_year_cap: pos(r.first_year_cap, d.first_year_cap),
+      staff_steps: steps.length ? steps : d.staff_steps.map((s) => ({ ...s })), special,
+    };
+  }
+
+  // 入社からの月数（入社した月 ＝ 1か月目）。入社日が無い・入社前の月は null
+  function serviceMonths(joinedOn, monthKey) {
+    const j = /^(\d{4})-(\d{2})/.exec(String(joinedOn || "")), m = /^(\d{4})-(\d{2})/.exec(String(monthKey || ""));
+    if (!j || !m) return null;
+    const n = (Number(m[1]) * 12 + Number(m[2])) - (Number(j[1]) * 12 + Number(j[2])) + 1;
+    return n >= 1 ? n : null;
+  }
+
+  // クラス：台帳の等級（G1〜G6・-S・-R）とキャリアコース（special）を優先し、無ければ役職名で判断する
+  function productivityClass({ grade, track, position }) {
+    const g = String(grade || "").trim(), p = String(position || "");
+    if (/^S[1-3]$/.test(g)) return g;
+    if (track === "special" && SPECIAL_OF_LEVEL[g]) return SPECIAL_OF_LEVEL[g];
+    if (g === "G4") return "manager";
+    if (g === "G3") return "sub_manager";
+    if (g === "G1" || g === "G2" || g === "-S") return "staff";
+    if (g) return null; // G5・G6・-R（受付・事務）など
+    if (/受付|事務|本部/.test(p)) return null;
+    if (/副院長/.test(p)) return "sub_manager";
+    if (/院長/.test(p)) return "manager";
+    if (/施術|スタッフ|チーフ|新人/.test(p)) return "staff";
+    return null;
+  }
+
+  // その月の目標。staff は勤続の段階（1年目は上限まで）、入社日が無ければ一番上の段階として扱い assumed を付ける
+  function productivityTarget({ cls, settings, joinedOn, monthKey, fte }) {
+    const s = productivitySettings(settings);
+    if (!cls) return { target: null, reason: "対象外（直接売上の目標なし）" };
+    let base, months = null, assumed = false, step = "";
+    if (cls === "manager" || cls === "sub_manager") base = s[cls];
+    else if (/^S[1-3]$/.test(cls)) base = s.special[cls].target;
+    else {
+      months = serviceMonths(joinedOn, monthKey);
+      const steps = s.staff_steps;
+      const hit = months === null ? steps[steps.length - 1] : steps.filter((x) => x.from <= months).pop() || steps[0];
+      assumed = months === null;
+      base = hit.target;
+      if (months !== null && months <= 12) base = Math.min(base, s.first_year_cap);
+      step = months === null ? "入社日未入力（最終段階として計算）" : months <= 12 ? `1年目（${months}か月目）` : `${Math.ceil(months / 12)}年目（${months}か月目）`;
+    }
+    const f = num(fte);
+    const scale = f !== null && f > 0 && f < 1 ? f : 1;
+    const target = base * scale;
+    return {
+      cls, label: PRODUCTIVITY_CLASS_LABELS[cls], base, target, months, assumed, step, fte: scale,
+      explain: explain(target, scale < 1 ? "目標 ＝ クラスの目標 × 常勤換算" : "目標 ＝ クラスの目標", { クラスの目標: base, 常勤換算: scale, 勤続: step || null }),
+    };
+  }
+
+  // スペシャリストの売上連動給与：給与 ＝ max（保障給、個人売上 × 給与率）。人件費率は 社保込みの給与 ÷ 個人売上
+  function specialistPay({ sales, rate, guarantee, socialRate }) {
+    const S = num(sales), r = num(rate), g = num(guarantee) ?? 0, soc = num(socialRate) ?? 0;
+    if (r === null || r <= 0) return { pay: null, reason: "給与率が未設定" };
+    if (S === null) return { pay: null, reason: "個人売上が無い" };
+    const salesPay = S * r;
+    const pay = Math.max(g, salesPay);
+    return {
+      sales: S, rate: r, guarantee: g, salesPay, pay, guaranteed: g > salesPay,
+      laborRatio: ratio(pay * (1 + soc), S),
+      explain: explain(pay, "給与 ＝ 個人売上 × 給与率（保障給を下回るときは保障給）", { 個人売上: S, 給与率: r, 保障給: g }),
+    };
+  }
+
   root.EHMS = {
     CALC_VERSION, SECTIONS, SECTION_LABELS, num, sumOrNull, ratio, explain,
     fiscalYearOf, fiscalMonths, shiftMonth,
@@ -467,5 +578,6 @@
     requiredSales, raiseImpact, breakEven, staffing, alerts,
     dailyTotalToRecords, employmentCost, productivity, requiredSalesText, requiredSalesBreakdown, feasibility, staffingByDemand, weekdayNeeds,
     laborPolicy, bonusTarget, dailyProfit,
+    PRODUCTIVITY_DEFAULTS, PRODUCTIVITY_CLASS_LABELS, productivitySettings, serviceMonths, productivityClass, productivityTarget, specialistPay,
   };
 })(typeof window !== "undefined" ? window : globalThis);
