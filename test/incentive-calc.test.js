@@ -141,3 +141,10 @@ test("個人PASSは名字（フルネーム・空白の違いもOK）", async ()
   assert.equal(sameSurname("定井 彪雅", "彪雅"), false);
   assert.equal(sameSurname("定井 彪雅", ""), false);
 });
+
+test("台帳の評価シートに無いアルバイト（兼若）は、アルバイト・パート（-P）として評価する", () => {
+  const p = model.people.find((x) => x.key === "兼若萌々");
+  assert.ok(p, "兼若が人の一覧にいる");
+  assert.equal(p.grade, "-P");
+  assert.deepEqual(p.clinics, ["茨木"]);
+});
