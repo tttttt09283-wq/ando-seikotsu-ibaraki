@@ -6708,12 +6708,18 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
                 const prevPeople=t.key==="churn"?(prev.churnList||[]).map(e=>({name:e.name,sub:`最終来院 ${e.lastVisit}・離反日 ${e.churnDate}`})):(prev.lists&&prev.lists[t.key]);
                 const diffPeopleOf=curPeople&&prevPeople?()=>{
                   const d=K.diffPeople(curPeople,prevPeople);
+                  // 先月だけの方でも、今月来ている方は分かるように（カルテ数は会計の保険の種類で数えるため、今月の会計で保険を選んでいないと入らない）
+                  const nk=n=>String(n||"").replace(/[\s　]/g,"");
+                  const curVisitors=new Map(((cur.lists&&cur.lists.totalUnique)||[]).map(x=>[nk(x.name),x]));
+                  const what={juKarte:"柔整の会計なし",acuKarte:"鍼灸保険の会計なし",newCount:"新規ではない",revisitCount:"",totalUnique:"",churn:""}[t.key]||"";
                   const row=x=>({name:x.name,sub:x.sub||`${x.visits!=null?`${x.visits}回来院`:""}${x.last?`・最後 ${x.last}`:""}`});
+                  const rowPrev=x=>{ const r=row(x); const c=curVisitors.get(nk(x.name)); return c&&t.key!=="churn"?{...r,name:`${x.name}　🔵 今月も来院あり${what?`（${what}）`:""}`,sub:`${r.sub}　／今月 ${c.visits}回来院・最後 ${c.last}`}:r; };
                   setListModal({title:`${t.label}：先月との差 ${curPeople.length-prevPeople.length>0?"+":""}${curPeople.length-prevPeople.length}人`,items:[
                     {header:`今月だけの方（先月はいなかった）${d.added.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#dc2626":"#059669"},
                     ...(d.added.length?d.added.map(row):[{name:"—",sub:"いません"}]),
-                    {header:`先月だけの方（今月はいない）${d.removed.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#059669":"#dc2626"},
-                    ...(d.removed.length?d.removed.map(row):[{name:"—",sub:"いません"}]),
+                    {header:`先月だけの方（今月は「${t.label}」に入っていない）${d.removed.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#059669":"#dc2626"},
+                    ...(d.removed.length?d.removed.map(rowPrev):[{name:"—",sub:"いません"}]),
+                    ...(["juKarte","acuKarte"].includes(t.key)&&d.removed.some(x=>curVisitors.has(nk(x.name)))?[{header:"🔵 の方は今月も来ていますが、今月の会計で保険（"+(t.key==="juKarte"?"保険診療":"鍼灸")+"）が選ばれていません。保険で施術しているなら、会計画面で保険の種類を選んでください",color:"#2563eb"}]:[]),
                   ]});
                 }:null;
                 const onClick=pl&&pl.length?()=>setListModal({title:`${t.label}（${pl.length}名）`,items:pl.map(x=>({name:x.name,sub:`この期間 ${x.visits}回来院${x.last?`・最後 ${x.last}`:""}${t.key==="newCount"&&x.first?`・初回 ${x.first}`:""}`}))})
@@ -6724,7 +6730,7 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
                     <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{K.fmtTile(t.fmt,v)}</div>
                     <div style={{fontSize:10.5,color:"#94a3b8",marginTop:2}}>先月 {K.fmtTile(t.fmt,p)}
                       {diff!=null&&diff!==0&&<span onClick={diffPeopleOf?e=>{e.stopPropagation();diffPeopleOf();}:undefined} title={diffPeopleOf?"押すと、先月との差の方の名前":undefined} style={{marginLeft:4,fontWeight:800,color:good?"#059669":"#dc2626",cursor:diffPeopleOf?"pointer":"default",textDecoration:diffPeopleOf?"underline":"none"}}>{up?"▲":"▼"}{t.fmt==="pct"?(Math.abs(diff)*100).toFixed(1)+"pt":K.fmtTile(t.fmt,Math.abs(diff))}{pctCh!=null?`（${pctCh>0?"+":""}${pctCh.toFixed(1)}%）`:""}</span>}
-                      {diff===0&&<span style={{marginLeft:4}}>±0</span>}
+                      {diff===0&&<span onClick={diffPeopleOf?e=>{e.stopPropagation();diffPeopleOf();}:undefined} title={diffPeopleOf?"押すと、先月との差の方の名前（人数が同じでも、入れ替わった方がいることがあります）":undefined} style={{marginLeft:4,cursor:diffPeopleOf?"pointer":"default",textDecoration:diffPeopleOf?"underline":"none"}}>±0</span>}
                     </div>
                     {showStatsFx&&<div style={{fontSize:10.5,color:"#475569",marginTop:4,background:"white",borderRadius:6,padding:"3px 5px",textAlign:"left",lineHeight:1.5}}>🧮 {t.fx(cur)}</div>}
                   </div>);
