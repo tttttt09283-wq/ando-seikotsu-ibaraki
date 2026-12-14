@@ -156,7 +156,8 @@ const ehProdSet = () => EHMS.productivitySettings(eh().settings.productivity, eh
 function ehProdOf(x) {
   if (!x.direct_sales) return { cls: null, target: null, reason: "直接売上で評価しない" };
   const p = ehLedgerPerson(x.name);
-  const cls = EHMS.productivityClass({ grade: p && p.grade, track: p && S.model && S.model.tracks ? S.model.tracks[p.key] : null, position: x.position });
+  // スタッフごとに指定したクラス（productivity_class）が先。無ければ台帳の等級・キャリアコース・役職名から自動
+  const cls = x.productivity_class || EHMS.productivityClass({ grade: p && p.grade, track: p && S.model && S.model.tracks ? S.model.tracks[p.key] : null, position: x.position });
   return EHMS.productivityTarget({ cls, settings: eh().settings.productivity, joinedOn: x.joined_on, monthKey: thisMonth, fte: x.fte });
 }
 // 「120万」「1,200,000」→ 円
@@ -230,7 +231,7 @@ function ehProdCard() {
       </table></div>
       <div class="small" style="margin-top:6px;">スペシャリストの給与 ＝ 個人売上 × 給与率。ただし保障給を下回るときは保障給（出来高払いの保障給・最低賃金・固定残業代の扱いは社労士に確認してください）。社保込みの人件費率が人件費枠（${pct(cap, 0)}）を超える給与率は赤で表示します。${e.canSeePay ? "" : "給与率・保障給は、給与を見る権限のある人だけに表示します。"}</div></div>
     </div>
-    <div class="small" style="margin-top:8px;">${ed ? "" : "変更できるのは社長（owner）です。"}個人売上 ＝ 窓口＋保険請求（台帳「進捗売上実績」の個人。表では直近3か月の平均）。クラスは台帳の等級（G4＝院長、G3＝副院長、G1・G2・短時間＝スタッフ）とキャリアコース（スペシャリスト S1〜S3）で決め、台帳に無い人は役職名で判断します。BM・GM・受付・本部と「直接売上」のチェックが無い人は対象外。スタッフの勤続は入社日から数え（入社した月＝1か月目）、1年目は上限の金額までにします。入社日はいつでも後から入れられます（未入力のスタッフは目標を決めず、月次評価はこれまでの評価項目の目標のまま）。常勤換算が1未満の人は 目標 × 常勤換算 です。</div>
+    <div class="small" style="margin-top:8px;">${ed ? "" : "変更できるのは社長（owner）です。"}個人売上 ＝ 窓口＋保険請求（台帳「進捗売上実績」の個人。表では直近3か月の平均）。クラスは台帳の等級（G4＝院長、G3＝副院長、G1・G2・短時間＝スタッフ）とキャリアコース（スペシャリスト S1〜S3）で決め、台帳に無い人は役職名で判断します。表の「クラス」で人ごとに指定もできます（例：月給30万円以上のスタッフを副院長のクラスに。月次評価の個人売上の目標も同じクラスになります）。BM・GM・受付・本部と「直接売上」のチェックが無い人は対象外。スタッフの勤続は入社日から数え（入社した月＝1か月目）、1年目は上限の金額までにします。入社日はいつでも後から入れられます（未入力のスタッフは目標を決めず、月次評価はこれまでの評価項目の目標のまま）。常勤換算が1未満の人は 目標 × 常勤換算 です。</div>
   </div></div>`;
 }
 
@@ -276,7 +277,7 @@ function secEhmsStaff() {
       <td><input type="checkbox" ${x.direct_sales ? "checked" : ""} ${ed ? `onchange="ehPatchEmp('${x.id}',{direct_sales:this.checked})"` : "disabled"}/></td>
       ${e.canSeePay ? `<td>${ed ? `<input class="num" style="width:96px;" value="${r.pay && r.pay.total_pay !== null ? r.pay.total_pay : ""}" placeholder="未入力" onchange="ehSavePay('${x.id}',this.value)"/>` : ehYen(r.pay && r.pay.total_pay)}${r.pay ? `<div class="small">${esc(r.pay.effective_from)}〜</div>` : ""}</td><td>${r.cost ? man(r.cost.total) : "-"}${r.cost && r.cost.socialEstimated ? `<div class="small">社保は${Math.round(ehNum(set.social_rate, 0.155) * 1000) / 10}%で見込み</div>` : ""}</td>` : ""}
       <td>${ehMan(r.ps.sales)}${r.ps.months ? `<div class="small">${r.ps.months}か月</div>` : ""}</td>
-      <td class="l">${r.pt.target === null ? `${r.pt.label ? `<b>${esc(r.pt.label)}</b> ` : ""}<span class="small${r.pt.needsJoinedOn ? " ng" : ""}">${esc(r.pt.reason || "対象外")}</span>` : `<b>${esc(r.pt.label)}</b> ${man(r.pt.target)}${r.pt.step ? `<div class="small">${esc(r.pt.step)}</div>` : ""}${r.pt.fte < 1 ? `<div class="small">常勤換算 ${r.pt.fte}</div>` : ""}${r.sp ? `<div class="small">${r.sp.pay === null ? `売上連動の給与：${esc(r.sp.reason)}` : `売上連動の給与（試算）${man(r.sp.pay)}${r.sp.guaranteed ? "（保障給）" : `（売上×${pct(r.sp.rate, 0)}）`}`}</div>` : ""}`}</td>
+      <td class="l">${ed && x.direct_sales ? `<select style="margin-bottom:2px;" onchange="ehPatchEmp('${x.id}',{productivity_class:this.value||null})"><option value="">クラス：自動</option>${Object.entries(EHMS.PRODUCTIVITY_CLASS_LABELS).map(([k, l]) => `<option value="${k}" ${x.productivity_class === k ? "selected" : ""}>${esc(l)}（指定）</option>`).join("")}</select><br/>` : ""}${r.pt.target === null ? `${r.pt.label ? `<b>${esc(r.pt.label)}</b> ` : ""}<span class="small${r.pt.needsJoinedOn ? " ng" : ""}">${esc(r.pt.reason || "対象外")}</span>` : `<b>${esc(r.pt.label)}</b> ${man(r.pt.target)}${r.pt.step ? `<div class="small">${esc(r.pt.step)}</div>` : ""}${r.pt.fte < 1 ? `<div class="small">常勤換算 ${r.pt.fte}</div>` : ""}${r.sp ? `<div class="small">${r.sp.pay === null ? `売上連動の給与：${esc(r.sp.reason)}` : `売上連動の給与（試算）${man(r.sp.pay)}${r.sp.guaranteed ? "（保障給）" : `（売上×${pct(r.sp.rate, 0)}）`}`}</div>` : ""}`}</td>
       <td>${r.pt.target && r.ps.sales ? `<span class="${r.ps.sales >= r.pt.target ? "ok" : "ng"}">${pct(r.ps.sales / r.pt.target, 0)}</span>` : "-"}</td><td>${r.work && r.work.days !== null ? `${r.work.days}日` : x.monthly_work_days ? `${x.monthly_work_days}日` : "-"}</td>
       <td>${r.prod.perDay !== null ? yen(r.prod.perDay) : "-"}</td><td>${r.prod.perHour !== null ? yen(r.prod.perHour) : "-"}</td>
       ${e.canSeePay ? `<td>${r.prod.costMultiple !== null ? `${(Math.round(r.prod.costMultiple * 10) / 10).toFixed(1)}倍` : "-"}</td><td>${r.cost ? `${man(r.cost.total * mult)}${r.ps.sales ? `<div class="small ${r.ps.sales >= r.cost.total * mult ? "ok" : "ng"}">達成率 ${pct(r.ps.sales / (r.cost.total * mult), 0)}</div>` : ""}` : "-"}</td><td>${r.req && !r.req.error ? `<a href="javascript:void(0)" onclick="eh().ui.reqEmp='${x.id}';go('ehms_required')">${man(r.req.required)}</a>` : "-"}</td>` : ""}

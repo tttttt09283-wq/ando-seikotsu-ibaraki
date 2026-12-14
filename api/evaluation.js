@@ -32,7 +32,7 @@ import { normName } from "../lib/incentive-calc.js";
 import { LADDER_SHEET, parseLadder, judgeCareer, maskSensitive } from "../lib/career-judgement.js";
 import {
   REVIEW_SHEET, REVIEW_HEADER, OVERALL_RULE_SHEET, OVERALL_MAX, SALARY_CHOICES, POSITION_CHOICES,
-  parseOverallRules, overallRuleRows, validateOverallRules, computeOverall, assessmentScore, parseReviews, halfIdOf, halfLabel,
+  parseOverallRules, overallRuleRows, validateOverallRules, computeOverall, adjustRaise, assessmentScore, parseReviews, halfIdOf, halfLabel,
 } from "../lib/overall.js";
 import {
   TRACKS, TRACK_SHEET, TRACK_HEADER, KDI_SHEET, KDI_HEADER, PAY_SHEET, SPECIAL_LABELS,
@@ -175,9 +175,11 @@ function buildPayload({ model, np, viewer, isAdmin, sheets, monthKey }) {
     const sup = superiorOf(model, pm);
     const self = person.key === viewer.personKey;
     // 総合評価（半期査定100点＋月次評価の半期平均100点）
-    const ov = computeOverall({ assessment: assessmentScore(person), monthly: halfAvg, monthlyCount: done.length, rules: sheets.overallRules });
+    // 時短正社員は改定額×常勤換算、アルバイト・パートは時給で改定（降給しない）
+    const ov = adjustRaise(computeOverall({ assessment: assessmentScore(person), monthly: halfAvg, monthlyCount: done.length, rules: sheets.overallRules }),
+      { grade: pm.grade, employee: employeeFor((sheets.productivity || {}).employees, person.name) });
     const saved = sheets.reviews.get(`${halfId}|${person.key}`) || null;
-    const overall = { ...ov, raise: canSeeCompany(viewer) ? ov.raise : undefined, saved: saved ? { ...saved, raise: canSeeCompany(viewer) ? saved.raise : undefined } : null };
+    const overall = { ...ov, raise: canSeeCompany(viewer) ? ov.raise : undefined, raiseNote: canSeeCompany(viewer) ? ov.raiseNote : undefined, saved: saved ? { ...saved, raise: canSeeCompany(viewer) ? saved.raise : undefined, raiseUnit: ov.raiseUnit } : null };
     const ea = evalAsAt(person, monthKey);
     return {
       key: person.key, name: person.name, grade: person.grade, role: person.role, clinics: pm.clinics, items, depts: deptsOf(person.key),
