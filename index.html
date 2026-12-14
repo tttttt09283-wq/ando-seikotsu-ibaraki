@@ -16866,13 +16866,35 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
     return SG.rank(list.filter(r=>r.total!==0||r.visits>0),sortKey);
   },[payments,from,to,storeId,sortKey,storeOf,firstDates]);
   const nameOf=id=>(STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"担当未設定";
+  // ===== 離反（担当別）：離反＝最後の来院から1か月来なかった方（月次KPI・離反の推移と同じ。最後の来院の担当で数える） =====
+  const CL=window.ChurnLogic;
+  const [churnOpen,setChurnOpen]=React.useState(null);
+  const firstSid=(stores&&stores[0]&&stores[0].id)||1;
+  const churnByKey=React.useMemo(()=>CL?CL.visitsByPatient(payments,bookings,{storeId:storeId==="all"?null:Number(storeId),firstStoreId:firstSid}):{},[payments,bookings,storeId,firstSid]);
+  const churnRules=readFollowRules(); const churnRulesKey=JSON.stringify(churnRules);
+  const churnRows=React.useMemo(()=>{
+    if(!CL) return [];
+    const ev=CL.churnEvents(churnByKey,todayStr).filter(e=>e.churnDate>=from&&e.churnDate<=to);
+    const chk=CL.lastVisitCheck(churnByKey,bookings,todayStr,{storeId:storeId==="all"?null:Number(storeId),firstStoreId:firstSid,bands:followBands(churnRules)});
+    const m={};
+    const row=id=>(m[id==null?"":id]=m[id==null?"":id]||{staffId:id,people:new Set(),churn:[],back:0,bands:{d20:0,d60:0,d90:0}});
+    Object.values(churnByKey).forEach(e=>e.visits.forEach(v=>{ if(v.date>=from&&v.date<=to) row(v.staffId).people.add(e.key); }));
+    ev.forEach(e=>{ const r=row(e.staffId); r.churn.push(e); if(e.back) r.back++; });
+    (chk.all||[]).forEach(x=>{ if(x.band&&!x.next) row(x.staffId).bands[x.band]++; });
+    return Object.values(m).filter(r=>r.people.size||r.churn.length||r.bands.d20||r.bands.d60||r.bands.d90)
+      .map(r=>({...r,peopleCount:r.people.size,rate:r.people.size?r.churn.length/r.people.size:null}))
+      .sort((a,b)=>b.churn.length-a.churn.length||(a.staffId||999)-(b.staffId||999));
+  },[churnByKey,bookings,todayStr,from,to,storeId,firstSid,churnRulesKey]);
   const sum=k=>rows.reduce((a,r)=>a+(r[k]||0),0);
   const totalRow={total:sum("total"),visits:sum("visits"),tech:sum("tech"),techVisits:sum("techVisits"),goods:sum("goods"),goodsVisits:sum("goodsVisits"),newVisits:sum("newVisits"),repeatVisits:sum("repeatVisits")};
   const avgOf=(s,v)=>v?Math.round(s/v):0;
 
   function exportCsv(){
     const head=["順位","スタッフ名","総合売上","総合客数","総合客単価","技術売上","技術客数","技術客単価","商品売上","商品客数","商品客単価","売上比率(%)","新規客数","再来客数"];
-    const lines=[head,...rows.map(r=>[r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits])]
+    const ch=Object.fromEntries(churnRows.map(c=>[String(c.staffId),c]));
+    head.push("離反数","離反率(%)","離反のうち戻った",`いま来ていない${churnRules.band1}日以上`,`${churnRules.band2}日以上`,`${churnRules.band3}日以上`);
+    const lines=[head,...rows.map(r=>{ const c=ch[String(r.staffId)]; return [r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits,
+      c?c.churn.length:0,c&&c.rate!=null?(c.rate*100).toFixed(1):"",c?c.back:0,c?c.bands.d20:0,c?c.bands.d60:0,c?c.bands.d90:0]; })]
       .map(cols=>cols.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(","));
     const blob=new Blob(["﻿"+lines.join("\n")],{type:"text/csv;charset=utf-8;"});
     const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`個人サマリー_${from}_${to}.csv`; a.click();
@@ -16939,6 +16961,38 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
           </tbody>
         </table>
       </div>
+      {CL&&<div style={{background:"white",borderRadius:12,border:"1px solid #e2e8f0",overflowX:"auto",marginTop:12}}>
+        <div style={{padding:"10px 12px",fontSize:14,fontWeight:900,color:"#0f172a"}}>📉 離反（担当別）<span style={{fontSize:11.5,fontWeight:600,color:"#64748b",marginLeft:8}}>{from}〜{to}に離反になった方（最後の来院から1か月来なかった方）を、最後に担当したスタッフで数えます。行を押すと名前が出ます</span></div>
+        <table style={{width:"100%",borderCollapse:"collapse"}}>
+          <thead><tr>{["スタッフ名","担当した実人数","離反数","離反率","うち戻った","まだ戻っていない",`いま来ていない ${churnRules.band1}日以上`,`${churnRules.band2}日以上`,`${churnRules.band3}日以上`].map((h,i)=><th key={i} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {churnRows.length===0&&<tr><td colSpan={9} style={{...td,textAlign:"center",color:"#94a3b8"}}>この期間の離反はありません</td></tr>}
+            {churnRows.map(r=>{ const open=churnOpen===String(r.staffId); return(<React.Fragment key={String(r.staffId)}>
+              <tr onClick={()=>r.churn.length&&setChurnOpen(open?null:String(r.staffId))} style={{cursor:r.churn.length?"pointer":"default",background:open?"#eff6ff":"white"}}>
+                <td style={{...td,textAlign:"left",fontWeight:700}}>{r.churn.length>0&&<span style={{color:"#2563eb",marginRight:4}}>{open?"▼":"▶"}</span>}{r.staffId==null?"担当未設定":nameOf(r.staffId)}</td>
+                <td style={td}>{r.peopleCount}人</td>
+                <td style={{...td,fontWeight:800,color:r.churn.length?"#dc2626":"#94a3b8"}}>{r.churn.length}人</td>
+                <td style={td}>{r.rate==null?"—":(r.rate*100).toFixed(1)+"%"}</td>
+                <td style={{...td,color:"#059669"}}>{r.back}人</td><td style={td}>{r.churn.length-r.back}人</td>
+                <td style={{...td,color:"#2563eb"}}>{r.bands.d20}人</td><td style={{...td,color:"#d97706"}}>{r.bands.d60}人</td><td style={{...td,color:"#dc2626"}}>{r.bands.d90}人</td>
+              </tr>
+              {open&&<tr><td colSpan={9} style={{padding:"6px 12px 12px 28px",background:"#f8fafc"}}>
+                <table style={{borderCollapse:"collapse",fontSize:12,background:"white",border:"1px solid #e2e8f0"}}>
+                  <thead><tr>{["患者様","最終来院","離反日（1か月後）","来院回数","そのあと"].map(x=><th key={x} style={{...th,background:"#f1f5f9",textAlign:"left"}}>{x}</th>)}</tr></thead>
+                  <tbody>{r.churn.map(e=><tr key={e.key+e.lastVisit}>
+                    <td style={{...td,textAlign:"left",fontWeight:700}}>{e.name}</td><td style={{...td,textAlign:"left"}}>{e.lastVisit}</td><td style={{...td,textAlign:"left"}}>{e.churnDate}</td>
+                    <td style={td}>{e.visitsBefore}回目</td><td style={{...td,textAlign:"left",color:e.back?"#059669":"#dc2626",fontWeight:700}}>{e.back?`${e.back} に来院`:"まだ来ていない"}</td>
+                  </tr>)}</tbody>
+                </table>
+              </td></tr>}
+            </React.Fragment>); })}
+          </tbody>
+        </table>
+        <div style={{fontSize:11,color:"#64748b",padding:"6px 12px 10px",lineHeight:1.7}}>
+          離反率＝離反数 ÷ その期間に担当した実人数。「いま来ていない」は今日時点で最後の来院からの日数（次の予約がある方は除く。日数は各種設定「フォロー・離反の日数」）。<br/>
+          くわしい推移・連絡のチェックは「集客・フォロー」→「離反の推移・最終来院チェック」で見られます。
+        </div>
+      </div>}
       <div style={{fontSize:11,color:"#64748b",marginTop:8,lineHeight:1.7}}>
         総合の客数＝担当した来院の数（予約の担当。同じ予約の会計が複数あっても1人。回数券・フリーパスの消化や無料体験など ¥0 の会計も数えます）。<br/>
         技術・商品の客数＝その区分の売上を担当した来院の数（ほかの担当の患者さんの施術を手伝った分も入ります）。客単価＝売上÷客数。<br/>
