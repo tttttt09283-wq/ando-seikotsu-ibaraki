@@ -29,8 +29,22 @@
     // カルテ数＝保険の会計があった実人数（柔整・鍼灸。保険診療＋鍼灸併用は両方に数える）
     const ju=new Set(), acu=new Set();
     pays.forEach(p=>{ if(p.is_refund) return; const b=bookingById[p.booking_id]; const k=norm((b&&b.patient_name)||p.patient_name); if(!k) return; const d=depts(p); if(d.ju) ju.add(k); if(d.acu) acu.add(k); });
+    // 人の一覧（カードを押すと出す）：名前・この期間の来院回数・最後の来院日
+    const visitsOf={}, nameOf={};
+    bks.filter(b=>!b.cancelled).forEach(b=>{ const k=norm(b.patient_name); nameOf[k]=nameOf[k]||b.patient_name; const x=visitsOf[k]=visitsOf[k]||{n:0,last:""}; x.n++; if(b.date>x.last) x.last=b.date; });
+    unique.forEach(n=>{ const k=norm(n); nameOf[k]=nameOf[k]||n; });
+    const person=k=>({name:nameOf[k]||k,visits:(visitsOf[k]||{}).n||0,last:(visitsOf[k]||{}).last||"",first:firstDate[nameOf[k]]||""});
+    const byName=(a,b)=>String(a.name).localeCompare(String(b.name),"ja");
+    const keysOf=list=>[...new Set(list.map(norm))];
+    const lists={
+      totalUnique:keysOf(unique).map(person).sort(byName),
+      newCount:keysOf([...newNames]).map(person).sort(byName),
+      revisitCount:keysOf(unique.filter(n=>!newNames.has(n))).map(person).sort(byName),
+      juKarte:[...ju].map(person).sort(byName),
+      acuKarte:[...acu].map(person).sort(byName),
+    };
     const v={totalSales,insSales,paidBk,confirmedBk,totalUnique:unique.length,newCount,revisitCount,newSales,
-      continued:Math.max(0,confirmedBk-newCount),juKarte:ju.size,acuKarte:acu.size};
+      continued:Math.max(0,confirmedBk-newCount),juKarte:ju.size,acuKarte:acu.size,lists};
     v.allUnit=div(totalSales,paidBk); v.windowUnit=div(insSales,paidBk); v.newUnit=div(newSales,newCount);
     v.ltv=div(totalSales,unique.length); v.avgVisits=div(confirmedBk,unique.length);
     return v;
