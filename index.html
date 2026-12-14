@@ -15,6 +15,7 @@
 <script src="/sales-report-logic.js"></script>
 <script src="/inventory-logic.js"></script>
 <script src="/churn-logic.js"></script>
+<script src="/stats-kpi-logic.js"></script>
 <script src="/campaign-logic.js"></script>
 <script src="/sales-simulator-logic.js"></script>
 <script src="/attendance-logic.js"></script>
@@ -6025,6 +6026,7 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
   }
 
   const [rangeType,setRangeType]=React.useState("month");
+  const [showStatsFx,setShowStatsFx]=React.useState(false); // 単価・来院数のカードの計算式
   const [customStart,setCustomStart]=React.useState(todayStr.slice(0,7)+"-01");
   const [customEnd,setCustomEnd]=React.useState(todayStr);
 
@@ -6676,37 +6678,44 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
               </div>
             </div>
 
-            {/* 単価カード */}
-            <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginTop:16}}>
-              {[
-                {label:"全体単価",val:fmt(allUnitPrice)},
-                {label:"窓口単価",val:fmt(madoguchiUnit)},
-                {label:"新規単価",val:fmt(newUnitPrice)},
-                {label:"LTV",val:fmt(ltv)},
-              ].map(c=>(
-                <div key={c.label} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px",textAlign:"center"}}>
-                  <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{c.label}</div>
-                  <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{c.val}</div>
+            {/* 単価・来院数のカード（計算は stats-kpi-logic.js。先月の同じ期間と比べる・計算式も見られる） */}
+            {(()=>{
+              const K=window.StatsKpi; if(!K) return null;
+              const cur=K.tileKpis({bookings:scopedBookings,payments:scopedPayments,start:range.start,end:range.end});
+              const pr=K.prevRange(range.start,range.end);
+              const prev=K.tileKpis({bookings:scopedBookings,payments:scopedPayments,start:pr.start,end:pr.end});
+              const md=d=>`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`;
+              const card=(t,wide)=>{
+                const v=cur[t.key], p=prev[t.key];
+                const diff=v!=null&&p!=null?v-p:null;
+                const pctCh=v!=null&&p?((v-p)/p*100):null;
+                const up=diff!=null&&diff>0, down=diff!=null&&diff<0;
+                const onClick=t.key==="newCount"&&newPatientsList.length>0?()=>setListModal({title:`新規患者（${newPatientsList.length}名）`,items:newPatientsList}):null;
+                return(
+                  <div key={t.key} onClick={onClick||undefined} title={`${t.label}＝${t.fx(cur)}`} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px",textAlign:"center",cursor:onClick?"pointer":"default"}}>
+                    <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{t.label}{onClick&&<span style={{color:"#94a3b8",marginLeft:2}}>›</span>}</div>
+                    <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{K.fmtTile(t.fmt,v)}</div>
+                    <div style={{fontSize:10.5,color:"#94a3b8",marginTop:2}}>先月 {K.fmtTile(t.fmt,p)}
+                      {diff!=null&&diff!==0&&<span style={{marginLeft:4,fontWeight:800,color:up?"#059669":"#dc2626"}}>{up?"▲":"▼"}{K.fmtTile(t.fmt,Math.abs(diff)).replace(/^¥/,"¥")}{pctCh!=null?`（${pctCh>0?"+":""}${pctCh.toFixed(1)}%）`:""}</span>}
+                      {diff===0&&<span style={{marginLeft:4}}>±0</span>}
+                    </div>
+                    {showStatsFx&&<div style={{fontSize:10.5,color:"#475569",marginTop:4,background:"white",borderRadius:6,padding:"3px 5px",textAlign:"left",lineHeight:1.5}}>🧮 {t.fx(cur)}</div>}
+                  </div>);
+              };
+              const T=k=>K.TILES.find(t=>t.key===k);
+              return(<>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginTop:16,flexWrap:"wrap"}}>
+                  <span style={{fontSize:11.5,color:"#64748b"}}>先月＝{md(pr.start)}〜{md(pr.end)}（同じ日付の範囲）</span>
+                  <button type="button" onClick={()=>setShowStatsFx(v=>!v)} style={{marginLeft:"auto",padding:"5px 12px",borderRadius:14,border:"1.5px solid "+(showStatsFx?"#1e3a5f":"#e2e8f0"),background:showStatsFx?"#1e3a5f":"white",color:showStatsFx?"white":"#475569",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>🧮 計算式を{showStatsFx?"かくす":"表示"}</button>
                 </div>
-              ))}
-            </div>
-
-            {/* 来院数カード */}
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginTop:10}}>
-              {[
-                {label:"総人数",val:totalUnique+"人"},
-                {label:"新規来院",val:newCount+"人",onClick:newPatientsList.length>0?()=>setListModal({title:`新規患者（${newPatientsList.length}名）`,items:newPatientsList}):null},
-                {label:"再訪来院",val:revisitCount+"人"},
-                {label:"継続来院（延べ）",val:continuedVisits+"回"},
-                {label:"平均通院回数",val:avgVisitCount+"回"},
-                {label:"総来院数",val:confirmedBk+"回"},
-              ].map(c=>(
-                <div key={c.label} onClick={c.onClick||undefined} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px",textAlign:"center",cursor:c.onClick?"pointer":"default"}}>
-                  <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{c.label}{c.onClick&&<span style={{color:"#94a3b8",marginLeft:2}}>›</span>}</div>
-                  <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{c.val}</div>
+                <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginTop:8}}>
+                  {["allUnit","windowUnit","newUnit","ltv"].map(k=>card(T(k)))}
                 </div>
-              ))}
-            </div>
+                <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginTop:10}}>
+                  {["totalUnique","newCount","revisitCount","juKarte","acuKarte","continued","avgVisits","confirmedBk"].map(k=>card(T(k)))}
+                </div>
+              </>);
+            })()}
           </div>
         );
       })()}
@@ -16504,6 +16513,37 @@ function MonthlyKpiPanel({payments,bookings,stores,todayStr}){
     ["営業利益",r=>r.operatingProfit,n0],
     ["営業利益率",r=>r.operatingMargin,pct],
   ];
+  // 計算式（🧮 で表示。セルにマウスを当てると数字を入れた式）
+  const y0=v=>v==null?"—":Math.round(v).toLocaleString("ja-JP");
+  const FX={
+    "売上":["窓口売上＋保険請求（柔整）＋保険請求（鍼灸）",r=>`${y0(r.windowSales)}＋${y0(r.claimJu)}＋${y0(r.claimAcu)}`],
+    "　窓口売上":["その月の会計の合計（返金を引く）",r=>`会計の合計 ${y0(r.windowSales)}`],
+    "　保険請求（柔整）":["手入力、なければ 柔整の来院回数×1,000円",r=>r.manualClaimJu?`手入力 ${y0(r.claimJu)}`:`${r.juVisits}回×1,000`],
+    "　保険請求（鍼灸）":["手入力、なければ 鍼灸保険の来院回数（償還払いを除く）×1,000円",r=>r.manualClaimAcu?`手入力 ${y0(r.claimAcu)}`:`${r.acuClaimVisits}回×1,000`],
+    "総来院数":["会計のあった来院の数（同じ予約は1回）",r=>`${y0(r.visits)}回`],
+    "カルテ枚数":["保険（柔整・鍼灸）の会計があった実人数（両方の方は1人）",r=>`${y0(r.karte)}人`],
+    "　柔整カルテ枚数":["柔整（保険診療）の会計があった実人数",r=>`${y0(r.karteJu)}人`],
+    "　鍼灸保険カルテ枚数":["鍼灸保険の会計があった実人数",r=>`${y0(r.karteAcu)}人`],
+    "鍼灸保険 来院数":["鍼灸保険の会計があった来院の数",r=>`${y0(r.acuVisits)}回`],
+    "新患数":["その方の初めての来院",r=>`${y0(r.newPatients)}人`],
+    "再診数":["前回の来院から1か月以上あいて来た来院",r=>`${y0(r.revisits)}回`],
+    "窓口単価":["窓口売上÷総来院数",r=>`${y0(r.windowSales)}÷${y0(r.visits)}`],
+    "請求単価":["（保険請求の柔整＋鍼灸）÷総来院数",r=>`${y0(r.claim)}÷${y0(r.visits)}`],
+    "　柔整の請求単価":["保険請求（柔整）÷柔整の来院回数",r=>`${y0(r.claimJu)}÷${y0(r.juVisits)}`],
+    "　鍼灸保険の請求単価":["保険請求（鍼灸）÷鍼灸保険の来院数",r=>`${y0(r.claimAcu)}÷${y0(r.acuVisits)}`],
+    "総単価":["売上÷総来院数",r=>`${y0(r.sales)}÷${y0(r.visits)}`],
+    "カルテ単価（LTV・1ヶ月）":["売上÷カルテ枚数",r=>`${y0(r.sales)}÷${y0(r.karte)}`],
+    "平均来院数（1日）":["総来院数÷営業した日数",r=>`${y0(r.visits)}÷${y0(r.days)}日`],
+    "平均通院回数":["総来院数÷カルテ枚数",r=>`${y0(r.visits)}÷${y0(r.karte)}`],
+    "離反数":["最後の来院から1か月来なかった方（1か月たった月に数える）",r=>`${y0(r.churn)}人`],
+    "離反率":["離反数÷前の月の実人数",r=>`${y0(r.churn)}÷${y0(r.prevPeople)}`],
+    "施術者人数":["手入力、なければ その月に担当した人数",r=>`${r.therapists==null?"—":r.therapists}人${r.therapistsEstimated?"（担当した人数）":"（手入力）"}`],
+    "1人生産性":["売上÷施術者人数",r=>`${y0(r.sales)}÷${r.therapists==null?"—":r.therapists}`],
+    "1日売上":["売上÷営業した日数",r=>`${y0(r.sales)}÷${y0(r.days)}日`],
+    "営業利益":["手入力",r=>r.operatingProfit==null?"未入力":`手入力 ${y0(r.operatingProfit)}`],
+    "営業利益率":["営業利益÷売上",r=>`${y0(r.operatingProfit)}÷${y0(r.sales)}`],
+  };
+  const [showFx,setShowFx]=React.useState(false);
   const INPUTS=[["claimJu","保険請求（柔整）"],["claimAcu","保険請求（鍼灸）"],["therapists","施術者人数"],["operatingProfit","営業利益"]];
   async function saveManual(){
     setMsg("");
@@ -16541,7 +16581,8 @@ function MonthlyKpiPanel({payments,bookings,stores,todayStr}){
         {editing&&<button onClick={saveManual} style={{...btn(true),background:"#059669",borderColor:"#059669"}}>保存</button>}
         {msg&&<span style={{fontSize:13,fontWeight:700,color:msg.startsWith("⚠")?"#b91c1c":"#047857"}}>{msg}</span>}
         <span style={{flex:1}}/>
-        <button onClick={()=>window.print()} style={btn(false)}>印刷</button>
+        <button onClick={()=>setShowFx(v=>!v)} style={btn(showFx)}>🧮 計算式を{showFx?"かくす":"表示"}</button>
+         <button onClick={()=>window.print()} style={btn(false)}>印刷</button>
         <button onClick={exportCsv} style={btn(false)}>ファイル出力</button>
       </div>
       <div style={{overflowX:"auto",background:"white",border:"1px solid #cbd5e1"}}>
@@ -16559,11 +16600,14 @@ function MonthlyKpiPanel({payments,bookings,stores,todayStr}){
             ))}
             {LINES.map(([l,f,fmt,est])=>(
               <tr key={l}>
-                <td style={{...td,textAlign:"left",background:"#f1f5f9",fontWeight:l.startsWith("　")?500:700,minWidth:150}}>{l}</td>
+                <td style={{...td,textAlign:"left",background:"#f1f5f9",fontWeight:l.startsWith("　")?500:700,minWidth:150}}>{l}
+                  {showFx&&FX[l]&&<div style={{fontSize:10.5,fontWeight:500,color:"#475569",marginTop:2,whiteSpace:"normal",maxWidth:260}}>🧮 {FX[l][0]}</div>}</td>
                 {rows.map(r=>{
                   const show=!r.empty||/営業利益/.test(l);
                   const isEst=show&&est&&est(r)&&f(r)!==null;
-                  return <td key={r.month} style={{...td,color:isEst?"#94a3b8":"#0f172a",fontStyle:isEst?"italic":"normal"}}>{show?fmt(f(r)):""}{isEst?"※":""}</td>;
+                  const fxText=show&&FX[l]?FX[l][1](r):"";
+                  return <td key={r.month} title={fxText?`${l.trim()}＝${fxText}`:undefined} style={{...td,color:isEst?"#94a3b8":"#0f172a",fontStyle:isEst?"italic":"normal"}}>{show?fmt(f(r)):""}{isEst?"※":""}
+                    {showFx&&fxText&&<div style={{fontSize:10,color:"#64748b",fontStyle:"normal",whiteSpace:"nowrap"}}>{fxText}</div>}</td>;
                 })}
               </tr>
             ))}

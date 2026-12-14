@@ -1,0 +1,77 @@
+// 予約分析・サマリーの単価・来院数のカード（全体単価・窓口単価・新規単価・LTV・総人数・新規・再訪・継続・平均通院回数・総来院数・柔整/鍼灸カルテ数）
+// 画面から切り離した関数。先月（前の期間）も同じ式で出して比べる。テストは test/stats-kpi.test.js
+// bookings：院・スタッフで絞った予約（全期間）、payments：院・スタッフで絞った会計（全期間・返金の行を含む）
+(function(root){
+  const norm=s=>String(s||"").replace(/[\s　]/g,"");
+  const yen=n=>"¥"+Math.round(n||0).toLocaleString("ja-JP");
+  const div=(a,b)=>b?a/b:null;
+  // 保険の部門（会計の保険区分）。柔整＝手技（保険診療）、鍼灸＝鍼灸併用・鍼灸のみ
+  function depts(p){
+    const t=String((p&&p.insurance_type)||""), ins=Number(p&&p.insurance_amount)||0;
+    const ju=Number(p&&p.ju_insurance_amount)||0, acu=Number(p&&p.acu_insurance_amount)||0;
+    return {ju:/手技/.test(t)||(!t&&ins>0)||ju>0, acu:/鍼灸/.test(t)||acu>0};
+  }
+  function tileKpis({bookings,payments,start,end}){
+    const inR=d=>d&&d>=start&&d<=end;
+    const bks=(bookings||[]).filter(b=>inR(b.date));
+    const pays=(payments||[]).filter(p=>inR(p.payment_date));
+    const paidBk=pays.filter(p=>!p.is_refund).length;
+    const confirmedBk=bks.filter(b=>!b.cancelled).length;
+    const totalSales=pays.reduce((s,p)=>s+(Number(p.total_amount)||0),0);
+    const insSales=pays.reduce((s,p)=>s+(Number(p.insurance_amount)||0),0);
+    const unique=[...new Set(bks.map(b=>b.patient_name))];
+    const firstDate={};
+    (bookings||[]).forEach(b=>{ if(b.date&&(!firstDate[b.patient_name]||b.date<firstDate[b.patient_name])) firstDate[b.patient_name]=b.date; });
+    const newNames=new Set(unique.filter(n=>inR(firstDate[n])));
+    const newCount=newNames.size, revisitCount=unique.length-newCount;
+    const bookingById={}; (bookings||[]).forEach(b=>{ bookingById[b.id]=b; });
+    const newSales=pays.reduce((s,p)=>{ const b=bookingById[p.booking_id]; return b&&newNames.has(b.patient_name)?s+(Number(p.total_amount)||0):s; },0);
+    // カルテ数＝保険の会計があった実人数（柔整・鍼灸。保険診療＋鍼灸併用は両方に数える）
+    const ju=new Set(), acu=new Set();
+    pays.forEach(p=>{ if(p.is_refund) return; const b=bookingById[p.booking_id]; const k=norm((b&&b.patient_name)||p.patient_name); if(!k) return; const d=depts(p); if(d.ju) ju.add(k); if(d.acu) acu.add(k); });
+    const v={totalSales,insSales,paidBk,confirmedBk,totalUnique:unique.length,newCount,revisitCount,newSales,
+      continued:Math.max(0,confirmedBk-newCount),juKarte:ju.size,acuKarte:acu.size};
+    v.allUnit=div(totalSales,paidBk); v.windowUnit=div(insSales,paidBk); v.newUnit=div(newSales,newCount);
+    v.ltv=div(totalSales,unique.length); v.avgVisits=div(confirmedBk,unique.length);
+    return v;
+  }
+  // カードの並び（表示名・値・書式・計算式）
+  const TILES=[
+    {key:"allUnit",label:"全体単価",fmt:"yen",fx:v=>`売上 ${yen(v.totalSales)} ÷ 会計件数 ${v.paidBk}件`},
+    {key:"windowUnit",label:"窓口単価",fmt:"yen",fx:v=>`保険の窓口負担 ${yen(v.insSales)} ÷ 会計件数 ${v.paidBk}件`},
+    {key:"newUnit",label:"新規単価",fmt:"yen",fx:v=>`新規の方の売上 ${yen(v.newSales)} ÷ 新規 ${v.newCount}人`},
+    {key:"ltv",label:"LTV",fmt:"yen",fx:v=>`売上 ${yen(v.totalSales)} ÷ 総人数 ${v.totalUnique}人`},
+    {key:"totalUnique",label:"総人数",fmt:"people",fx:v=>`期間に予約があった実人数（同じ名前は1人）`},
+    {key:"newCount",label:"新規来院",fmt:"people",fx:v=>`総人数のうち、初めての予約がこの期間の方`},
+    {key:"revisitCount",label:"再訪来院",fmt:"people",fx:v=>`総人数 ${v.totalUnique}人 − 新規 ${v.newCount}人`},
+    {key:"juKarte",label:"柔整カルテ数",fmt:"people",fx:v=>`柔整（保険診療）の会計があった実人数`},
+    {key:"acuKarte",label:"鍼灸カルテ数",fmt:"people",fx:v=>`鍼灸保険（鍼灸併用・鍼灸のみ）の会計があった実人数`},
+    {key:"continued",label:"継続来院（延べ）",fmt:"times",fx:v=>`総来院数 ${v.confirmedBk}回 − 新規 ${v.newCount}人`},
+    {key:"avgVisits",label:"平均通院回数",fmt:"times1",fx:v=>`総来院数 ${v.confirmedBk}回 ÷ 総人数 ${v.totalUnique}人`},
+    {key:"confirmedBk",label:"総来院数",fmt:"times",fx:v=>`期間の予約のうち、キャンセルを除いた数`},
+  ];
+  function fmtTile(fmt,x){
+    if(x==null) return "—";
+    if(fmt==="yen") return yen(x);
+    if(fmt==="people") return Math.round(x)+"人";
+    if(fmt==="times1") return (Math.round(x*10)/10).toFixed(1)+"回";
+    return Math.round(x)+"回";
+  }
+  // 1か月前の同じ期間（日は月末に丸める）
+  function shiftMonth(ymd,n){
+    const [y,m,d]=ymd.split("-").map(Number);
+    const last=new Date(Date.UTC(y,m-1+n+1,0)).getUTCDate();
+    return new Date(Date.UTC(y,m-1+n,Math.min(d,last))).toISOString().slice(0,10);
+  }
+  function prevRange(start,end){
+    const s=shiftMonth(start,-1);
+    // 期間の終わりが月末なら、前の月も月末まで
+    const [y,m,d]=end.split("-").map(Number);
+    const isEom=d===new Date(Date.UTC(y,m,0)).getUTCDate();
+    const e=isEom?new Date(Date.UTC(y,m-1,0)).toISOString().slice(0,10):shiftMonth(end,-1);
+    return {start:s,end:e};
+  }
+  const api={tileKpis,TILES,fmtTile,prevRange,shiftMonth};
+  if(typeof module!=="undefined"&&module.exports) module.exports=api;
+  root.StatsKpi=api;
+})(typeof window!=="undefined"?window:globalThis);
