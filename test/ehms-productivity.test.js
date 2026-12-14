@@ -30,10 +30,13 @@ test("スタッフ：勤続で段階を踏み、1年目は80万が上限、3年�
   // 1年目の段階を上限より高くしても、上限で止める
   const s = { staff_steps: [{ from: 1, target: 950000 }, { from: 13, target: 1000000 }] };
   assert.equal(tgt({ cls: "staff", joinedOn: "2026-10-01", settings: s }).target, 800000);
-  // 入社日が無ければ最終段階（印つき）
+  // 入社日が無ければ目標を決めない（後から入社日を入れられる）。入社前の月も目標なし
   const u = tgt({ cls: "staff" });
-  assert.equal(u.target, 1000000);
-  assert.equal(u.assumed, true);
+  assert.equal(u.target, null);
+  assert.equal(u.needsJoinedOn, true);
+  assert.equal(tgt({ cls: "staff", joinedOn: "2027-01-10" }).target, null);
+  // 院長・副院長・スペシャリストは入社日が無くても目標がある
+  assert.equal(tgt({ cls: "manager" }).target, 1200000);
 });
 
 test("時短（常勤換算0.6）は目標×0.6", () => {

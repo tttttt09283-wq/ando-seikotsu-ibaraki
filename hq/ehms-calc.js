@@ -532,27 +532,29 @@
     return null;
   }
 
-  // その月の目標。staff は勤続の段階（1年目は上限まで）、入社日が無ければ一番上の段階として扱い assumed を付ける
+  // その月の目標。staff は勤続の段階（1年目は上限まで）。
+  // 入社日が未入力のスタッフは目標を決めない（target: null・needsJoinedOn）。入社日は後から入れられ、入れた月から段階の目標になる
   function productivityTarget({ cls, settings, joinedOn, monthKey, fte }) {
     const s = productivitySettings(settings);
     if (!cls) return { target: null, reason: "対象外（直接売上の目標なし）" };
-    let base, months = null, assumed = false, step = "";
+    let base, months = null, step = "";
     if (cls === "manager" || cls === "sub_manager") base = s[cls];
     else if (/^S[1-3]$/.test(cls)) base = s.special[cls].target;
     else {
+      const label = PRODUCTIVITY_CLASS_LABELS[cls];
+      if (!/^\d{4}-\d{2}/.test(String(joinedOn || ""))) return { cls, label, target: null, needsJoinedOn: true, reason: "入社日が未入力（入れると勤続の段階で目標が決まります）" };
       months = serviceMonths(joinedOn, monthKey);
+      if (months === null) return { cls, label, target: null, reason: "入社前の月" };
       const steps = s.staff_steps;
-      const hit = months === null ? steps[steps.length - 1] : steps.filter((x) => x.from <= months).pop() || steps[0];
-      assumed = months === null;
-      base = hit.target;
-      if (months !== null && months <= 12) base = Math.min(base, s.first_year_cap);
-      step = months === null ? "入社日未入力（最終段階として計算）" : months <= 12 ? `1年目（${months}か月目）` : `${Math.ceil(months / 12)}年目（${months}か月目）`;
+      base = (steps.filter((x) => x.from <= months).pop() || steps[0]).target;
+      if (months <= 12) base = Math.min(base, s.first_year_cap);
+      step = months <= 12 ? `1年目（${months}か月目）` : `${Math.ceil(months / 12)}年目（${months}か月目）`;
     }
     const f = num(fte);
     const scale = f !== null && f > 0 && f < 1 ? f : 1;
     const target = base * scale;
     return {
-      cls, label: PRODUCTIVITY_CLASS_LABELS[cls], base, target, months, assumed, step, fte: scale,
+      cls, label: PRODUCTIVITY_CLASS_LABELS[cls], base, target, months, step, fte: scale,
       explain: explain(target, scale < 1 ? "目標 ＝ クラスの目標 × 常勤換算" : "目標 ＝ クラスの目標", { クラスの目標: base, 常勤換算: scale, 勤続: step || null }),
     };
   }
