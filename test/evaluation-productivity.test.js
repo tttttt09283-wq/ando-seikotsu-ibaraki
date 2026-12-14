@@ -18,16 +18,19 @@ test("クラスの目標：院長120万・副院長130万・スペシャリス�
   assert.equal(target("S2"), 1300000);
 });
 
-test("スタッフ：勤続の段階（1年目は上限80万）。入社日が無ければ最後の段階（印つき）", () => {
+test("スタッフ：勤続の段階（1年目は上限80万）。入社日が無ければ評価項目の目標のまま", () => {
   assert.equal(target("G1", { employee: { joined_on: "2026-12-01" } }), 400000);
   assert.equal(target("G1", { employee: { joined_on: "2026-06-01" } }), 800000);
   assert.equal(target("G2", { employee: { joined_on: "2025-12-01" } }), 900000);
   assert.equal(target("G2", { employee: { joined_on: "2023-04-01" } }), 1000000);
   const its = withProductivityTarget(itemsFor(items, "G2", [], DEFAULT_DIST), { grade: "G2", monthKey: "2026-12" });
   const ps = its.find((x) => x.id === "personal_sales");
-  assert.equal(ps.target, 1000000);
-  assert.equal(ps.productivity.assumed, true);
-  assert.match(ps.note, /入社日未入力/);
+  assert.equal(ps.target, 700000); // 評価項目（G2）の目標のまま
+  assert.equal(ps.productivity.needsJoinedOn, true);
+  assert.match(ps.note, /入社日が未入力/);
+  assert.equal(target("G1"), 700000);
+  // 院長は入社日が無くても120万
+  assert.equal(target("G4"), 1200000);
 });
 
 test("過去の月は、その月の勤続で目標を出す", () => {
