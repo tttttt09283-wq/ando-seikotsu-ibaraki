@@ -17,26 +17,39 @@ test("院：7院がこの順で、コード・頭文字が重ならない", () =
   for (const c of L.CLINICS) assert.match(c.code, /^[a-z0-9_-]{2,30}$/);
 });
 
-test("特典：6種、キーが重ならない", () => {
-  assert.equal(X.gifts.length, 6);
-  assert.equal(new Set(X.gifts.map((g) => g.key)).size, 6);
-  assert.deepEqual([...X.gifts.map((g) => g.name)], ["施術時間 10分延長", "自費メニュー 10%オフ", "EMS 無料", "美容メニュー 無料", "骨格矯正 1回お試し", "ストレッチ 1回お試し"]);
+test("特典：キーが重ならない。共通6種＋香里園院だけの4種", () => {
+  assert.equal(new Set(X.gifts.map((g) => g.key)).size, X.gifts.length);
+  const common = X.gifts.filter((g) => !g.only);
+  assert.deepEqual([...common.map((g) => g.name)], ["施術時間 10分延長", "自費メニュー 10%オフ", "EMS 無料", "美容メニュー 無料", "骨格矯正 1回お試し", "ストレッチ 1回お試し"]);
+  for (const k of ["biyoshin", "ems1", "massage10", "scapula"]) assert.deepEqual([...L.giftOf("xmas2026", k).only], ["kourien"]);
 });
 
-test("3つの候補：重ならず、いつも3つ", () => {
-  for (let i = 0; i < 2000; i++) {
-    const o = L.drawOffers(X.gifts, 3);
+test("香里園院：美容鍼 or 美容灸とEMSは必ず、3つ目は整体系（骨格矯正・延長マッサージ・肩甲骨はがし）から1つ", () => {
+  const third = {};
+  for (let i = 0; i < 6000; i++) {
+    const o = L.drawOffersFor("xmas2026", "kourien");
     assert.equal(o.length, 3);
-    assert.equal(new Set(o).size, 3);
-    for (const k of o) assert.ok(L.giftOf("xmas2026", k));
+    assert.equal(o[0], "biyoshin"); assert.equal(o[1], "ems1");
+    assert.ok(["skeletal", "massage10", "scapula"].includes(o[2]), o[2]);
+    third[o[2]] = (third[o[2]] || 0) + 1;
   }
-  // 乱数が端（0 と 0.9999）でも範囲外にならない
-  assert.equal(new Set(L.drawOffers(X.gifts, 3, seq(0))).size, 3);
-  assert.equal(new Set(L.drawOffers(X.gifts, 3, seq(0.99999))).size, 3);
+  for (const k of ["skeletal", "massage10", "scapula"]) assert.ok(third[k] > 1700 && third[k] < 2300, `${k} ${third[k]}`); // ほぼ同じ確率
+  // 乱数が端でも範囲外にならない
+  assert.equal(L.drawOffersFor("xmas2026", "kourien", seq(0))[2], "skeletal");
+  assert.equal(L.drawOffersFor("xmas2026", "kourien", seq(0.99999))[2], "scapula");
 });
 
-test("3つの候補：重みの小さい特典（美容）は出にくい", () => {
-  const n = {}; for (let i = 0; i < 20000; i++) for (const k of L.drawOffers(X.gifts, 3)) n[k] = (n[k] || 0) + 1;
+test("ほかの院：今までどおり共通6種から重ならず3つ（香里園院だけの特典は出ない）", () => {
+  for (const clinic of ["hirakata", "ibaraki", "tsuda"]) for (let i = 0; i < 1500; i++) {
+    const o = L.drawOffersFor("xmas2026", clinic);
+    assert.equal(o.length, 3); assert.equal(new Set(o).size, 3);
+    for (const k of o) assert.ok(!L.giftOf("xmas2026", k).only, k);
+  }
+  for (const r of [0, 0.99999]) { const o = L.drawOffersFor("xmas2026", "hirakata", seq(r)); assert.equal(new Set(o).size, 3); for (const k of o) assert.ok(!L.giftOf("xmas2026", k).only, k); }
+});
+
+test("ほかの院：重みの小さい特典（美容）は出にくい", () => {
+  const n = {}; for (let i = 0; i < 20000; i++) for (const k of L.drawOffersFor("xmas2026", "ibaraki")) n[k] = (n[k] || 0) + 1;
   assert.ok(n.beauty < n.ems, `${n.beauty} < ${n.ems}`);
   assert.ok(n.beauty > 0);
 });
