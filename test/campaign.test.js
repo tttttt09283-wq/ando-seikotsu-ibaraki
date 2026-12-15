@@ -235,3 +235,26 @@ test("受付：特典が2つあるコードは特典ごとに使用済みにで�
   assert.equal(s.total.redeemed, 0);
   assert.equal(s.gifts.find((g) => g.key === "skeletal").bonusRedeemed, 1);
 });
+
+test("特典で予約：香里園院は予約ページに特典を渡し、足す時間は 美容鍼・灸30／EMS20／整体系10", () => {
+  const kr = L.clinicByCode("kourien");
+  assert.equal(L.giftExtra("xmas2026", "biyoshin"), 30);
+  assert.equal(L.giftExtra("xmas2026", "ems1"), 20);
+  for (const k of ["skeletal", "massage10", "scapula"]) assert.equal(L.giftExtra("xmas2026", k), 10, k);
+  const url = L.bookingLink(kr, "xmas2026", "KRAA-BBBB", ["ems1", "skeletal", "nope"]);
+  assert.equal(url, "/booking.html?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=ems1,skeletal");
+  assert.equal(L.bookingLink(L.clinicByCode("ibaraki"), "xmas2026", "IBAA-BBBB", ["ems"]), "/booking-ibaraki.html"); // 茨木院は今までどおり
+  assert.equal(L.bookingLink(L.clinicByCode("hirakata"), "xmas2026", "HRAA-BBBB", ["ems"]), null);
+  const ref = L.bookingRefOf(url.slice(url.indexOf("?")));
+  assert.equal(ref.code, "KRAA-BBBB");
+  assert.equal(JSON.stringify(ref.gifts.map((g) => [g.key, g.extra])), JSON.stringify([["ems1", 20], ["skeletal", 10]]));
+  assert.equal(L.extraFor(ref), 30);
+  assert.equal(L.extraFor(ref, ["skeletal"]), 10);
+  assert.equal(L.bookingNote(ref), "🎁 クリスマスプレゼント（KRAA-BBBB）：EMS 1回無料＋骨格矯正 1回お試し（＋30分）");
+  assert.equal(L.bookingNote(ref, []), null);
+  assert.equal(L.bookingRefOf("?src=campaign&cp=xmas2026&cc=bad&g=ems1"), null);
+  assert.equal(L.bookingRefOf("?src=campaign&cp=nope&cc=KRAA-BBBB&g=ems1"), null);
+  assert.equal(L.bookingRefOf("?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=x,y"), null);
+  assert.equal(L.bookingRefOf("?src=survey"), null);
+  assert.equal(L.bookingRefOf("?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=ems1,ems1,skeletal,biyoshin").gifts.length, 2); // 2つまで・重なりなし
+});

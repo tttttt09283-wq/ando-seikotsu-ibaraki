@@ -145,9 +145,9 @@
       <h3>特典を使ってご予約ください</h3>
       <div class="steps" id="steps"></div>
       <div class="preview"><small>送られる文章</small><span id="msgPreview"></span></div>
+      <a class="btn sub hidden" id="bookBtn" style="text-decoration:none;margin-bottom:12px">🎍 この特典で予約する</a>
       <a class="btn line" id="lineBtn" href="#" target="_blank" rel="noopener" style="text-decoration:none">LINEで予約する</a>
       <p class="note" id="lineNote"></p>
-      <a class="btn sub" id="bookBtn" style="text-decoration:none;margin-top:10px">予約ページから予約する</a>
     </div>
     <div class="cta">
       <h3>お友達にも教える</h3>
@@ -353,7 +353,9 @@ function showCoupon(st){
     e.preventDefault();
     CampaignGuide.copyText(msg).then(copied => CampaignGuide.lineGuide({ msg, lineUrl: CL.lineUrl, copied }));
   };
-  if (CL.bookingUrl){ $('bookBtn').href = CL.bookingUrl; $('bookBtn').classList.remove('hidden'); $('bookBtn').onclick = () => action(st, 'booking'); }
+  // 予約ページがある院：特典を渡して予約ページへ（特典のぶん施術時間を長く取った空き枠が出る）
+  const bookHref = L.bookingLink(CL, CAMPAIGN.id, st.code, [st.benefit]);
+  if (bookHref){ $('bookBtn').href = bookHref; $('bookBtn').classList.remove('hidden'); $('bookBtn').onclick = () => action(st, 'booking'); }
   else $('bookBtn').classList.add('hidden');
   $('shareBtn').onclick = () => share(st);
   show('couponView');
