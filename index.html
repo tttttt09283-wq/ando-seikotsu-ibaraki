@@ -725,8 +725,11 @@ const sharedSettings={
   migrated:false,
   pending:{},   // サーバーへの保存待ち（入力中の連打をまとめる）
   timers:{},
+  pushedAt:{},  // サーバーへ保存し終えた時刻（それより前に読んだ古い値で上書きしないため）
+  chains:{},    // 同じ設定の保存は順番に送る（後から押したものが先に届いて古い値に戻るのを防ぐ）
   // サーバーの値を取り込む。変わったものがあれば画面に知らせる
   async pull(){
+    const t0=Date.now();
     const rows=await sb.select("app_settings","?select=key,value");
     if(!Array.isArray(rows)) return;
     const server={};
@@ -735,6 +738,7 @@ const sharedSettings={
     try{
       Object.keys(server).forEach(k=>{
         if(this.pending[k]!==undefined) return; // この端末で保存中のものは上書きしない
+        if((this.pushedAt[k]||0)>=t0) return;   // 読んでいる間にこの端末で保存したものは、読んだ値の方が古い
         if(localStorage.getItem(k)!==server[k]){ localStorage.setItem(k,server[k]); changed=true; }
       });
       // 初回だけ：この端末にだけ残っている古い設定をサーバーへ引き継ぐ（サーバーにすでにあるものは上書きしない）
@@ -756,7 +760,13 @@ const sharedSettings={
     clearTimeout(this.timers[key]);
     this.timers[key]=setTimeout(()=>this.push(key,v),800);
   },
-  async push(key,v,onlyIfMissing,quiet){
+  push(key,v,onlyIfMissing,quiet){
+    const run=()=>this._push(key,v,onlyIfMissing,quiet);
+    const p=(this.chains[key]||Promise.resolve()).then(run,run);
+    this.chains[key]=p;
+    return p;
+  },
+  async _push(key,v,onlyIfMissing,quiet){
     try{
       const {data:{session}}=await supabaseClient.auth.getSession();
       if(!session){
@@ -771,6 +781,7 @@ const sharedSettings={
         body:JSON.stringify({key,value:v,updated_at:new Date().toISOString()}),
       });
       await ensureOk(res);
+      this.pushedAt[key]=Date.now();
       if(this.pending[key]===v) delete this.pending[key];
       return true;
     }catch(e){
@@ -790,6 +801,27 @@ const sharedSettings={
     });
     const results=await Promise.all(items.map(([key,v])=>this.push(key,v,false,true)));
     return results.every(Boolean);
+  },
+  // JSON の設定（{患者キー: 記録}）の中の1件だけを変えて保存する。
+  // 保存の直前にサーバーの最新を読み直して1件だけ変えるので、別の端末・別のスタッフが付けた記録を消さない。
+  // 連打しても1件ずつ順番に処理する。fn(obj) で obj を書き換える。戻り値：{ok, value}
+  updateJson(key,fn){
+    this.updWaiting=this.updWaiting||{};
+    this.updWaiting[key]=(this.updWaiting[key]||0)+1;
+    const run=async()=>{
+      const parse=t=>{ try{ const v=JSON.parse(t||"null"); return v&&typeof v==="object"&&!Array.isArray(v)?v:null; }catch(e){ return null; } };
+      let cur=null;
+      try{ const rows=await sb.select("app_settings",`?key=eq.${encodeURIComponent(key)}&select=value`); if(Array.isArray(rows)) cur=rows[0]?(parse(rows[0].value)||{}):{}; }catch(e){}
+      if(cur===null) cur=parse(localStorage.getItem(key))||{};
+      fn(cur);
+      const ok=await this.saveNow({[key]:JSON.stringify(cur)});
+      const last=--this.updWaiting[key]===0; // 続けて押した分がまだ残っているときは、画面を途中の値に戻さない
+      if(last) window.dispatchEvent(new Event("ando-shared-settings"));
+      return {ok,value:cur,last};
+    };
+    const p=(this.chains["upd:"+key]||Promise.resolve()).then(run,run);
+    this.chains["upd:"+key]=p.catch(()=>{});
+    return p;
   },
 };
 // 他の端末で変えた設定が届いたら再描画するためのフック
@@ -14663,13 +14695,15 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   },[payments,bookings,end]);
   const statusOf=r=>owned[r.key]?"購入":((marks[r.key]||{}).status||(trialed[r.key]?"体験":""));
   async function setStatus(r,status){
-    const cur=read();
-    if(!status) delete cur[r.key];
-    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={...(cur[r.key]||{}),status,date:todayStr,by:(u&&u.name)||"",name:r.name}; }
-    setMarks(cur);
-    const ok=await sharedSettings.saveNow({[SIXPAD_PITCH_KEY]:JSON.stringify(cur)});
-    if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    const apply=o=>{ if(!status) delete o[r.key]; else o[r.key]={...(o[r.key]||{}),status,date:todayStr,by:(u&&u.name)||"",name:r.name}; };
+    setMarks(prev=>{ const n={...prev}; apply(n); return n; }); // 画面はすぐ変える
+    const res=await sharedSettings.updateJson(SIXPAD_PITCH_KEY,apply);
+    if(res.last) setMarks(res.value);
+    if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
   }
+  // 押したボタンがいま付いている記録と同じなら消す。会計から自動で「体験」と出ているだけの方は、押すと記録として残す
+  const clickStatus=(r,id)=>{ const mk=(marks[r.key]||{}).status; setStatus(r,mk===id?null:id); };
   const counts={total:list.length,pitched:0,trial:0,buy:0,consider:0,no:0,none:0};
   list.forEach(r=>{ const s=statusOf(r); if(!s) counts.none++; else { counts.pitched++; if(s==="体験") counts.trial++; if(s==="購入") counts.buy++; if(s==="検討中") counts.consider++; if(s==="見送り") counts.no++; } });
   const shown=list.filter(r=>{ const s=statusOf(r); return filter==="all"||(filter==="none"?!s:s===filter); });
@@ -14712,7 +14746,7 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
                 <td style={td}>{r.ju&&<span style={{background:"#dbeafe",color:"#1d4ed8",borderRadius:6,padding:"1px 6px",fontSize:11,fontWeight:800,marginRight:3}}>柔整</span>}{r.acu&&<span style={{background:"#ede9fe",color:"#6d28d9",borderRadius:6,padding:"1px 6px",fontSize:11,fontWeight:800}}>鍼灸</span>}</td>
                 <td style={td}>{r.visits}回</td><td style={td}>{md(r.last)}</td><td style={td}>{staffName(r.staffId)}</td>
                 <td style={td}>{own?<span style={{background:"#047857",color:"white",borderRadius:6,padding:"2px 8px",fontSize:12,fontWeight:800}}>✅ 購入済み（{own.pass_type}・{md(own.purchased_date)}）</span>
-                  :<span style={{display:"inline-flex",gap:4,flexWrap:"wrap"}}>{SIXPAD_STATUS.map(x=><React.Fragment key={x.id}>{chip(st===x.id,x,()=>setStatus(r,st===x.id?null:x.id))}</React.Fragment>)}</span>}</td>
+                  :<span style={{display:"inline-flex",gap:4,flexWrap:"wrap"}}>{SIXPAD_STATUS.map(x=><React.Fragment key={x.id}>{chip(st===x.id,x,()=>clickStatus(r,x.id))}</React.Fragment>)}</span>}</td>
                 <td style={{...td,fontSize:11.5,color:"#64748b"}}>{!own&&mk?`${md(mk.date)}${mk.by?` ${mk.by}`:""}`:(!own&&trialed[r.key]?`会計で体験 ${md(trialed[r.key])}`:"")}</td>
               </tr>); })}
           </tbody>
@@ -14819,12 +14853,13 @@ function ChurnTrackPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const removedOf=r=>{ const c=contacts[r.key]; return !!(c&&c.date>=r.lastVisit&&c.status==="removed"); };
   const listOf=id=>(check.byBand[id]||[]).filter(r=>(showNext||!r.next)&&(!hideDone||!doneOf(r))&&!removedOf(r));
   async function toggleContact(r){
-    const cur=readContacts();
-    if(doneOf(r)) delete cur[r.key];
-    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={date:todayStr,by:(u&&u.name)||""}; }
-    setContacts(cur);
-    const ok=await sharedSettings.saveNow({[CHURN_CONTACT_KEY]:JSON.stringify(cur)});
-    if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+    const wasDone=!!doneOf(r);
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    const apply=o=>{ if(wasDone) delete o[r.key]; else o[r.key]={date:todayStr,by:(u&&u.name)||""}; };
+    setContacts(prev=>{ const n={...prev}; apply(n); return n; });
+    const res=await sharedSettings.updateJson(CHURN_CONTACT_KEY,apply);
+    if(res.last) setContacts(res.value);
+    if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
   }
   const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
   const h={fontSize:14,fontWeight:800,color:"#1e3a5f",marginBottom:10};
@@ -14940,12 +14975,12 @@ function CalendarFollowBar({payments,bookings,todayStr,storeId,firstStoreId,onOp
   const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
   const markOf=(r,since)=>{ const c=contacts[r.key]; return c&&c.date>=since?{...c,status:c.status||"done"}:null; };
   async function setMark(r,status){
-    const cur=readContacts();
-    if(!status) delete cur[r.key];
-    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={date:todayStr,by:(u&&u.name)||"",status}; }
-    setContacts(cur);
-    const ok=await sharedSettings.saveNow({[CHURN_CONTACT_KEY]:JSON.stringify(cur)});
-    if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    const apply=o=>{ if(!status) delete o[r.key]; else o[r.key]={date:todayStr,by:(u&&u.name)||"",status}; };
+    setContacts(prev=>{ const n={...prev}; apply(n); return n; });
+    const res=await sharedSettings.updateJson(CHURN_CONTACT_KEY,apply);
+    if(res.last) setContacts(res.value);
+    if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
   }
   function removeRow(r){
     if(!window.confirm(`${r.name} 様を、この一覧から削除しますか？\n（予約や来院の記録は消えません。また来院して、また間があいたときは、もう一度一覧に出ます）`)) return;
