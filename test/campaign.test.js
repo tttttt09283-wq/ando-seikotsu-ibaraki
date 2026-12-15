@@ -77,7 +77,7 @@ test("集計：院ごと・特典ごと・日ごと、分母ゼロは null", () 
     { clinic: "ibaraki", offered: ["ems", "stretch", "skeletal"], chosen: "stretch", line_at: "x", booking_at: "x", created_at: "2026-12-15T02:00:00Z" },
   ];
   const s = L.summarize(rows, "xmas2026");
-  assert.deepEqual({ ...s.total }, { opened: 3, chosen: 2, line: 2, booking: 1, redeemed: 1, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
+  assert.deepEqual({ ...s.total }, { visited: null, opened: 3, chosen: 2, line: 2, booking: 1, redeemed: 1, shared: 0, fromShare: 0, bonus: 0, openRate: null, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
   const hr = s.clinics.find((c) => c.code === "hirakata");
   assert.equal(hr.opened, 2); assert.equal(hr.chosen, 1); assert.equal(hr.redeemRate, 1);
   const tsuda = s.clinics.find((c) => c.code === "tsuda");
@@ -109,4 +109,105 @@ test("お正月の運だめし：特典6種、LINEの文章に企画名が入る
   // 運だめしの運勢ごとの特典キーは、すべて newyear2027 にある（omikuji.html の設定と合わせる）
   const html = readFileSync(new URL("../omikuji.html", import.meta.url), "utf8");
   for (const m of html.matchAll(/benefits: \[([^\]]+)\]/g)) for (const k of m[1].match(/'([a-z0-9_]+)'/g).map((x) => x.slice(1, -1))) assert.ok(L.giftOf("newyear2027", k), k);
+});
+
+test("お友達に教える：文章に院名が入り、特典の中身は書かない。LINE共有URLは文章をそのまま入れる", () => {
+  const kr = L.clinicByCode("kourien");
+  const msg = L.shareMessage(kr, "xmas2026");
+  assert.match(msg, /あんど整骨院 香里園院でクリスマスプレゼントをやってるよ/);
+  for (const g of L.CAMPAIGNS.xmas2026.gifts) assert.ok(!msg.includes(g.name), g.name);
+  assert.match(L.shareMessage(kr, "newyear2027"), /お正月の運だめし/);
+  assert.equal(L.lineShareUrl("あ b\nc"), "https://line.me/R/share?text=" + encodeURIComponent("あ b\nc"));
+});
+
+test("どこから来たか：?via= は英数字・-・_ の20文字までだけ受け取る", () => {
+  assert.equal(L.viaOf("?via=share"), "share");
+  assert.equal(L.viaOf("?clinic=kourien&via=Threads"), "threads");
+  assert.equal(L.viaOf(""), null);
+  assert.equal(L.viaOf("?via=<script>"), null);
+  assert.equal(L.viaOf("?via=" + "a".repeat(21)), null);
+  assert.equal(L.viaLabel("share"), "お友達からの共有");
+  assert.equal(L.viaLabel("tiktok"), "tiktok");
+});
+
+test("集計：友達に教えた・友達から来た・来た経路を数える", () => {
+  const rows = [
+    { clinic: "kourien", offered: ["biyoshin", "ems1", "skeletal"], chosen: "ems1", created_at: "2026-12-15T01:00:00Z", shared_at: "2026-12-15T01:05:00Z", via: null },
+    { clinic: "kourien", offered: ["biyoshin", "ems1", "scapula"], chosen: null, created_at: "2026-12-15T02:00:00Z", via: "share" },
+    { clinic: "hirakata", offered: ["ext10", "off10", "ems"], chosen: "ext10", created_at: "2026-12-16T02:00:00Z", via: "threads" },
+    { clinic: "kourien", offered: ["biyoshin", "ems1", "massage10"], chosen: null, created_at: "2026-12-16T03:00:00Z", via: "share" },
+  ];
+  const s = L.summarize(rows, "xmas2026");
+  assert.equal(s.total.shared, 1);
+  assert.equal(s.total.fromShare, 2);
+  const kr = s.clinics.find((c) => c.code === "kourien");
+  assert.equal(kr.shared, 1);
+  assert.equal(kr.fromShare, 2);
+  assert.equal(JSON.stringify(s.vias.map((v) => [v.via, v.count])), JSON.stringify([["share", 2], ["direct", 1], ["threads", 1]]));
+  assert.equal(s.total.opened, 4);
+});
+
+test("紹介元コード：?ref= は確認コードの形だけ受け取る", () => {
+  assert.equal(L.refOf("?via=share&ref=KRT5-AA3X"), "KRT5-AA3X");
+  assert.equal(L.refOf("?ref=krt5-aa3x"), "KRT5-AA3X");
+  assert.equal(L.refOf("?ref=KRT5-AA3XZ"), null);
+  assert.equal(L.refOf("?ref=<x>"), null);
+  assert.equal(L.refOf(""), null);
+});
+
+test("集計：ページを開いた数・経路ごとの流れ・紹介ランキング", () => {
+  const rows = [
+    { code: "KRAA-AAAA", clinic: "kourien", offered: ["biyoshin", "ems1", "skeletal"], chosen: "ems1", created_at: "2026-12-15T01:00:00Z", shared_at: "2026-12-15T01:05:00Z", redeemed_at: "2026-12-20T01:00:00Z", via: "threads" },
+    { code: "KRBB-BBBB", clinic: "kourien", offered: ["biyoshin", "ems1", "scapula"], chosen: "biyoshin", created_at: "2026-12-15T02:00:00Z", via: "share", ref_code: "KRAA-AAAA", redeemed_at: "2026-12-21T01:00:00Z" },
+    { code: "KRCC-CCCC", clinic: "kourien", offered: ["biyoshin", "ems1", "massage10"], chosen: null, created_at: "2026-12-16T03:00:00Z", via: "share", ref_code: "KRAA-AAAA" },
+    { code: "HRDD-DDDD", clinic: "hirakata", offered: ["ext10", "off10", "ems"], chosen: "ext10", created_at: "2026-12-16T02:00:00Z", via: "share", ref_code: "ZZZZ-ZZZZ" },
+  ];
+  const visits = [
+    { clinic: "kourien", via: "threads" }, { clinic: "kourien", via: "threads" }, { clinic: "kourien", via: "threads" },
+    { clinic: "kourien", via: "share" }, { clinic: "kourien", via: "share" }, { clinic: "hirakata", via: "share" }, { clinic: "hirakata", via: null },
+  ];
+  const s = L.summarize(rows, "xmas2026", visits);
+  assert.equal(s.total.visited, 7);
+  assert.equal(s.total.openRate, 4 / 7);
+  const kr = s.clinics.find((c) => c.code === "kourien");
+  assert.equal(kr.visited, 5); assert.equal(kr.opened, 3); assert.equal(kr.openRate, 3 / 5);
+  assert.equal(s.clinics.find((c) => c.code === "katano").openRate, null); // 開いた人0 → 算出不可
+  const th = s.vias.find((v) => v.via === "threads");
+  assert.equal(th.visited, 3); assert.equal(th.opened, 1); assert.equal(th.redeemed, 1);
+  const sh = s.vias.find((v) => v.via === "share");
+  assert.equal(sh.visited, 3); assert.equal(sh.opened, 3); assert.equal(sh.chosen, 2); assert.equal(sh.redeemed, 1);
+  assert.equal(s.vias.find((v) => v.via === "direct").visited, 1);
+  assert.equal(s.referrers[0].code, "KRAA-AAAA");
+  assert.equal(s.referrers[0].friends, 2); assert.equal(s.referrers[0].chosen, 1); assert.equal(s.referrers[0].redeemed, 1);
+  assert.equal(s.referrers[0].clinic, "香里園院"); assert.equal(s.referrers[0].gift, "EMS 1回無料"); assert.equal(s.referrers[0].referrerRedeemed, true);
+  assert.equal(s.referrers[1].clinic, null); // 紹介元が見つからないコードも数える
+});
+
+test("CSV：見出し＋1人1行、Excel用BOM、カンマ・式になる文字を守る", () => {
+  const csv = L.csvOf([
+    { code: "KRAA-AAAA", clinic: "kourien", offered: ["biyoshin", "ems1"], chosen: "ems1", created_at: "2026-12-15T01:00:00.123Z", via: "threads", line_at: "2026-12-15T01:02:00Z" },
+    { code: "=1+1", clinic: "kourien", offered: [], chosen: null, created_at: "2026-12-15T02:00:00Z", via: "share", ref_code: "KRAA-AAAA" },
+  ], "xmas2026");
+  assert.ok(csv.startsWith("﻿参加日時,院,来た経路,紹介元コード,確認コード,"));
+  const lines = csv.slice(1).trim().split("\r\n");
+  assert.equal(lines.length, 3);
+  assert.equal(lines[1], "2026-12-15 01:00:00,香里園院,Threads,,KRAA-AAAA,美容鍼 or 美容灸 1回無料 / EMS 1回無料,EMS 1回無料,,,2026-12-15 01:02:00,,,");
+  assert.match(lines[2], /,'=1\+1,/);
+  assert.match(lines[2], /お友達からの共有,KRAA-AAAA,/);
+});
+
+test("SNSシェアで2つ目：香里園院のクリスマスだけ。2つ目は1つ目以外の候補から。LINE文に2つとも入る", () => {
+  assert.equal(L.bonusEligible("xmas2026", "kourien"), true);
+  for (const c of L.CLINICS) if (c.code !== "kourien") assert.equal(L.bonusEligible("xmas2026", c.code), false, c.code);
+  assert.equal(L.bonusEligible("newyear2027", "kourien"), false);
+  assert.equal(JSON.stringify(L.bonusOptions(["biyoshin", "ems1", "skeletal"], "ems1")), JSON.stringify(["biyoshin", "skeletal"]));
+  const kr = L.clinicByCode("kourien");
+  const m = L.lineMessage(kr, { name: "EMS 1回無料" }, "KRAA-AAAA", undefined, { name: "骨格矯正 1回お試し" });
+  assert.match(m, /「EMS 1回無料」と「骨格矯正 1回お試し」が当たりました/);
+  assert.match(L.lineMessage(kr, { name: "EMS 1回無料" }, "KRAA-AAAA"), /で「EMS 1回無料」が当たりました/);
+  assert.equal(L.threadsPostUrl("a #PR"), "https://www.threads.net/intent/post?text=a%20%23PR");
+  const s = L.summarize([{ clinic: "kourien", offered: ["biyoshin", "ems1", "skeletal"], chosen: "ems1", bonus_chosen: "skeletal", created_at: "2026-12-15" }], "xmas2026");
+  assert.equal(s.total.bonus, 1);
+  assert.equal(s.gifts.find((g) => g.key === "skeletal").bonus, 1);
+  assert.equal(s.gifts.find((g) => g.key === "skeletal").chosen, 0); // 「選ばれた割合」は1つ目だけで数える
 });
