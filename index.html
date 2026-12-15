@@ -15,6 +15,7 @@
 <script src="/sales-report-logic.js"></script>
 <script src="/inventory-logic.js"></script>
 <script src="/churn-logic.js"></script>
+<script src="/stats-kpi-logic.js"></script>
 <script src="/campaign-logic.js"></script>
 <script src="/sales-simulator-logic.js"></script>
 <script src="/attendance-logic.js"></script>
@@ -606,7 +607,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse","sixpad_pitch"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -724,8 +725,11 @@ const sharedSettings={
   migrated:false,
   pending:{},   // サーバーへの保存待ち（入力中の連打をまとめる）
   timers:{},
+  pushedAt:{},  // サーバーへ保存し終えた時刻（それより前に読んだ古い値で上書きしないため）
+  chains:{},    // 同じ設定の保存は順番に送る（後から押したものが先に届いて古い値に戻るのを防ぐ）
   // サーバーの値を取り込む。変わったものがあれば画面に知らせる
   async pull(){
+    const t0=Date.now();
     const rows=await sb.select("app_settings","?select=key,value");
     if(!Array.isArray(rows)) return;
     const server={};
@@ -734,6 +738,7 @@ const sharedSettings={
     try{
       Object.keys(server).forEach(k=>{
         if(this.pending[k]!==undefined) return; // この端末で保存中のものは上書きしない
+        if((this.pushedAt[k]||0)>=t0) return;   // 読んでいる間にこの端末で保存したものは、読んだ値の方が古い
         if(localStorage.getItem(k)!==server[k]){ localStorage.setItem(k,server[k]); changed=true; }
       });
       // 初回だけ：この端末にだけ残っている古い設定をサーバーへ引き継ぐ（サーバーにすでにあるものは上書きしない）
@@ -755,7 +760,13 @@ const sharedSettings={
     clearTimeout(this.timers[key]);
     this.timers[key]=setTimeout(()=>this.push(key,v),800);
   },
-  async push(key,v,onlyIfMissing,quiet){
+  push(key,v,onlyIfMissing,quiet){
+    const run=()=>this._push(key,v,onlyIfMissing,quiet);
+    const p=(this.chains[key]||Promise.resolve()).then(run,run);
+    this.chains[key]=p;
+    return p;
+  },
+  async _push(key,v,onlyIfMissing,quiet){
     try{
       const {data:{session}}=await supabaseClient.auth.getSession();
       if(!session){
@@ -770,6 +781,7 @@ const sharedSettings={
         body:JSON.stringify({key,value:v,updated_at:new Date().toISOString()}),
       });
       await ensureOk(res);
+      this.pushedAt[key]=Date.now();
       if(this.pending[key]===v) delete this.pending[key];
       return true;
     }catch(e){
@@ -789,6 +801,27 @@ const sharedSettings={
     });
     const results=await Promise.all(items.map(([key,v])=>this.push(key,v,false,true)));
     return results.every(Boolean);
+  },
+  // JSON の設定（{患者キー: 記録}）の中の1件だけを変えて保存する。
+  // 保存の直前にサーバーの最新を読み直して1件だけ変えるので、別の端末・別のスタッフが付けた記録を消さない。
+  // 連打しても1件ずつ順番に処理する。fn(obj) で obj を書き換える。戻り値：{ok, value}
+  updateJson(key,fn){
+    this.updWaiting=this.updWaiting||{};
+    this.updWaiting[key]=(this.updWaiting[key]||0)+1;
+    const run=async()=>{
+      const parse=t=>{ try{ const v=JSON.parse(t||"null"); return v&&typeof v==="object"&&!Array.isArray(v)?v:null; }catch(e){ return null; } };
+      let cur=null;
+      try{ const rows=await sb.select("app_settings",`?key=eq.${encodeURIComponent(key)}&select=value`); if(Array.isArray(rows)) cur=rows[0]?(parse(rows[0].value)||{}):{}; }catch(e){}
+      if(cur===null) cur=parse(localStorage.getItem(key))||{};
+      fn(cur);
+      const ok=await this.saveNow({[key]:JSON.stringify(cur)});
+      const last=--this.updWaiting[key]===0; // 続けて押した分がまだ残っているときは、画面を途中の値に戻さない
+      if(last) window.dispatchEvent(new Event("ando-shared-settings"));
+      return {ok,value:cur,last};
+    };
+    const p=(this.chains["upd:"+key]||Promise.resolve()).then(run,run);
+    this.chains["upd:"+key]=p.catch(()=>{});
+    return p;
   },
 };
 // 他の端末で変えた設定が届いたら再描画するためのフック
@@ -6025,6 +6058,7 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
   }
 
   const [rangeType,setRangeType]=React.useState("month");
+  const [showStatsFx,setShowStatsFx]=React.useState(false); // 単価・来院数のカードの計算式
   const [customStart,setCustomStart]=React.useState(todayStr.slice(0,7)+"-01");
   const [customEnd,setCustomEnd]=React.useState(todayStr);
 
@@ -6676,37 +6710,85 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
               </div>
             </div>
 
-            {/* 単価カード */}
-            <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginTop:16}}>
-              {[
-                {label:"全体単価",val:fmt(allUnitPrice)},
-                {label:"窓口単価",val:fmt(madoguchiUnit)},
-                {label:"新規単価",val:fmt(newUnitPrice)},
-                {label:"LTV",val:fmt(ltv)},
-              ].map(c=>(
-                <div key={c.label} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px",textAlign:"center"}}>
-                  <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{c.label}</div>
-                  <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{c.val}</div>
+            {/* 単価・来院数のカード（計算は stats-kpi-logic.js。先月の同じ期間と比べる・計算式も見られる） */}
+            {(()=>{
+              const K=window.StatsKpi; if(!K) return null;
+              const cur=K.tileKpis({bookings:scopedBookings,payments:scopedPayments,start:range.start,end:range.end});
+              const pr=K.prevRange(range.start,range.end);
+              const prev=K.tileKpis({bookings:scopedBookings,payments:scopedPayments,start:pr.start,end:pr.end});
+              // 離反（最後の来院から1か月来なかった方。月次KPI・離反の推移と同じ数え方）
+              const CLg=window.ChurnLogic;
+              if(CLg){
+                const byKey=CLg.visitsByPatient(scopedPayments,scopedBookings,{});
+                const evs=CLg.churnEvents(byKey,todayStr);
+                Object.assign(cur,K.churnKpis({byKey,events:evs,start:range.start,end:range.end}));
+                Object.assign(prev,K.churnKpis({byKey,events:evs,start:pr.start,end:pr.end}));
+              }
+              const LOWER_IS_BETTER=new Set(["churn","churnRate"]);
+              const md=d=>`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`;
+              const card=(t,wide)=>{
+                const v=cur[t.key], p=prev[t.key];
+                const diff=v!=null&&p!=null?v-p:null;
+                const pctCh0=v!=null&&p?((v-p)/p*100):null;
+                const up=diff!=null&&diff>0, down=diff!=null&&diff<0;
+                const good=LOWER_IS_BETTER.has(t.key)?down:up; // 離反は減ったほうが良い
+                const pctCh=t.fmt==="pct"?null:pctCh0;
+                // 人数のカードは押すと名前の一覧（この期間の来院回数・最後の来院日）
+                const pl=cur.lists&&cur.lists[t.key];
+                // 先月との差の人：今月だけの方・先月だけの方
+                const curPeople=t.key==="churn"?(cur.churnList||[]).map(e=>({name:e.name,sub:`最終来院 ${e.lastVisit}・離反日 ${e.churnDate}`})):pl;
+                const prevPeople=t.key==="churn"?(prev.churnList||[]).map(e=>({name:e.name,sub:`最終来院 ${e.lastVisit}・離反日 ${e.churnDate}`})):(prev.lists&&prev.lists[t.key]);
+                const diffPeopleOf=curPeople&&prevPeople?()=>{
+                  const d=K.diffPeople(curPeople,prevPeople);
+                  // 先月だけの方でも、今月来ている方は分かるように（カルテ数は会計の保険の種類で数えるため、今月の会計で保険を選んでいないと入らない）
+                  const nk=n=>String(n||"").replace(/[\s　]/g,"");
+                  const curVisitors=new Map(((cur.lists&&cur.lists.totalUnique)||[]).map(x=>[nk(x.name),x]));
+                  const what={juKarte:"柔整保険なし",acuKarte:"鍼灸保険なし",newCount:"新規ではない",revisitCount:"",totalUnique:"",churn:""}[t.key]||"";
+                  const row=x=>({name:x.name,sub:x.sub||`${x.visits!=null?`${x.visits}回来院`:""}${x.last?`・最後 ${x.last}`:""}`});
+                  const rowPrev=x=>{ const r=row(x); const c=curVisitors.get(nk(x.name)); return c?{...r,sub:`先月 ${r.sub}　／今月 ${c.visits}回来院・最後 ${c.last}`}:r; };
+                  // 先月だけの方を2つに分ける：今月も来院あり（この数には入っていない）／今月は来院なし
+                  const splitByVisit=t.key!=="churn"&&t.key!=="totalUnique";
+                  const removedCame=splitByVisit?d.removed.filter(x=>curVisitors.has(nk(x.name))):[];
+                  const removedNot=splitByVisit?d.removed.filter(x=>!curVisitors.has(nk(x.name))):d.removed;
+                  setListModal({title:`${t.label}：先月との差 ${curPeople.length-prevPeople.length>0?"+":""}${curPeople.length-prevPeople.length}人`,items:[
+                    {header:`今月だけの方（先月はいなかった）${d.added.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#dc2626":"#059669"},
+                    ...(d.added.length?d.added.map(row):[{name:"—",sub:"いません"}]),
+                    {header:`先月だけの方（今月は来院なし）${removedNot.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#059669":"#dc2626"},
+                    ...(removedNot.length?removedNot.map(rowPrev):[{name:"—",sub:"いません"}]),
+                    ...(splitByVisit?[
+                      {header:`今月も来院あり・${what||("「"+t.label+"」ではない")}（${t.label}には数えない）${removedCame.length}名`,color:"#2563eb"},
+                      ...(removedCame.length?removedCame.map(rowPrev):[{name:"—",sub:"いません"}]),
+                      ...(["juKarte","acuKarte"].includes(t.key)&&removedCame.length?[{name:"※",sub:`${t.label}は、今月の会計で${t.key==="juKarte"?"柔整保険（保険診療）":"鍼灸保険"}を受けた方だけです。保険で施術しているなら、会計画面で保険の種類を選んでください`}]:[]),
+                    ]:[]),
+                  ]});
+                }:null;
+                const onClick=pl&&pl.length?()=>setListModal({title:`${t.label}（${pl.length}名）`,items:pl.map(x=>({name:x.name,sub:`この期間 ${x.visits}回来院${x.last?`・最後 ${x.last}`:""}${t.key==="newCount"&&x.first?`・初回 ${x.first}`:""}`}))})
+                  :t.key==="churn"&&cur.churnList&&cur.churnList.length?()=>setListModal({title:`離反（${cur.churnList.length}名・最後の来院から1か月来なかった方）`,items:cur.churnList.map(e=>({name:e.name,sub:`最終来院：${e.lastVisit}　離反日：${e.churnDate}${e.back?`　→ ${e.back} に来院`:""}`}))}):null;
+                return(
+                  <div key={t.key} onClick={onClick||undefined} title={`${t.label}＝${t.fx(cur)}`} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px",textAlign:"center",cursor:onClick?"pointer":"default"}}>
+                    <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{t.label}{onClick&&<span style={{color:"#94a3b8",marginLeft:2}}>›</span>}</div>
+                    <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{K.fmtTile(t.fmt,v)}</div>
+                    <div style={{fontSize:10.5,color:"#94a3b8",marginTop:2}}>先月 {K.fmtTile(t.fmt,p)}
+                      {diff!=null&&diff!==0&&<span onClick={diffPeopleOf?e=>{e.stopPropagation();diffPeopleOf();}:undefined} title={diffPeopleOf?"押すと、先月との差の方の名前":undefined} style={{marginLeft:4,fontWeight:800,color:good?"#059669":"#dc2626",cursor:diffPeopleOf?"pointer":"default",textDecoration:diffPeopleOf?"underline":"none"}}>{up?"▲":"▼"}{t.fmt==="pct"?(Math.abs(diff)*100).toFixed(1)+"pt":K.fmtTile(t.fmt,Math.abs(diff))}{pctCh!=null?`（${pctCh>0?"+":""}${pctCh.toFixed(1)}%）`:""}</span>}
+                      {diff===0&&<span onClick={diffPeopleOf?e=>{e.stopPropagation();diffPeopleOf();}:undefined} title={diffPeopleOf?"押すと、先月との差の方の名前（人数が同じでも、入れ替わった方がいることがあります）":undefined} style={{marginLeft:4,cursor:diffPeopleOf?"pointer":"default",textDecoration:diffPeopleOf?"underline":"none"}}>±0</span>}
+                    </div>
+                    {showStatsFx&&<div style={{fontSize:10.5,color:"#475569",marginTop:4,background:"white",borderRadius:6,padding:"3px 5px",textAlign:"left",lineHeight:1.5}}>🧮 {t.fx(cur)}</div>}
+                  </div>);
+              };
+              const T=k=>K.TILES.find(t=>t.key===k);
+              return(<>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginTop:16,flexWrap:"wrap"}}>
+                  <span style={{fontSize:11.5,color:"#64748b"}}>先月＝{md(pr.start)}〜{md(pr.end)}（同じ日付の範囲）</span>
+                  <button type="button" onClick={()=>setShowStatsFx(v=>!v)} style={{marginLeft:"auto",padding:"5px 12px",borderRadius:14,border:"1.5px solid "+(showStatsFx?"#1e3a5f":"#e2e8f0"),background:showStatsFx?"#1e3a5f":"white",color:showStatsFx?"white":"#475569",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>🧮 計算式を{showStatsFx?"かくす":"表示"}</button>
                 </div>
-              ))}
-            </div>
-
-            {/* 来院数カード */}
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginTop:10}}>
-              {[
-                {label:"総人数",val:totalUnique+"人"},
-                {label:"新規来院",val:newCount+"人",onClick:newPatientsList.length>0?()=>setListModal({title:`新規患者（${newPatientsList.length}名）`,items:newPatientsList}):null},
-                {label:"再訪来院",val:revisitCount+"人"},
-                {label:"継続来院（延べ）",val:continuedVisits+"回"},
-                {label:"平均通院回数",val:avgVisitCount+"回"},
-                {label:"総来院数",val:confirmedBk+"回"},
-              ].map(c=>(
-                <div key={c.label} onClick={c.onClick||undefined} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px",textAlign:"center",cursor:c.onClick?"pointer":"default"}}>
-                  <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{c.label}{c.onClick&&<span style={{color:"#94a3b8",marginLeft:2}}>›</span>}</div>
-                  <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f"}}>{c.val}</div>
+                <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginTop:8}}>
+                  {["allUnit","windowUnit","newUnit","ltv"].map(k=>card(T(k)))}
                 </div>
-              ))}
-            </div>
+                <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginTop:10}}>
+                  {["totalUnique","newCount","revisitCount","juKarte","acuKarte","continued","avgVisits","confirmedBk","churn","churnRate"].map(k=>card(T(k)))}
+                </div>
+              </>);
+            })()}
           </div>
         );
       })()}
@@ -6718,7 +6800,7 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>
           {[
             {label:"新規来院率",val:newRate+"%",sub:`新規${newCount}名 / 全${totalUnique}名`,color:"#059669",onClick:newPatientsList.length>0?()=>setListModal({title:`新規患者（${newPatientsList.length}名）`,items:newPatientsList}):null},
-            {label:"離反率",val:churnRate+"%",sub:`${churnCount}名が30日以上未来院`,color:"#ef4444",onClick:churnedPatientsList.length>0?()=>setListModal({title:`離反患者（${churnedPatientsList.length}名）`,items:churnedPatientsList}):null},
+            {label:"30日以上 来院なし（いま）",val:churnRate+"%",sub:`${churnCount}名が30日以上来院なし（離反数・離反率は上のカード）`,color:"#ef4444",onClick:churnedPatientsList.length>0?()=>setListModal({title:`離反患者（${churnedPatientsList.length}名）`,items:churnedPatientsList}):null},
           ].map(item=>(
             <div key={item.label} onClick={item.onClick||undefined} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:"1px solid #f1f5f9",cursor:item.onClick?"pointer":"default"}}>
               <div><div style={{fontSize:13,color:"#64748b",fontWeight:700}}>{item.label}{item.onClick&&<span style={{color:"#94a3b8",marginLeft:4}}>›</span>}</div><div style={{fontSize:11,color:"#94a3b8"}}>{item.sub}</div></div>
@@ -7024,7 +7106,9 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
               <button onClick={()=>setListModal(null)} style={{background:"#f1f5f9",border:"none",borderRadius:"50%",width:26,height:26,cursor:"pointer",color:"#64748b",fontSize:14}}>✕</button>
             </div>
             <div style={{overflowY:"auto",padding:"6px 18px"}}>
-              {listModal.items.map((it,i)=>(
+              {listModal.items.map((it,i)=>it.header?(
+                <div key={i} style={{padding:"10px 0 4px",fontSize:12.5,fontWeight:900,color:it.color||"#1e3a5f",borderBottom:"2px solid "+(it.color||"#1e3a5f")}}>{it.header}</div>
+              ):(
                 <div key={i} style={{padding:"10px 0",borderBottom:i<listModal.items.length-1?"1px solid #f1f5f9":"none"}}>
                   <div style={{fontSize:13,fontWeight:700,color:"#1e293b"}}>{it.name}</div>
                   <div style={{fontSize:11,color:"#94a3b8",marginTop:1}}>{it.sub}</div>
@@ -14568,6 +14652,116 @@ function AcuReimburseCard(){
   );
 }
 
+// ===== SIXPAD 声掛けチェック（純カルテ数の表） =====
+// 純カルテ数＝その月に保険（柔整・鍼灸）の会計があった実人数（両方の方は1人）。計算は stats-kpi-logic.js の karteList
+// 声掛けの記録は共有設定 sixpad_pitch：{患者キー:{status:"声掛け済み"|"検討中"|"購入"|"見送り", date, by, note}}
+// SIXPAD の回数券を持っている方は、回数券の記録から自動で「購入済み」と出す
+const SIXPAD_PITCH_KEY="sixpad_pitch";
+const SIXPAD_STATUS=[
+  {id:"声掛け済み",color:"#2563eb",bg:"#dbeafe"},
+  {id:"体験",color:"#7c3aed",bg:"#ede9fe"},
+  {id:"検討中",color:"#b45309",bg:"#fef3c7"},
+  {id:"購入",color:"#047857",bg:"#d1fae5"},
+  {id:"見送り",color:"#64748b",bg:"#f1f5f9"},
+];
+function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
+  const K=window.StatsKpi;
+  const ver=useSharedSettingsVersion();
+  const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
+  const [storeId,setStoreId]=React.useState(firstStoreId);
+  const [ym,setYm]=React.useState(todayStr.slice(0,7));
+  const [filter,setFilter]=React.useState("all");
+  const [passes,setPasses]=React.useState([]);
+  const read=()=>{ try{ const v=JSON.parse(localStorage.getItem(SIXPAD_PITCH_KEY)||"null"); return v&&typeof v==="object"?v:{}; }catch(e){ return {}; } };
+  const [marks,setMarks]=React.useState(read);
+  React.useEffect(()=>{ setMarks(read()); },[ver]);
+  React.useEffect(()=>{ sb.select("passes","?pass_type=ilike.*SIXPAD*&select=patient_name,pass_type,purchased_date,is_training").then(r=>setPasses(Array.isArray(r)?r.filter(p=>!p.is_training):[])).catch(()=>{}); },[]);
+  const [y,m]=ym.split("-").map(Number);
+  const start=`${ym}-01`, end=`${ym}-${String(new Date(y,m,0).getDate()).padStart(2,"0")}`;
+  const list=React.useMemo(()=>K?K.karteList({bookings,payments,start,end,storeId,firstStoreId}):[],[bookings,payments,start,end,storeId,firstStoreId]);
+  const nk=n=>String(n||"").replace(/[\s　]/g,"");
+  const owned=React.useMemo(()=>{ const o={}; passes.forEach(p=>{ const k=nk(p.patient_name); if(!o[k]||p.purchased_date>o[k].purchased_date) o[k]=p; }); return o; },[passes]);
+  const staffName=id=>((STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"—");
+  const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  // 会計の自費項目に「SIXPAD 体験」がある方（その月まで）は、記録が無くても自動で「体験」
+  const trialed=React.useMemo(()=>{
+    const bk={}; (bookings||[]).forEach(b=>{ bk[b.id]=b; });
+    const o={};
+    (payments||[]).forEach(p=>{
+      if(!p||p.is_refund||p.is_training||!p.payment_date||p.payment_date>end) return;
+      (Array.isArray(p.jifee_items)?p.jifee_items:[]).forEach(it=>{ if(/SIXPAD.*体験|体験.*SIXPAD/i.test(String(it&&it.label||""))){ const k=nk(((bk[p.booking_id]||{}).patient_name)||p.patient_name); if(k&&(!o[k]||p.payment_date>o[k])) o[k]=p.payment_date; } });
+    });
+    return o;
+  },[payments,bookings,end]);
+  const statusOf=r=>owned[r.key]?"購入":((marks[r.key]||{}).status||(trialed[r.key]?"体験":""));
+  async function setStatus(r,status){
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    const apply=o=>{ if(!status) delete o[r.key]; else o[r.key]={...(o[r.key]||{}),status,date:todayStr,by:(u&&u.name)||"",name:r.name}; };
+    setMarks(prev=>{ const n={...prev}; apply(n); return n; }); // 画面はすぐ変える
+    const res=await sharedSettings.updateJson(SIXPAD_PITCH_KEY,apply);
+    if(res.last) setMarks(res.value);
+    if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+  }
+  // 押したボタンがいま付いている記録と同じなら消す。会計から自動で「体験」と出ているだけの方は、押すと記録として残す
+  const clickStatus=(r,id)=>{ const mk=(marks[r.key]||{}).status; setStatus(r,mk===id?null:id); };
+  const counts={total:list.length,pitched:0,trial:0,buy:0,consider:0,no:0,none:0};
+  list.forEach(r=>{ const s=statusOf(r); if(!s) counts.none++; else { counts.pitched++; if(s==="体験") counts.trial++; if(s==="購入") counts.buy++; if(s==="検討中") counts.consider++; if(s==="見送り") counts.no++; } });
+  const shown=list.filter(r=>{ const s=statusOf(r); return filter==="all"||(filter==="none"?!s:s===filter); });
+  const pct=(a,b)=>b?Math.round(a/b*100)+"%":"—";
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
+  const th={padding:"7px 8px",textAlign:"left",background:"#f1f5f9",color:"#475569",fontSize:12,whiteSpace:"nowrap"};
+  const td={padding:"7px 8px",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const chip=(on,st,onClick,label)=><button type="button" onClick={onClick} style={{padding:"4px 9px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(on?st.color:"#e2e8f0"),background:on?st.bg:"white",color:on?st.color:"#64748b"}}>{label||st.id}</button>;
+  if(!K) return <div style={card}>読み込み中…</div>;
+  return(
+    <div style={{maxWidth:1100}}>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f",marginRight:6}}>⚡ SIXPAD 声掛けチェック（純カルテ数）</div>
+        {(stores||[]).length>1&&<select aria-label="院" value={storeId} onChange={e=>setStoreId(Number(e.target.value))} style={inp}>{stores.map(s=><option key={s.id} value={s.id}>{String(s.name).replace(/^あんど整骨院[\s　]*/,"")}</option>)}</select>}
+        <input type="month" aria-label="月" value={ym} onChange={e=>e.target.value&&setYm(e.target.value)} style={inp}/>
+      </div>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap"}}>
+        {[["純カルテ数",`${counts.total}人`,"#1e3a5f",`${md(start)}〜${md(end)} に保険（柔整・鍼灸）の会計があった実人数`],
+          ["声掛け済み",`${counts.pitched}人`,"#2563eb",`声掛け率 ${pct(counts.pitched,counts.total)}`],
+          ["体験",`${counts.trial}人`,"#7c3aed",`体験率 ${pct(counts.trial,counts.total)}（いま体験の段階の方）`],
+          ["購入",`${counts.buy}人`,"#047857",`購入率 ${pct(counts.buy,counts.total)}（声掛けした方の ${pct(counts.buy,counts.pitched)}）`],
+          ["まだ声掛けしていない",`${counts.none}人`,"#dc2626",`検討中 ${counts.consider}人・見送り ${counts.no}人`]].map(([l,v,c,sub])=>
+          <div key={l} style={{flex:"1 1 170px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
+            <div style={{fontSize:11.5,color:"#64748b",fontWeight:700}}>{l}</div><div style={{fontSize:22,fontWeight:800,color:c}}>{v}</div><div style={{fontSize:11,color:"#94a3b8"}}>{sub}</div></div>)}
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:8}}>
+          {[["all",`すべて ${counts.total}`],["none",`まだ ${counts.none}`],["声掛け済み",`声掛け済み ${counts.pitched-counts.trial-counts.buy-counts.consider-counts.no}`],["体験",`体験 ${counts.trial}`],["検討中",`検討中 ${counts.consider}`],["購入",`購入 ${counts.buy}`],["見送り",`見送り ${counts.no}`]].map(([k,l])=>
+            <button key={k} type="button" onClick={()=>setFilter(k)} style={{padding:"6px 12px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(filter===k?"#1e3a5f":"#e2e8f0"),background:filter===k?"#1e3a5f":"white",color:filter===k?"white":"#475569"}}>{l}</button>)}
+        </div>
+        <table style={{borderCollapse:"collapse",width:"100%",minWidth:820}}>
+          <thead><tr>{["#","患者様","保険","今月の来院","最後の来院","最後の担当","SIXPAD の声掛け","記録"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {shown.length===0&&<tr><td colSpan={8} style={{...td,textAlign:"center",color:"#94a3b8"}}>該当する方はいません</td></tr>}
+            {shown.map((r,i)=>{ const st=statusOf(r), mk=marks[r.key], own=owned[r.key]; return(
+              <tr key={r.key} style={{background:st==="購入"?"#f0fdf4":!st?"white":"#f8fafc"}}>
+                <td style={{...td,color:"#94a3b8"}}>{i+1}</td>
+                <td style={{...td,fontWeight:700}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:r.name}</td>
+                <td style={td}>{r.ju&&<span style={{background:"#dbeafe",color:"#1d4ed8",borderRadius:6,padding:"1px 6px",fontSize:11,fontWeight:800,marginRight:3}}>柔整</span>}{r.acu&&<span style={{background:"#ede9fe",color:"#6d28d9",borderRadius:6,padding:"1px 6px",fontSize:11,fontWeight:800}}>鍼灸</span>}</td>
+                <td style={td}>{r.visits}回</td><td style={td}>{md(r.last)}</td><td style={td}>{staffName(r.staffId)}</td>
+                <td style={td}>{own?<span style={{background:"#047857",color:"white",borderRadius:6,padding:"2px 8px",fontSize:12,fontWeight:800}}>✅ 購入済み（{own.pass_type}・{md(own.purchased_date)}）</span>
+                  :<span style={{display:"inline-flex",gap:4,flexWrap:"wrap"}}>{SIXPAD_STATUS.map(x=><React.Fragment key={x.id}>{chip(st===x.id,x,()=>clickStatus(r,x.id))}</React.Fragment>)}</span>}</td>
+                <td style={{...td,fontSize:11.5,color:"#64748b"}}>{!own&&mk?`${md(mk.date)}${mk.by?` ${mk.by}`:""}`:(!own&&trialed[r.key]?`会計で体験 ${md(trialed[r.key])}`:"")}</td>
+              </tr>); })}
+          </tbody>
+        </table>
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:8,lineHeight:1.7}}>
+          ・純カルテ数＝この月に保険（柔整・鍼灸）の会計があった実人数です（柔整と鍼灸の両方の方は1人）。自費だけの方は入りません。<br/>
+          ・声掛けしたら「声掛け済み」、反応に合わせて「体験」「検討中」「購入」「見送り」を押してください（スタッフで共有。もう一度押すと消えます）。<br/>
+          ・会計で「SIXPAD 体験」を付けた方は、自動で「体験」になります。<br/>
+          ・SIXPAD の回数券を買った方は、回数券の記録から自動で「購入済み」になります。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ===== フォロー・離反の日数の設定（各種設定 →「フォロー・離反の日数」で変えられる） =====
 // app_settings「follow_rules」：{cancelDays, noVisitMin, noVisitMax, band1, band2, band3}
 const FOLLOW_RULES_DEFAULT={cancelDays:14,noVisitMin:20,noVisitMax:30,band1:20,band2:60,band3:90};
@@ -14659,12 +14853,13 @@ function ChurnTrackPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const removedOf=r=>{ const c=contacts[r.key]; return !!(c&&c.date>=r.lastVisit&&c.status==="removed"); };
   const listOf=id=>(check.byBand[id]||[]).filter(r=>(showNext||!r.next)&&(!hideDone||!doneOf(r))&&!removedOf(r));
   async function toggleContact(r){
-    const cur=readContacts();
-    if(doneOf(r)) delete cur[r.key];
-    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={date:todayStr,by:(u&&u.name)||""}; }
-    setContacts(cur);
-    const ok=await sharedSettings.saveNow({[CHURN_CONTACT_KEY]:JSON.stringify(cur)});
-    if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+    const wasDone=!!doneOf(r);
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    const apply=o=>{ if(wasDone) delete o[r.key]; else o[r.key]={date:todayStr,by:(u&&u.name)||""}; };
+    setContacts(prev=>{ const n={...prev}; apply(n); return n; });
+    const res=await sharedSettings.updateJson(CHURN_CONTACT_KEY,apply);
+    if(res.last) setContacts(res.value);
+    if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
   }
   const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
   const h={fontSize:14,fontWeight:800,color:"#1e3a5f",marginBottom:10};
@@ -14780,12 +14975,12 @@ function CalendarFollowBar({payments,bookings,todayStr,storeId,firstStoreId,onOp
   const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
   const markOf=(r,since)=>{ const c=contacts[r.key]; return c&&c.date>=since?{...c,status:c.status||"done"}:null; };
   async function setMark(r,status){
-    const cur=readContacts();
-    if(!status) delete cur[r.key];
-    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={date:todayStr,by:(u&&u.name)||"",status}; }
-    setContacts(cur);
-    const ok=await sharedSettings.saveNow({[CHURN_CONTACT_KEY]:JSON.stringify(cur)});
-    if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    const apply=o=>{ if(!status) delete o[r.key]; else o[r.key]={date:todayStr,by:(u&&u.name)||"",status}; };
+    setContacts(prev=>{ const n={...prev}; apply(n); return n; });
+    const res=await sharedSettings.updateJson(CHURN_CONTACT_KEY,apply);
+    if(res.last) setContacts(res.value);
+    if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
   }
   function removeRow(r){
     if(!window.confirm(`${r.name} 様を、この一覧から削除しますか？\n（予約や来院の記録は消えません。また来院して、また間があいたときは、もう一度一覧に出ます）`)) return;
@@ -16504,6 +16699,37 @@ function MonthlyKpiPanel({payments,bookings,stores,todayStr}){
     ["営業利益",r=>r.operatingProfit,n0],
     ["営業利益率",r=>r.operatingMargin,pct],
   ];
+  // 計算式（🧮 で表示。セルにマウスを当てると数字を入れた式）
+  const y0=v=>v==null?"—":Math.round(v).toLocaleString("ja-JP");
+  const FX={
+    "売上":["窓口売上＋保険請求（柔整）＋保険請求（鍼灸）",r=>`${y0(r.windowSales)}＋${y0(r.claimJu)}＋${y0(r.claimAcu)}`],
+    "　窓口売上":["その月の会計の合計（返金を引く）",r=>`会計の合計 ${y0(r.windowSales)}`],
+    "　保険請求（柔整）":["手入力、なければ 柔整の来院回数×1,000円",r=>r.manualClaimJu?`手入力 ${y0(r.claimJu)}`:`${r.juVisits}回×1,000`],
+    "　保険請求（鍼灸）":["手入力、なければ 鍼灸保険の来院回数（償還払いを除く）×1,000円",r=>r.manualClaimAcu?`手入力 ${y0(r.claimAcu)}`:`${r.acuClaimVisits}回×1,000`],
+    "総来院数":["会計のあった来院の数（同じ予約は1回）",r=>`${y0(r.visits)}回`],
+    "カルテ枚数":["保険（柔整・鍼灸）の会計があった実人数（両方の方は1人）",r=>`${y0(r.karte)}人`],
+    "　柔整カルテ枚数":["柔整（保険診療）の会計があった実人数",r=>`${y0(r.karteJu)}人`],
+    "　鍼灸保険カルテ枚数":["鍼灸保険の会計があった実人数",r=>`${y0(r.karteAcu)}人`],
+    "鍼灸保険 来院数":["鍼灸保険の会計があった来院の数",r=>`${y0(r.acuVisits)}回`],
+    "新患数":["その方の初めての来院",r=>`${y0(r.newPatients)}人`],
+    "再診数":["前回の来院から1か月以上あいて来た来院",r=>`${y0(r.revisits)}回`],
+    "窓口単価":["窓口売上÷総来院数",r=>`${y0(r.windowSales)}÷${y0(r.visits)}`],
+    "請求単価":["（保険請求の柔整＋鍼灸）÷総来院数",r=>`${y0(r.claim)}÷${y0(r.visits)}`],
+    "　柔整の請求単価":["保険請求（柔整）÷柔整の来院回数",r=>`${y0(r.claimJu)}÷${y0(r.juVisits)}`],
+    "　鍼灸保険の請求単価":["保険請求（鍼灸）÷鍼灸保険の来院数",r=>`${y0(r.claimAcu)}÷${y0(r.acuVisits)}`],
+    "総単価":["売上÷総来院数",r=>`${y0(r.sales)}÷${y0(r.visits)}`],
+    "カルテ単価（LTV・1ヶ月）":["売上÷カルテ枚数",r=>`${y0(r.sales)}÷${y0(r.karte)}`],
+    "平均来院数（1日）":["総来院数÷営業した日数",r=>`${y0(r.visits)}÷${y0(r.days)}日`],
+    "平均通院回数":["総来院数÷カルテ枚数",r=>`${y0(r.visits)}÷${y0(r.karte)}`],
+    "離反数":["最後の来院から1か月来なかった方（1か月たった月に数える）",r=>`${y0(r.churn)}人`],
+    "離反率":["離反数÷前の月の実人数",r=>`${y0(r.churn)}÷${y0(r.prevPeople)}`],
+    "施術者人数":["手入力、なければ その月に担当した人数",r=>`${r.therapists==null?"—":r.therapists}人${r.therapistsEstimated?"（担当した人数）":"（手入力）"}`],
+    "1人生産性":["売上÷施術者人数",r=>`${y0(r.sales)}÷${r.therapists==null?"—":r.therapists}`],
+    "1日売上":["売上÷営業した日数",r=>`${y0(r.sales)}÷${y0(r.days)}日`],
+    "営業利益":["手入力",r=>r.operatingProfit==null?"未入力":`手入力 ${y0(r.operatingProfit)}`],
+    "営業利益率":["営業利益÷売上",r=>`${y0(r.operatingProfit)}÷${y0(r.sales)}`],
+  };
+  const [showFx,setShowFx]=React.useState(false);
   const INPUTS=[["claimJu","保険請求（柔整）"],["claimAcu","保険請求（鍼灸）"],["therapists","施術者人数"],["operatingProfit","営業利益"]];
   async function saveManual(){
     setMsg("");
@@ -16541,7 +16767,8 @@ function MonthlyKpiPanel({payments,bookings,stores,todayStr}){
         {editing&&<button onClick={saveManual} style={{...btn(true),background:"#059669",borderColor:"#059669"}}>保存</button>}
         {msg&&<span style={{fontSize:13,fontWeight:700,color:msg.startsWith("⚠")?"#b91c1c":"#047857"}}>{msg}</span>}
         <span style={{flex:1}}/>
-        <button onClick={()=>window.print()} style={btn(false)}>印刷</button>
+        <button onClick={()=>setShowFx(v=>!v)} style={btn(showFx)}>🧮 計算式を{showFx?"かくす":"表示"}</button>
+         <button onClick={()=>window.print()} style={btn(false)}>印刷</button>
         <button onClick={exportCsv} style={btn(false)}>ファイル出力</button>
       </div>
       <div style={{overflowX:"auto",background:"white",border:"1px solid #cbd5e1"}}>
@@ -16559,11 +16786,14 @@ function MonthlyKpiPanel({payments,bookings,stores,todayStr}){
             ))}
             {LINES.map(([l,f,fmt,est])=>(
               <tr key={l}>
-                <td style={{...td,textAlign:"left",background:"#f1f5f9",fontWeight:l.startsWith("　")?500:700,minWidth:150}}>{l}</td>
+                <td style={{...td,textAlign:"left",background:"#f1f5f9",fontWeight:l.startsWith("　")?500:700,minWidth:150}}>{l}
+                  {showFx&&FX[l]&&<div style={{fontSize:10.5,fontWeight:500,color:"#475569",marginTop:2,whiteSpace:"normal",maxWidth:260}}>🧮 {FX[l][0]}</div>}</td>
                 {rows.map(r=>{
                   const show=!r.empty||/営業利益/.test(l);
                   const isEst=show&&est&&est(r)&&f(r)!==null;
-                  return <td key={r.month} style={{...td,color:isEst?"#94a3b8":"#0f172a",fontStyle:isEst?"italic":"normal"}}>{show?fmt(f(r)):""}{isEst?"※":""}</td>;
+                  const fxText=show&&FX[l]?FX[l][1](r):"";
+                  return <td key={r.month} title={fxText?`${l.trim()}＝${fxText}`:undefined} style={{...td,color:isEst?"#94a3b8":"#0f172a",fontStyle:isEst?"italic":"normal"}}>{show?fmt(f(r)):""}{isEst?"※":""}
+                    {showFx&&fxText&&<div style={{fontSize:10,color:"#64748b",fontStyle:"normal",whiteSpace:"nowrap"}}>{fxText}</div>}</td>;
                 })}
               </tr>
             ))}
@@ -16866,13 +17096,35 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
     return SG.rank(list.filter(r=>r.total!==0||r.visits>0),sortKey);
   },[payments,from,to,storeId,sortKey,storeOf,firstDates]);
   const nameOf=id=>(STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"担当未設定";
+  // ===== 離反（担当別）：離反＝最後の来院から1か月来なかった方（月次KPI・離反の推移と同じ。最後の来院の担当で数える） =====
+  const CL=window.ChurnLogic;
+  const [churnOpen,setChurnOpen]=React.useState(null);
+  const firstSid=(stores&&stores[0]&&stores[0].id)||1;
+  const churnByKey=React.useMemo(()=>CL?CL.visitsByPatient(payments,bookings,{storeId:storeId==="all"?null:Number(storeId),firstStoreId:firstSid}):{},[payments,bookings,storeId,firstSid]);
+  const churnRules=readFollowRules(); const churnRulesKey=JSON.stringify(churnRules);
+  const churnRows=React.useMemo(()=>{
+    if(!CL) return [];
+    const ev=CL.churnEvents(churnByKey,todayStr).filter(e=>e.churnDate>=from&&e.churnDate<=to);
+    const chk=CL.lastVisitCheck(churnByKey,bookings,todayStr,{storeId:storeId==="all"?null:Number(storeId),firstStoreId:firstSid,bands:followBands(churnRules)});
+    const m={};
+    const row=id=>(m[id==null?"":id]=m[id==null?"":id]||{staffId:id,people:new Set(),churn:[],back:0,bands:{d20:0,d60:0,d90:0}});
+    Object.values(churnByKey).forEach(e=>e.visits.forEach(v=>{ if(v.date>=from&&v.date<=to) row(v.staffId).people.add(e.key); }));
+    ev.forEach(e=>{ const r=row(e.staffId); r.churn.push(e); if(e.back) r.back++; });
+    (chk.all||[]).forEach(x=>{ if(x.band&&!x.next) row(x.staffId).bands[x.band]++; });
+    return Object.values(m).filter(r=>r.people.size||r.churn.length||r.bands.d20||r.bands.d60||r.bands.d90)
+      .map(r=>({...r,peopleCount:r.people.size,rate:r.people.size?r.churn.length/r.people.size:null}))
+      .sort((a,b)=>b.churn.length-a.churn.length||(a.staffId||999)-(b.staffId||999));
+  },[churnByKey,bookings,todayStr,from,to,storeId,firstSid,churnRulesKey]);
   const sum=k=>rows.reduce((a,r)=>a+(r[k]||0),0);
   const totalRow={total:sum("total"),visits:sum("visits"),tech:sum("tech"),techVisits:sum("techVisits"),goods:sum("goods"),goodsVisits:sum("goodsVisits"),newVisits:sum("newVisits"),repeatVisits:sum("repeatVisits")};
   const avgOf=(s,v)=>v?Math.round(s/v):0;
 
   function exportCsv(){
     const head=["順位","スタッフ名","総合売上","総合客数","総合客単価","技術売上","技術客数","技術客単価","商品売上","商品客数","商品客単価","売上比率(%)","新規客数","再来客数"];
-    const lines=[head,...rows.map(r=>[r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits])]
+    const ch=Object.fromEntries(churnRows.map(c=>[String(c.staffId),c]));
+    head.push("離反数","離反率(%)","離反のうち戻った",`いま来ていない${churnRules.band1}日以上`,`${churnRules.band2}日以上`,`${churnRules.band3}日以上`);
+    const lines=[head,...rows.map(r=>{ const c=ch[String(r.staffId)]; return [r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits,
+      c?c.churn.length:0,c&&c.rate!=null?(c.rate*100).toFixed(1):"",c?c.back:0,c?c.bands.d20:0,c?c.bands.d60:0,c?c.bands.d90:0]; })]
       .map(cols=>cols.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(","));
     const blob=new Blob(["﻿"+lines.join("\n")],{type:"text/csv;charset=utf-8;"});
     const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`個人サマリー_${from}_${to}.csv`; a.click();
@@ -16939,6 +17191,38 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
           </tbody>
         </table>
       </div>
+      {CL&&<div style={{background:"white",borderRadius:12,border:"1px solid #e2e8f0",overflowX:"auto",marginTop:12}}>
+        <div style={{padding:"10px 12px",fontSize:14,fontWeight:900,color:"#0f172a"}}>📉 離反（担当別）<span style={{fontSize:11.5,fontWeight:600,color:"#64748b",marginLeft:8}}>{from}〜{to}に離反になった方（最後の来院から1か月来なかった方）を、最後に担当したスタッフで数えます。行を押すと名前が出ます</span></div>
+        <table style={{width:"100%",borderCollapse:"collapse"}}>
+          <thead><tr>{["スタッフ名","担当した実人数","離反数","離反率","うち戻った","まだ戻っていない",`いま来ていない ${churnRules.band1}日以上`,`${churnRules.band2}日以上`,`${churnRules.band3}日以上`].map((h,i)=><th key={i} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {churnRows.length===0&&<tr><td colSpan={9} style={{...td,textAlign:"center",color:"#94a3b8"}}>この期間の離反はありません</td></tr>}
+            {churnRows.map(r=>{ const open=churnOpen===String(r.staffId); return(<React.Fragment key={String(r.staffId)}>
+              <tr onClick={()=>r.churn.length&&setChurnOpen(open?null:String(r.staffId))} style={{cursor:r.churn.length?"pointer":"default",background:open?"#eff6ff":"white"}}>
+                <td style={{...td,textAlign:"left",fontWeight:700}}>{r.churn.length>0&&<span style={{color:"#2563eb",marginRight:4}}>{open?"▼":"▶"}</span>}{r.staffId==null?"担当未設定":nameOf(r.staffId)}</td>
+                <td style={td}>{r.peopleCount}人</td>
+                <td style={{...td,fontWeight:800,color:r.churn.length?"#dc2626":"#94a3b8"}}>{r.churn.length}人</td>
+                <td style={td}>{r.rate==null?"—":(r.rate*100).toFixed(1)+"%"}</td>
+                <td style={{...td,color:"#059669"}}>{r.back}人</td><td style={td}>{r.churn.length-r.back}人</td>
+                <td style={{...td,color:"#2563eb"}}>{r.bands.d20}人</td><td style={{...td,color:"#d97706"}}>{r.bands.d60}人</td><td style={{...td,color:"#dc2626"}}>{r.bands.d90}人</td>
+              </tr>
+              {open&&<tr><td colSpan={9} style={{padding:"6px 12px 12px 28px",background:"#f8fafc"}}>
+                <table style={{borderCollapse:"collapse",fontSize:12,background:"white",border:"1px solid #e2e8f0"}}>
+                  <thead><tr>{["患者様","最終来院","離反日（1か月後）","来院回数","そのあと"].map(x=><th key={x} style={{...th,background:"#f1f5f9",textAlign:"left"}}>{x}</th>)}</tr></thead>
+                  <tbody>{r.churn.map(e=><tr key={e.key+e.lastVisit}>
+                    <td style={{...td,textAlign:"left",fontWeight:700}}>{e.name}</td><td style={{...td,textAlign:"left"}}>{e.lastVisit}</td><td style={{...td,textAlign:"left"}}>{e.churnDate}</td>
+                    <td style={td}>{e.visitsBefore}回目</td><td style={{...td,textAlign:"left",color:e.back?"#059669":"#dc2626",fontWeight:700}}>{e.back?`${e.back} に来院`:"まだ来ていない"}</td>
+                  </tr>)}</tbody>
+                </table>
+              </td></tr>}
+            </React.Fragment>); })}
+          </tbody>
+        </table>
+        <div style={{fontSize:11,color:"#64748b",padding:"6px 12px 10px",lineHeight:1.7}}>
+          離反率＝離反数 ÷ その期間に担当した実人数。「いま来ていない」は今日時点で最後の来院からの日数（次の予約がある方は除く。日数は各種設定「フォロー・離反の日数」）。<br/>
+          くわしい推移・連絡のチェックは「集客・フォロー」→「離反の推移・最終来院チェック」で見られます。
+        </div>
+      </div>}
       <div style={{fontSize:11,color:"#64748b",marginTop:8,lineHeight:1.7}}>
         総合の客数＝担当した来院の数（予約の担当。同じ予約の会計が複数あっても1人。回数券・フリーパスの消化や無料体験など ¥0 の会計も数えます）。<br/>
         技術・商品の客数＝その区分の売上を担当した来院の数（ほかの担当の患者さんの施術を手伝った分も入ります）。客単価＝売上÷客数。<br/>
@@ -19470,7 +19754,8 @@ function Dashboard({user,onLogout}){
       const saved=localStorage.getItem("ando_admin_last_view");
       // 「新規予約フォーム」は編集中データが保存されていないため、そのまま復元すると壊れた画面になる。
       // その場合はカレンダーへ戻す。
-      return (saved&&saved!=="form")?saved:"calendar";
+      // 一旦メニューから外した画面（経営ダッシュボード・行動管理・TEAM LINK・美容メニュー管理）はカレンダーへ
+      return (saved&&saved!=="form"&&!["dashboard","actions","team_link","beauty_manager"].includes(saved))?saved:"calendar";
     }catch(e){ return "calendar"; }
   });
   const [showMenuOrder,setShowMenuOrder]=React.useState(false);
@@ -20681,6 +20966,7 @@ function Dashboard({user,onLogout}){
     ]},
     {id:"marketing",label:"集客・フォロー",color:"#0891b2",items:[
       {id:"churn_track",label:"離反の推移・最終来院チェック",icon:"trending",special:""},
+      {id:"sixpad_pitch",label:"⚡ SIXPAD 声掛けチェック（純カルテ数）",icon:"clipboard-list",special:""},
       {id:"churn_alert",label:"離反防止アラート",icon:"bell",special:""},
       {id:"body_check_stats",label:"カラダ年齢チェックの集計",icon:"trending",special:""},
       {id:"event_stats",label:"イベント集計（クリスマスプレゼントなど）",icon:"trending",special:""},
@@ -20722,7 +21008,9 @@ function Dashboard({user,onLogout}){
     ]},
   ];
   // 並び替え（共有設定 menu_order）を当てたメニュー
-  const SIDEBAR_GROUPS = applyMenuOrder(SIDEBAR_GROUPS_DEFAULT, readMenuOrder());
+  // 一旦メニューから外している項目（2026-12-15。画面と記録は残してあるので、ここから消せば元に戻る）
+  const HIDDEN_MENU_IDS=new Set(["dashboard","actions","team_link","beauty"]);
+  const SIDEBAR_GROUPS = applyMenuOrder(SIDEBAR_GROUPS_DEFAULT, readMenuOrder()).filter(g=>!HIDDEN_MENU_IDS.has(g.id));
   if(loading)return(<div className="loading"><div className="loading-spinner"></div><div style={{fontWeight:700,color:"#1e3a5f",fontSize:14}}>読み込み中...</div></div>);
 
   return(
@@ -20835,7 +21123,7 @@ function Dashboard({user,onLogout}){
             >
               📅 カレンダー
             </button>
-            {[{id:"dashboard",label:"📊 経営ダッシュボード"},{id:"actions",label:"✅ 行動管理（タスク・会議）"},{id:"team_link",label:"📡 TEAM LINK（連絡・申し送り）",badge:teamUnread}].map(p=>(
+            {[{id:"dashboard",label:"📊 経営ダッシュボード"},{id:"actions",label:"✅ 行動管理（タスク・会議）"},{id:"team_link",label:"📡 TEAM LINK（連絡・申し送り）",badge:teamUnread}].filter(p=>!HIDDEN_MENU_IDS.has(p.id)).map(p=>(
               <button key={p.id}
                 className={`sidebar-btn ${view===p.id?"active":""}`}
                 onClick={()=>setView(p.id)}
@@ -21366,6 +21654,7 @@ function Dashboard({user,onLogout}){
 
           {/* 離反防止アラート */}
           {view==="system_requests"&&<SystemRequestPanel user={user} isAdmin={isAdmin} stores={stores}/>}
+          {view==="sixpad_pitch"&&<SixpadPitchPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_track"&&<ChurnTrackPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_alert"&&<ChurnAlertPanel bookings={bookings} todayStr={todayStr}/>}
           {view==="body_check_stats"&&<BodyCheckStatsPanel bookings={bookings} todayStr={todayStr}/>}
