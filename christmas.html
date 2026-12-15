@@ -257,6 +257,7 @@
 </main>
 
 <script src="/campaign-logic.js"></script>
+<script src="/campaign-guide.js"></script>
 <script>
 /* ===== 院・特典・LINEの設定は campaign-logic.js にまとめてある ===== */
 const L = window.CampaignLogic;
@@ -382,16 +383,18 @@ function showResult(st){
     btn.href = direct; btn.textContent = 'LINEで予約する（送信するだけ）';
     $('lineNote').textContent = '文章が入ったLINEが開きます。送信するだけ！ 日時は院からのお返事でうかがいます。';
   } else if (CL.lineUrl){
-    btn.href = CL.lineUrl; btn.textContent = '文章をコピーしてLINEを開く';
-    $('lineNote').textContent = '押すと予約の文章がコピーされます。LINEのトークに貼りつけて送信してください。';
+    btn.href = CL.lineUrl; btn.textContent = 'LINEで予約する';
+    $('lineNote').textContent = '押すと、やり方を順番にご案内します。日時は院からのお返事でうかがいます。';
   } else {
-    btn.href = '#'; btn.textContent = '文章をコピーする';
+    btn.href = '#'; btn.textContent = 'LINEで予約する';
     $('lineNote').textContent = '院の公式LINEのトーク画面に貼りつけて送信してください。';
   }
   btn.onclick = e => {
     action(st, 'line');
-    if (!direct){ try { navigator.clipboard.writeText(msg).catch(() => {}); } catch {} }
-    if (!direct && !CL.lineUrl){ e.preventDefault(); btn.textContent = 'コピーしました'; }
+    if (direct) return; // 文章入りでLINEが開く（送信するだけ）
+    // コピーして、やり方を絵つきで案内する（LINEのアプリ内ブラウザでもコピーできるように）
+    e.preventDefault();
+    CampaignGuide.copyText(msg).then(copied => CampaignGuide.lineGuide({ msg, lineUrl: CL.lineUrl, copied }));
   };
   if (CL.bookingUrl){ $('bookBtn').href = CL.bookingUrl; $('bookBtn').classList.remove('hidden'); $('bookBtn').onclick = () => action(st, 'booking'); }
   else $('bookBtn').classList.add('hidden');
@@ -445,7 +448,6 @@ function renderBonus(st, unlocked){
   if (!unlocked){
     box.innerHTML = `<div class="bx-head"><b>🎁 シェアすると、特典がもう1つ！</b><small>投稿のリンクから だれか1人がこのページを開くと、残りの2つから もう1つ選べます</small></div>
       <div class="sns3"><button class="t" id="bxThreads" type="button">Threads<br>に投稿</button><button class="i" id="bxInsta" type="button">インスタ<br>ストーリー</button><button class="l" id="bxLine" type="button">LINEで<br>友達に送る</button></div>
-      <ol class="bsteps hidden" id="bxSteps"><li>リンクをコピーしました</li><li>ストーリーのスタンプ「リンク」を選ぶ</li><li>貼りつけて投稿する</li></ol>
       <p class="bnote">※特典つきの投稿なので「#PR」を入れてください</p>
       <p class="bstat" id="bxStat">確認しています…</p>`;
     $('bxLine').onclick = () => share(st);
@@ -453,14 +455,11 @@ function renderBonus(st, unlocked){
       action(st, 'share');
       openLink(L.threadsPostUrl(L.shareMessage(CL, CAMPAIGN.id) + '\n' + linkFor(st, 'threads') + '\n#PR #あんど整骨院 #' + CL.name.replace(/院$/, '')));
     };
+    storyFile = null; makeStoryImage().then(f => { storyFile = f; }); // 先に作っておく（押した瞬間に共有できるように）
     $('bxInsta').onclick = () => {
       action(st, 'share');
       const url = linkFor(st, 'instagram');
-      const done = ok => {
-        $('bxSteps').classList.remove('hidden');
-        $('bxSteps').firstElementChild.innerHTML = ok ? 'リンクをコピーしました（<a href="instagram://story-camera">インスタを開く</a>）' : `このリンクをコピーしてください：<br><span style="user-select:all;word-break:break-all">${url}</span>`;
-      };
-      try { navigator.clipboard.writeText(url).then(() => done(true), () => done(false)); } catch { done(false); }
+      CampaignGuide.copyText(url).then(copied => instaGuide(url, copied));
     };
     return;
   }
@@ -493,6 +492,58 @@ function renderBonus(st, unlocked){
       });
     };
   };
+}
+
+/* ---- インスタのストーリー：画像を用意して、リンクのスタンプの付け方を案内する ---- */
+let storyFile = null;
+function makeStoryImage(){
+  return new Promise(resolve => {
+    try {
+      const W = 1080, H = 1920, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+      const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0f1f3d'); g.addColorStop(.7, '#1d3566'); g.addColorStop(1, '#2c4a80'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+      let seed = 3; const r = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+      x.fillStyle = 'rgba(255,255,255,.8)'; for (let i = 0; i < 140; i++){ x.beginPath(); x.arc(r() * W, r() * H, 2 + r() * 6, 0, 7); x.fill(); }
+      const F = '"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif';
+      x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillStyle = '#fff'; x.font = `700 46px ${F}`; x.fillText('あんど整骨院 ' + CL.name, W / 2, 230);
+      x.font = `900 104px ${F}`; x.fillText('サンタさんから', W / 2, 380);
+      x.fillStyle = '#f5c84c'; x.font = `900 96px ${F}`; x.fillText('クリスマスプレゼント', W / 2, 510);
+      // プレゼントの箱3つ（中身はナイショ）
+      [['#d62f35', '#b3242a', -6], ['#1f7a4d', '#17603c', 0], ['#d62f35', '#b3242a', 6]].forEach(([c1, c2, rot], i) => {
+        x.save(); x.translate(W / 2 + (i - 1) * 300, 820 + (i === 1 ? -20 : 0)); x.rotate(rot * Math.PI / 180);
+        x.fillStyle = c1; x.fillRect(-110, -60, 220, 170); x.fillStyle = c2; x.fillRect(-125, -100, 250, 50);
+        x.fillStyle = '#f5c84c'; x.fillRect(-18, -100, 36, 210);
+        x.beginPath(); x.ellipse(-45, -118, 45, 24, -.4, 0, 7); x.ellipse(45, -118, 45, 24, .4, 0, 7); x.fill();
+        x.fillStyle = '#fff'; x.beginPath(); x.arc(0, 30, 46, 0, 7); x.fill();
+        x.fillStyle = '#d62f35'; x.font = `900 70px ${F}`; x.fillText('?', 0, 33); x.restore();
+      });
+      x.fillStyle = '#fff'; x.font = `800 60px ${F}`; x.fillText('袋をタッチすると', W / 2, 1080); x.fillText('特典が3つ出てくるよ！', W / 2, 1165);
+      x.fillStyle = '#f5c84c'; x.font = `800 52px ${F}`; x.fillText('↓ このリンクから参加できます ↓', W / 2, 1360);
+      x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 6; x.setLineDash([22, 16]);
+      x.beginPath(); x.roundRect ? x.roundRect(170, 1420, 740, 200, 40) : x.rect(170, 1420, 740, 200); x.stroke(); x.setLineDash([]);
+      x.fillStyle = 'rgba(255,255,255,.7)'; x.font = `600 40px ${F}`; x.fillText('（ここにリンクのスタンプ）', W / 2, 1520);
+      x.fillStyle = '#fff'; x.font = `700 44px ${F}`; x.fillText('#PR', W / 2, 1800);
+      c.toBlob(b => resolve(b ? new File([b], 'ando-christmas.png', { type: 'image/png' }) : null), 'image/png');
+    } catch { resolve(null); }
+  });
+}
+function instaGuide(url, copied){
+  const canShare = !!(storyFile && navigator.canShare && navigator.canShare({ files: [storyFile] }));
+  const steps = [
+    copied ? { ok: true, html: 'このページのリンクをコピーしました' }
+           : { html: `下のリンクを指で長押しして「コピー」してください<div class="cg-copybox">${CampaignGuide.esc(url)}</div>` },
+    { html: canShare ? '下の「画像をインスタで開く」を押して、<b>Instagram</b> →「<b>ストーリーズ</b>」を選ぶ'
+                     : '下の「画像を保存する」を押してから、インスタを開いてストーリーを作り、保存した画像を選ぶ' },
+    { html: '画面の上の <b>スタンプ</b>（顔のマーク）を押して、「<b>リンク</b>」を選ぶ' },
+    { html: 'URLの欄を長押しして「ペースト」→「完了」' + CampaignGuide.pastePic('URLの欄を指で長押し') },
+    { html: 'スタンプを点線の枠の上に置いて、ストーリーに投稿！<small>投稿には「#PR」を入れてください（画像に入っています）</small>' },
+  ];
+  const buttons = [];
+  if (canShare) buttons.push({ label: '画像をインスタで開く', cls: 'insta', onclick: () => navigator.share({ files: [storyFile] }).catch(() => {}) });
+  else if (storyFile) buttons.push({ label: '画像を保存する', cls: 'insta', href: URL.createObjectURL(storyFile), download: 'ando-christmas.png' });
+  buttons.push({ label: 'インスタを開く', cls: 'gray', href: 'instagram://story-camera', blank: false });
+  CampaignGuide.openGuide({ title: 'インスタのストーリーに載せる', sub: 'リンクのスタンプを付けるのが大事です', steps, buttons,
+    note: '💡 ストーリーのリンクから だれか1人がこのページを開くと、2つ目の特典が選べるようになります。' });
 }
 
 /* ---- 袋をあける ---- */
