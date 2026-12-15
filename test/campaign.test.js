@@ -24,7 +24,7 @@ test("特典：キーが重ならない。共通6種＋香里園院だけの4種
   for (const k of ["biyoshin", "ems1", "massage10", "scapula"]) assert.deepEqual([...L.giftOf("xmas2026", k).only], ["kourien"]);
 });
 
-test("香里園院：美容鍼・灸とEMSは必ず、3つ目は整体系（骨格矯正・延長マッサージ・肩甲骨はがし）から1つ", () => {
+test("香里園院：美容鍼 or 美容灸とEMSは必ず、3つ目は整体系（骨格矯正・延長マッサージ・肩甲骨はがし）から1つ", () => {
   const third = {};
   for (let i = 0; i < 6000; i++) {
     const o = L.drawOffersFor("xmas2026", "kourien");

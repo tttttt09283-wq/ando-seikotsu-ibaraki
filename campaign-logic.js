@@ -29,7 +29,7 @@
         {key:"skeletal",name:"骨格矯正 1回お試し",   desc:"骨格のゆがみを整える施術を1回お試しできます。",      weight:15, icon:"spine"},
         {key:"stretch", name:"ストレッチ 1回お試し", desc:"からだをしっかり伸ばすストレッチを1回お試しできます。", weight:15, icon:"stretch"},
         // ↓ 香里園院だけで出す特典（only の院以外の抽選には入らない）
-        {key:"biyoshin", name:"美容鍼・灸 1回無料",      desc:"美容鍼・美容灸を1回無料で受けられます。",          weight:0, icon:"acu",     only:["kourien"]},
+        {key:"biyoshin", name:"美容鍼 or 美容灸 1回無料", desc:"美容鍼か美容灸のどちらか1つを、1回無料で受けられます。",          weight:0, icon:"acu",     only:["kourien"]},
         {key:"ems1",     name:"EMS 1回無料",             desc:"電気の刺激で、筋肉をしっかり動かします。",          weight:0, icon:"ems",     only:["kourien"]},
         {key:"massage10",name:"延長マッサージ 10分",     desc:"マッサージを10分長くします。",                     weight:1, icon:"clock",   only:["kourien"]},
         {key:"scapula",  name:"肩甲骨はがし 1回お試し", desc:"かたまった肩甲骨まわりをほぐす施術を1回お試しできます。", weight:1, icon:"scapula", only:["kourien"]},
