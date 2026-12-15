@@ -14177,6 +14177,7 @@ function EventStatsPanel(){
   const [counts,setCounts]=React.useState({});
   const [cid,setCid]=React.useState(null);
   const [rows,setRows]=React.useState(null);
+  const [visits,setVisits]=React.useState(null);
   const [err,setErr]=React.useState("");
   const [code,setCode]=React.useState(""); const [msg,setMsg]=React.useState(null);
   const [form,setForm]=React.useState({id:"",name:"",start_date:"",end_date:"",notes:""});
@@ -14186,12 +14187,19 @@ function EventStatsPanel(){
     setCampaigns(cs); setCid(c=>c&&cs.some(x=>x.id===c)?c:(cs[0]&&cs[0].id)||null);
     const all=asList(await sb.select("campaign_draws","?select=id,campaign_id")); const n={}; all.forEach(r=>n[r.campaign_id]=(n[r.campaign_id]||0)+1); setCounts(n);
   }catch(e){ setCampaigns([]); setErr(e.message); } };
-  const loadRows=async()=>{ if(!cid) return; setRows(null); try{
-    setRows(asList(await sb.select("campaign_draws",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,clinic,offered,chosen,created_at,line_at,booking_at,redeemed_at,shared_at,via&order=id.asc`)));
+  const loadRows=async()=>{ if(!cid) return; setRows(null); setVisits(null); try{
+    const [r,v]=await Promise.all([
+      sb.select("campaign_draws",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,code,clinic,offered,chosen,chosen_at,created_at,line_at,booking_at,redeemed_at,shared_at,via,ref_code&order=id.asc`),
+      sb.select("campaign_visits",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,clinic,via,visits,first_at&order=id.asc`)]);
+    setVisits(Array.isArray(v)?v:null); // ページを開いた数が読めないときは「—」にして、ほかの集計は出す
+    setRows(asList(r));
   }catch(e){ setRows([]); setErr(e.message); } };
+  const downloadCsv=()=>{ if(!rows) return;
+    const blob=new Blob([CL.csvOf(rows,cid)],{type:"text/csv;charset=utf-8"}); const a=document.createElement("a");
+    a.href=URL.createObjectURL(blob); a.download=`イベント集計_${cid}_${new Date().toISOString().slice(0,10)}.csv`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); };
   React.useEffect(()=>{ loadCampaigns(); },[]);
   React.useEffect(()=>{ loadRows(); },[cid]);
-  const sum=React.useMemo(()=>rows?CL.summarize(rows,cid):null,[rows,cid]);
+  const sum=React.useMemo(()=>rows?CL.summarize(rows,cid,visits):null,[rows,cid,visits]);
   const fmtPct=v=>v==null?"—":Math.round(v*100)+"%";
   const fmtD=s=>{ if(!s) return ""; const [y,m,d]=String(s).slice(0,10).split("-"); return `${y}年${Number(m)}月${Number(d)}日`; };
   const redeem=async undo=>{ const c=code.trim(); if(!c) return; try{
@@ -14221,7 +14229,7 @@ function EventStatsPanel(){
     <div style={{maxWidth:900,margin:"0 auto"}}>
       <div style={card}>
         <div style={{fontWeight:800,fontSize:16,color:"#1e3a5f"}}>🎁 イベント集計</div>
-        <div style={{fontSize:12,color:"#64748b",marginTop:4,lineHeight:1.6}}>クリスマスプレゼントなど、患者様向けの企画の参加を7院・特典ごとに数えます。記録しているのは院・特典・押したボタン・来院で使ったかだけで、お名前や電話番号は記録していません。</div>
+        <div style={{fontSize:12,color:"#64748b",marginTop:4,lineHeight:1.6}}>クリスマスプレゼントなど、患者様向けの企画の参加を7院・特典ごとに数えます。記録しているのは院・特典・来た経路・押したボタン・来院で使ったかだけで、お名前や電話番号は記録していません。</div>
         {err&&<div style={{color:"#dc2626",fontWeight:700,fontSize:13,marginTop:8}}>読み込めませんでした：{err}</div>}
       </div>
 
@@ -14247,24 +14255,38 @@ function EventStatsPanel(){
       {sum&&<>
         <div style={card}>
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            {big("袋をあけた",T.opened)}{big("特典を決めた",T.chosen,"あけた人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}{big("友達に教えた",T.shared)}{big("友達から来た",T.fromShare)}
+            {big("ページを開いた",T.visited==null?"—":T.visited,"開いた人の "+fmtPct(T.openRate)+" が参加")}{big("参加した",T.opened)}{big("特典を決めた",T.chosen,"参加した人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}{big("友達に教えた",T.shared)}{big("友達から来た",T.fromShare)}
           </div>
-          <div style={{fontSize:11,color:"#94a3b8",marginTop:6}}>分母が0のときは「—」と表示します。</div>
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:6}}>「参加した」＝袋をあけた（ルーレットを回した）人。同じスマホは1人として数えます。分母が0のときは「—」と表示します。</div>
+          <button type="button" onClick={downloadCsv} style={{...btn("#1e3a5f"),marginTop:10}}>⬇ CSVダウンロード（1人1行）</button>
         </div>
 
         <div style={card}>
           <div style={h}>🏥 院ごと</div>
           <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
-            <thead><tr><th style={{...th,textAlign:"left"}}>院</th><th style={th}>あけた</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>予約ページ</th><th style={th}>来院で使った</th><th style={th}>使用率</th><th style={th}>友達に教えた</th><th style={th}>友達から</th></tr></thead>
-            <tbody>{sum.clinics.map(c=><tr key={c.code}><td style={{...td,textAlign:"left",fontWeight:700}}>{c.name}</td><td style={td}>{c.opened}</td><td style={td}>{c.chosen}</td><td style={td}>{c.line}</td><td style={td}>{c.booking}</td><td style={td}>{c.redeemed}</td><td style={td}>{fmtPct(c.redeemRate)}</td><td style={td}>{c.shared}</td><td style={td}>{c.fromShare}</td></tr>)}
-              <tr><td style={{...td,textAlign:"left",fontWeight:900}}>合計</td><td style={{...td,fontWeight:900}}>{T.opened}</td><td style={{...td,fontWeight:900}}>{T.chosen}</td><td style={{...td,fontWeight:900}}>{T.line}</td><td style={{...td,fontWeight:900}}>{T.booking}</td><td style={{...td,fontWeight:900}}>{T.redeemed}</td><td style={{...td,fontWeight:900}}>{fmtPct(T.redeemRate)}</td><td style={{...td,fontWeight:900}}>{T.shared}</td><td style={{...td,fontWeight:900}}>{T.fromShare}</td></tr></tbody>
+            <thead><tr><th style={{...th,textAlign:"left"}}>院</th><th style={th}>開いた</th><th style={th}>参加</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>予約ページ</th><th style={th}>来院で使った</th><th style={th}>使用率</th><th style={th}>友達に教えた</th><th style={th}>友達から</th></tr></thead>
+            <tbody>{sum.clinics.map(c=><tr key={c.code}><td style={{...td,textAlign:"left",fontWeight:700}}>{c.name}</td><td style={td}>{c.visited==null?"—":c.visited}</td><td style={td}>{c.opened}</td><td style={td}>{c.chosen}</td><td style={td}>{c.line}</td><td style={td}>{c.booking}</td><td style={td}>{c.redeemed}</td><td style={td}>{fmtPct(c.redeemRate)}</td><td style={td}>{c.shared}</td><td style={td}>{c.fromShare}</td></tr>)}
+              <tr><td style={{...td,textAlign:"left",fontWeight:900}}>合計</td><td style={{...td,fontWeight:900}}>{T.visited==null?"—":T.visited}</td><td style={{...td,fontWeight:900}}>{T.opened}</td><td style={{...td,fontWeight:900}}>{T.chosen}</td><td style={{...td,fontWeight:900}}>{T.line}</td><td style={{...td,fontWeight:900}}>{T.booking}</td><td style={{...td,fontWeight:900}}>{T.redeemed}</td><td style={{...td,fontWeight:900}}>{fmtPct(T.redeemRate)}</td><td style={{...td,fontWeight:900}}>{T.shared}</td><td style={{...td,fontWeight:900}}>{T.fromShare}</td></tr></tbody>
           </table></div>
         </div>
 
         <div style={card}>
-          <div style={h}>📣 どこから来たか・お友達への共有</div>
-          <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>袋をあけた人が、どのURLから来たか。お友達に教えた人 {T.shared}人／お友達から来た人 {T.fromShare}人。</div>
-          {sum.vias.length?sum.vias.map(v=><div key={v.via} style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"4px 0",borderBottom:"1px solid #f1f5f9"}}><span>{CL.viaLabel(v.via)}</span><b>{v.count}人</b></div>):<div style={{color:"#94a3b8",fontSize:13}}>まだ参加がありません</div>}
+          <div style={h}>📣 どこから来たか（経路ごとの流れ）</div>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>ページのURLの「?via=」で分けています（Threads に載せるときは ?via=threads を付けてください）。付いていないURLから来た人は「直接」です。</div>
+          <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
+            <thead><tr><th style={{...th,textAlign:"left"}}>経路</th><th style={th}>開いた</th><th style={th}>参加</th><th style={th}>参加率</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>来院で使った</th><th style={th}>使用率</th></tr></thead>
+            <tbody>{sum.vias.length?sum.vias.map(v=><tr key={v.via}><td style={{...td,textAlign:"left",fontWeight:700}}>{CL.viaLabel(v.via)}</td><td style={td}>{v.visited==null?"—":v.visited}</td><td style={td}>{v.opened}</td><td style={td}>{fmtPct(v.openRate)}</td><td style={td}>{v.chosen}</td><td style={td}>{v.line}</td><td style={td}>{v.redeemed}</td><td style={td}>{fmtPct(v.redeemRate)}</td></tr>)
+              :<tr><td colSpan={8} style={{...td,textAlign:"center",color:"#94a3b8"}}>まだ参加がありません</td></tr>}</tbody>
+          </table></div>
+        </div>
+
+        <div style={card}>
+          <div style={h}>🤝 お友達の紹介</div>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>お友達に教えた人 {T.shared}人／お友達から来て参加した人 {T.fromShare}人。下の表は、教えた人の確認コードごとに、来て参加したお友達の数です（多い順・上位20人）。</div>
+          {sum.referrers.length?<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
+            <thead><tr><th style={{...th,textAlign:"left"}}>教えた人のコード</th><th style={{...th,textAlign:"left"}}>院</th><th style={{...th,textAlign:"left"}}>その人の特典</th><th style={th}>来たお友達</th><th style={th}>決めた</th><th style={th}>来院で使った</th></tr></thead>
+            <tbody>{sum.referrers.slice(0,20).map(r=><tr key={r.code}><td style={{...td,textAlign:"left",fontFamily:"monospace"}}>{r.code}{r.referrerRedeemed&&<span style={{marginLeft:6,fontSize:10.5,color:"#059669",fontWeight:800}}>来院済</span>}</td><td style={{...td,textAlign:"left"}}>{r.clinic||"—"}</td><td style={{...td,textAlign:"left"}}>{r.gift||"—"}</td><td style={{...td,fontWeight:800}}>{r.friends}</td><td style={td}>{r.chosen}</td><td style={td}>{r.redeemed}</td></tr>)}</tbody>
+          </table></div>:<div style={{color:"#94a3b8",fontSize:13}}>まだお友達からの参加はありません</div>}
         </div>
 
         <div style={card}>
@@ -14278,7 +14300,7 @@ function EventStatsPanel(){
         </div>
 
         <div style={card}>
-          <div style={h}>📅 日ごとの参加（袋をあけた数）</div>
+          <div style={h}>📅 日ごとの参加（参加した人数）</div>
           {sum.days.length?sum.days.map(d=><div key={d.date} style={{display:"flex",alignItems:"center",gap:8,marginBottom:4,fontSize:12.5}}>
             <span style={{width:50}}>{d.date.slice(5).replace("-","/")}</span>
             <div style={{flex:1,height:8,background:"#f1f5f9",borderRadius:99,overflow:"hidden"}}><div style={{height:"100%",width:(d.count/maxDay*100)+"%",background:"#1e3a5f",borderRadius:99}}/></div>

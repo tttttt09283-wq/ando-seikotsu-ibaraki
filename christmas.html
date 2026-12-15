@@ -253,6 +253,7 @@ let CL = null;
   CL = L.clinicByCode(((m && m[1]) || q || '').toLowerCase()); }
 /* どこから来たか（?via=share はお友達からの共有、?via=threads など）。院を選ぶ前に読んでおく */
 const VIA = L.viaOf(location.search);
+const REF = L.refOf(location.search); // お友達に教えてくれた人の確認コード
 
 /* ---- 雪 ---- */
 const cv = $('snow'), ctx = cv.getContext('2d'); let flakes = [];
@@ -283,7 +284,7 @@ function rpc(fn, body){
     body: JSON.stringify({ p: body }) }).then(r => r.ok ? r.json() : false).catch(() => false);
 }
 function record(st){
-  return rpc('record_campaign_draw', { campaign: CAMPAIGN.id, clinic: CL.code, visitor_id: st.visitor, code: st.code, offered: st.offered, chosen: st.chosen || null, via: st.via || null })
+  return rpc('record_campaign_draw', { campaign: CAMPAIGN.id, clinic: CL.code, visitor_id: st.visitor, code: st.code, offered: st.offered, chosen: st.chosen || null, via: st.via || null, ref: st.ref || null })
     .then(ok => { if (ok === true){ st.synced = st.chosen ? 'chosen' : 'offered'; save(st); } });
 }
 function action(st, kind){ rpc('record_campaign_action', { code: st.code, visitor_id: st.visitor, action: kind }); }
@@ -369,7 +370,7 @@ function showResult(st){
 /* ---- お友達に教える（スマホの共有メニュー、なければLINEの送り先選び） ---- */
 function share(st){
   action(st, 'share');
-  const url = location.origin + '/christmas/' + CL.code + '?via=share';
+  const url = location.origin + '/christmas/' + CL.code + '?via=share&ref=' + encodeURIComponent(st.code);
   const text = L.shareMessage(CL, CAMPAIGN.id);
   if (navigator.share){
     navigator.share({ text, url }).catch(() => {});
@@ -383,7 +384,7 @@ function share(st){
 function open(){
   if (load()) return;
   const r = $('sack').getBoundingClientRect();
-  const st = { offered: L.drawOffersFor(CAMPAIGN.id, CL.code, rand), code: L.makeCode(CL.codeHead, rand), visitor: visitorId(), chosen: null, via: VIA };
+  const st = { offered: L.drawOffersFor(CAMPAIGN.id, CL.code, rand), code: L.makeCode(CL.codeHead, rand), visitor: visitorId(), chosen: null, via: VIA, ref: REF };
   save(st); record(st);
   $('stage').classList.add('sack-open');
   sparkle(r.left + r.width / 2, r.top + r.height / 3);
@@ -397,6 +398,7 @@ function start(){
   $('clinicPick').classList.add('hidden');
   $('stage').classList.remove('hidden');
   $('lead').textContent = 'サンタさんの袋をタッチしてね。何が出るかな？';
+  rpc('record_campaign_visit', { campaign: CAMPAIGN.id, clinic: CL.code, visitor_id: visitorId(), via: VIA, ref: REF }); // ページを開いた
   const st = load();
   if (!st) return;
   // 前に記録が届かなかったときは、もう一度送る

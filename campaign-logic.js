@@ -98,16 +98,26 @@
 
   const pct=(a,b)=>b>0?a/b:null; // 分母ゼロは null（「—」と表示する）
 
-  // 集計。rows は campaign_draws の行（clinic, offered[], chosen, line_at, booking_at, redeemed_at, created_at）
-  function summarize(rows,campaign){
+  // 集計。rows は campaign_draws の行（clinic, offered[], chosen, line_at, booking_at, redeemed_at, shared_at, via, ref_code, code, created_at）
+  //       visits は campaign_visits の行（clinic, via, visits, first_at）。無ければページを開いた数は null（未取得）
+  function summarize(rows,campaign,visits){
     const gifts=((CAMPAIGNS[campaign]||{}).gifts)||[];
-    const emptyClinic=()=>({opened:0,chosen:0,line:0,booking:0,redeemed:0,shared:0,fromShare:0});
-    const byClinic={}; CLINICS.forEach(c=>byClinic[c.code]=emptyClinic());
+    const hasVisits=Array.isArray(visits);
+    const empty=()=>({visited:hasVisits?0:null,opened:0,chosen:0,line:0,booking:0,redeemed:0,shared:0,fromShare:0});
+    const byClinic={}; CLINICS.forEach(c=>byClinic[c.code]=empty());
     const byGift={}; gifts.forEach(g=>byGift[g.key]={offered:0,chosen:0,redeemed:0});
-    const byDay={}; const byVia={}; const total=emptyClinic();
+    const byDay={}; const byVia={}; const total=empty();
+    const viaRow=v=>byVia[v]||(byVia[v]=empty());
+    for(const r of visits||[]){
+      const c=byClinic[r.clinic]||(byClinic[r.clinic]=empty());
+      c.visited++; total.visited++; viaRow(r.via||"direct").visited++;
+    }
+    const byCode={};
     for(const r of rows||[]){
-      const c=byClinic[r.clinic]||(byClinic[r.clinic]=emptyClinic());
-      const add=k=>{ c[k]++; total[k]++; };
+      if(r.code) byCode[r.code]=r;
+      const c=byClinic[r.clinic]||(byClinic[r.clinic]=empty());
+      const vr=viaRow(r.via||"direct");
+      const add=k=>{ c[k]++; total[k]++; vr[k]++; };
       add("opened");
       if(r.chosen) add("chosen");
       if(r.line_at) add("line");
@@ -115,23 +125,47 @@
       if(r.redeemed_at) add("redeemed");
       if(r.shared_at) add("shared");
       if(r.via==="share") add("fromShare");
-      const v=r.via||"direct"; byVia[v]=(byVia[v]||0)+1;
       for(const k of r.offered||[]){ (byGift[k]||(byGift[k]={offered:0,chosen:0,redeemed:0})).offered++; }
       if(r.chosen){ const g=byGift[r.chosen]||(byGift[r.chosen]={offered:0,chosen:0,redeemed:0}); g.chosen++; if(r.redeemed_at) g.redeemed++; }
       const d=String(r.created_at||"").slice(0,10); if(d) byDay[d]=(byDay[d]||0)+1;
     }
-    const rate=x=>({...x,chooseRate:pct(x.chosen,x.opened),lineRate:pct(x.line,x.chosen),redeemRate:pct(x.redeemed,x.chosen)});
+    const rate=x=>({...x,openRate:pct(x.opened,x.visited),chooseRate:pct(x.chosen,x.opened),lineRate:pct(x.line,x.chosen),redeemRate:pct(x.redeemed,x.chosen)});
     const clinics=Object.keys(byClinic).map(code=>({code,name:(clinicByCode(code)||{name:code}).name,...rate(byClinic[code])}));
     const giftRows=Object.keys(byGift).map(key=>({key,name:(gifts.find(g=>g.key===key)||{name:key}).name,...byGift[key],
       // 候補に出たうち選ばれた割合＝その特典へのニーズの強さ
       pickRate:pct(byGift[key].chosen,byGift[key].offered)}));
     giftRows.sort((a,b)=>(b.pickRate??-1)-(a.pickRate??-1));
     const days=Object.keys(byDay).sort().map(d=>({date:d,count:byDay[d]}));
-    const vias=Object.keys(byVia).map(via=>({via,count:byVia[via]})).sort((a,b)=>b.count-a.count);
-    return {total:rate(total),clinics,gifts:giftRows,days,vias};
+    const vias=Object.keys(byVia).map(via=>({via,count:byVia[via].opened,...rate(byVia[via])})).sort((a,b)=>b.opened-a.opened||(b.visited||0)-(a.visited||0));
+    // 紹介：お友達に教えた人（紹介元の確認コード）ごとに、来たお友達の数
+    const refs={};
+    for(const r of rows||[]){
+      if(!r.ref_code) continue;
+      const x=refs[r.ref_code]||(refs[r.ref_code]={code:r.ref_code,friends:0,chosen:0,redeemed:0});
+      x.friends++; if(r.chosen) x.chosen++; if(r.redeemed_at) x.redeemed++;
+    }
+    const referrers=Object.values(refs).map(x=>{ const o=byCode[x.code]; return {...x,clinic:o?(clinicByCode(o.clinic)||{name:o.clinic}).name:null,
+      gift:o&&o.chosen?((gifts.find(g=>g.key===o.chosen)||{name:o.chosen}).name):null,referrerRedeemed:!!(o&&o.redeemed_at)}; })
+      .sort((a,b)=>b.friends-a.friends||b.redeemed-a.redeemed||a.code.localeCompare(b.code));
+    return {total:rate(total),clinics,gifts:giftRows,days,vias,referrers};
   }
 
-    // お友達に送る文章（特典の中身は書かない）
+  // CSV（Excelで開けるよう先頭にBOM）。1行＝1人（袋をあけた／ルーレットを回した人）
+  function csvOf(rows,campaign){
+    const gifts=((CAMPAIGNS[campaign]||{}).gifts)||[];
+    const gn=k=>k?((gifts.find(g=>g.key===k)||{name:k}).name):"";
+    const t=v=>v?String(v).replace("T"," ").slice(0,19):"";
+    const q=v=>{ v=v==null?"":String(v); if(/^[=+\-@\t\r]/.test(v)) v="'"+v; return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+    const head=["参加日時","院","来た経路","紹介元コード","確認コード","候補に出た特典","選んだ特典","選んだ日時","LINEを押した","予約ページへ","友達に教えた","来院で使った"];
+    const lines=[head.join(",")];
+    for(const r of rows||[]){
+      lines.push([t(r.created_at),(clinicByCode(r.clinic)||{name:r.clinic}).name,viaLabel(r.via||"direct"),r.ref_code||"",r.code||"",
+        (r.offered||[]).map(gn).join(" / "),gn(r.chosen),t(r.chosen_at),t(r.line_at),t(r.booking_at),t(r.shared_at),t(r.redeemed_at)].map(q).join(","));
+    }
+    return "\ufeff"+lines.join("\r\n")+"\r\n";
+  }
+
+  // お友達に送る文章（特典の中身は書かない）
   function shareMessage(clinic,campaign){
     const c=CAMPAIGNS[campaign]||{};
     const head=`あんど整骨院 ${clinic?clinic.name:""}で${c.label||"イベント"}をやってるよ🎁`;
@@ -141,6 +175,12 @@
   function viaLabel(v){ return VIA_LABELS[v]||v; }
   function lineShareUrl(text){ return "https://line.me/R/share?text="+encodeURIComponent(text); }
   // URLの ?via= を読む（英数字・-・_ の20文字まで。ほかは無視）
+  // URLの ?ref=（お友達に教えた人の確認コード。形式が合わなければ無視）
+  function refOf(search){
+    const m=/[?&]ref=([A-Za-z0-9-]{9})(?:[&#]|$)/.exec(String(search||""));
+    const v=m?m[1].toUpperCase():"";
+    return /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(v)?v:null;
+  }
   function viaOf(search){
     const m=/[?&]via=([^&#]*)/.exec(String(search||""));
     let v=""; if(m){ try{ v=decodeURIComponent(m[1].replace(/\+/g," ")); }catch(e){ v=""; } }
@@ -148,6 +188,6 @@
     return /^[a-z0-9_-]{1,20}$/.test(v)?v:null;
   }
 
-  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,shareMessage,lineShareUrl,viaOf,viaLabel,summarize,pct};
+  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);

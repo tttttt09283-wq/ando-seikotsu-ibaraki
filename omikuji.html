@@ -28,6 +28,7 @@
   .btn:active{transform:translateY(2px);box-shadow:0 2px 0 #9c2a2a}
   .btn[disabled]{opacity:.65;cursor:default}
   .btn.sub{background:#fff;color:var(--red);border:2px solid var(--red);box-shadow:none;font-size:16px;padding:12px}
+  .btn.share{background:#c9a24a;box-shadow:0 4px 0 #8f7230;font-size:16px;padding:12px;margin-top:10px}
   .btn.line{background:#06c755;box-shadow:0 4px 0 #04913e;font-size:16px;padding:12px}
   .note{font-size:12.5px;color:var(--sub);margin-top:8px}
   .card{background:#fff;border:2px solid var(--red);border-radius:12px;padding:18px 16px;margin:18px 0;text-align:left;box-shadow:0 4px 12px rgba(120,30,30,.08)}
@@ -148,6 +149,12 @@
       <p class="note" id="lineNote"></p>
       <a class="btn sub" id="bookBtn" style="text-decoration:none;margin-top:10px">予約ページから予約する</a>
     </div>
+    <div class="cta">
+      <h3>お友達にも教える</h3>
+      <p class="note" style="text-align:left;margin-top:0">お友達も自分のスマホでルーレットを回せます。</p>
+      <button class="btn share" id="shareBtn" type="button">🎍 お友達に教える</button>
+      <p class="note" id="shareNote"></p>
+    </div>
     <p class="note">この画面はスクリーンショットで保存しておくと安心です。</p>
   </section>
 
@@ -222,6 +229,8 @@ $('eto').textContent = CONFIG.eto;
 let CL = null;
 { const m = location.pathname.match(/\/omikuji\/([a-z0-9_-]+)/i), q = new URLSearchParams(location.search).get('clinic');
   CL = L.clinicByCode(((m && m[1]) || q || '').toLowerCase()); }
+/* どこから来たか（?via=share はお友達からの共有、?via=threads など）と、教えてくれた人の確認コード（?ref=） */
+const VIA = L.viaOf(location.search), REF = L.refOf(location.search);
 
 /* ---- ルーレットを描く ---- */
 const N = CONFIG.slices.length, SEG = 360 / N, R = 100, RI = 22;
@@ -272,7 +281,7 @@ function rpc(fn, body){
 function record(st){
   if (!st.code || !st.visitor) return;
   return rpc('record_campaign_draw', { campaign: CAMPAIGN.id, clinic: CL.code, visitor_id: st.visitor, code: st.code,
-    offered: CONFIG.fortunes[st.fortune].benefits, chosen: st.benefit || null })
+    offered: CONFIG.fortunes[st.fortune].benefits, chosen: st.benefit || null, via: st.via || null, ref: st.ref || null })
     .then(ok => { if (ok === true){ st.synced = st.benefit ? 'chosen' : 'offered'; save(st); } });
 }
 function action(st, kind){ rpc('record_campaign_action', { code: st.code, visitor_id: st.visitor, action: kind }); }
@@ -343,7 +352,19 @@ function showCoupon(st){
   };
   if (CL.bookingUrl){ $('bookBtn').href = CL.bookingUrl; $('bookBtn').classList.remove('hidden'); $('bookBtn').onclick = () => action(st, 'booking'); }
   else $('bookBtn').classList.add('hidden');
+  $('shareBtn').onclick = () => share(st);
   show('couponView');
+}
+
+/* ---- お友達に教える（スマホの共有メニュー、なければLINEの送り先選び） ---- */
+function share(st){
+  action(st, 'share');
+  const url = location.origin + '/omikuji/' + CL.code + '?via=share&ref=' + encodeURIComponent(st.code);
+  const text = L.shareMessage(CL, CAMPAIGN.id);
+  if (navigator.share){ navigator.share({ text, url }).catch(() => {}); return; }
+  const a = document.createElement('a'); a.href = L.lineShareUrl(text + '\n' + url); a.target = '_blank'; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  $('shareNote').textContent = 'LINEで送り先を選んでください。';
 }
 
 $('spinBtn').onclick = () => {
@@ -352,7 +373,7 @@ $('spinBtn').onclick = () => {
   const idx = CONFIG.slices.map((f, i) => f === fortune ? i : -1).filter(i => i >= 0);
   const i = idx[Math.floor(Math.random() * idx.length)];
   const center = i * SEG + SEG / 2, jitter = (Math.random() - .5) * SEG * .6;
-  const st = { fortune, date: today(), code: L.makeCode(CL.codeHead, rand), visitor: visitorId() };
+  const st = { fortune, date: today(), code: L.makeCode(CL.codeHead, rand), visitor: visitorId(), via: VIA, ref: REF };
   save(st); record(st);   // 回した時点で1回分を使ったことにする（途中で閉じても引き直せない）
   $('spinBtn').disabled = true; $('spinBtn').textContent = '回っています…';
   $('wheel').style.transform = `rotate(${360 * 6 + (360 - center) + jitter}deg)`;
@@ -362,6 +383,7 @@ $('spinBtn').onclick = () => {
 /* ---- 院が決まったら始める。もう回した人には続きを出す ---- */
 function start(){
   $('clinicName').textContent = 'あんど整骨院　' + CL.name;
+  rpc('record_campaign_visit', { campaign: CAMPAIGN.id, clinic: CL.code, visitor_id: visitorId(), via: VIA, ref: REF }); // ページを開いた
   const saved = load();
   if (saved && saved.fortune && !saved.code){ saved.code = L.makeCode(CL.codeHead, rand); saved.visitor = visitorId(); save(saved); } // 7院対応前に回した人
   if (saved && saved.fortune && saved.synced !== (saved.benefit ? 'chosen' : 'offered')) record(saved); // 記録が届かなかったら送り直す
