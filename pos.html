@@ -516,7 +516,7 @@ function renderPrevPaymentsInner(){
     </div>
   </div>`;
 }
-let state={passes:[],usePassId:null,passUsedInfo:null,insuranceAmount:0,insuranceType:null,insuranceRate:null,insuranceTier:null,acuTier:null,jifeeItems:[],payments:[],done:false,saving:false,nextBookings:[],savingBookings:false,bookingsSaved:false,jifeeTab:isPreOpenPeriod()?"kaisu":"spot",receiptFrequency:null,receiptFrequencyKnown:false,savingReceiptPref:false};
+let state={passes:[],usePassIds:[],passUsedInfo:null,insuranceAmount:0,insuranceType:null,insuranceRate:null,insuranceTier:null,acuTier:null,jifeeItems:[],payments:[],done:false,saving:false,nextBookings:[],savingBookings:false,bookingsSaved:false,jifeeTab:isPreOpenPeriod()?"kaisu":"spot",receiptFrequency:null,receiptFrequencyKnown:false,savingReceiptPref:false};
 const CLINIC_NAME_FALLBACK="あんど整骨院";
 
 // 次回予約の枠：2回目以降の来院は基本20分（初めての来院だけ60分）
@@ -948,21 +948,22 @@ function padRow(left,right,width){
 // ===== 回数券・フリーパスの消費表示 =====
 function isTicketPass(p){ return !String(p.pass_type||"").includes("フリーパス"); }
 function fmtMD(d){ if(!d) return ""; const x=new Date(String(d).slice(0,10)+"T00:00:00"); return (x.getMonth()+1)+"/"+x.getDate(); }
-// 今回の会計で使用する回数券／フリーパス（会計確定後は確定時の内容を返す）
-function getPassUsage(){
-  if(state.passUsedInfo) return state.passUsedInfo;
-  const p=state.passes.find(x=>x.id===state.usePassId);
-  if(!p) return null;
+// 今回の会計で使用する回数券／フリーパス（複数を同時に使える。会計確定後は確定時の内容を返す）。配列で返す
+function passUsageOf(p,after){
   const ticket=isTicketPass(p);
   return {kind:ticket?"回数券":"フリーパス",label:p.pass_type,
-    remainingAfter:ticket?Math.max(0,(p.remaining_count||0)-1):null,
+    remainingAfter:ticket?Math.max(0,(p.remaining_count||0)-(after?0:1)):null,
     total:p.total_count||null,expiry:p.expiry_date||null};
+}
+function getPassUsages(){
+  if(state.passUsedInfo) return state.passUsedInfo;
+  return state.usePassIds.map(id=>state.passes.find(x=>x.id===id)).filter(Boolean).map(p=>passUsageOf(p,false));
 }
 function passUsageRight(u){
   return u.kind==="回数券"?`残${u.remainingAfter}回`:(u.expiry?`〜${fmtMD(u.expiry)}`:"利用");
 }
 function togglePass(id){
-  state.usePassId=(state.usePassId===id)?null:id;
+  state.usePassIds=state.usePassIds.includes(id)?state.usePassIds.filter(x=>x!==id):[...state.usePassIds,id];
   render();
 }
 // 会計画面で選んだ保険の種類を優先する（予約時のメニューが初期値の「鍼灸併用」のまま残っていても、
@@ -1015,11 +1016,10 @@ function buildReceiptText(){
   }else{
     lines.push({text:padRow("－","－",W)});
   }
-  const passUse=getPassUsage();
-  if(passUse){
+  getPassUsages().forEach(passUse=>{
     lines.push({text:padRow(passUse.kind==="回数券"?"回数券消費":"フリーパス利用",passUsageRight(passUse),W)});
     lines.push({small:true,text:"  ("+passUse.label+")"});
-  }
+  });
   lines.push({text:"-".repeat(W)});
   lines.push({text:padRow("値引",fmtPrint(0),W)});
   lines.push({text:padRow("小計（税込）",fmtPrint(total),W)});
@@ -1303,7 +1303,7 @@ function renderReceipt(){
 
       <div class="pr-section-label">【ご利用メニュー】</div>
       ${items.length>0?items.map(i=>`<div class="pr-row"><span class="l">${i.label}</span><span class="r">${fmt(i.amount)}</span></div>`).join(""):`<div class="pr-row"><span class="l">－</span><span class="r">－</span></div>`}
-      ${(()=>{const u=getPassUsage();return u?`<div class="pr-row"><span class="l">${u.kind==="回数券"?"回数券消費":"フリーパス利用"}</span><span class="r">${passUsageRight(u)}</span></div><div style="font-size:10px;color:#555;">　(${u.label})</div>`:"";})()}
+      ${getPassUsages().map(u=>`<div class="pr-row"><span class="l">${u.kind==="回数券"?"回数券消費":"フリーパス利用"}</span><span class="r">${passUsageRight(u)}</span></div><div style="font-size:10px;color:#555;">　(${u.label})</div>`).join("")}
       <div class="pr-line"></div>
 
       <div class="pr-row"><span class="l">値引</span><span class="r">${fmt(0)}</span></div>
@@ -1863,22 +1863,26 @@ async function save(){
 
     // ===== 回数券消費：会計完了のタイミングで、選択されていた回数券の残数を1減らす =====
     // 会計画面の「回数券・フリーパス」カードで選ばれたもの（予約時に選択済みの場合は最初から選択状態）を対象にする
-    const usedPass=state.passes.find(x=>x.id===state.usePassId);
-    if(usedPass&&isTicketPass(usedPass)){
+    // 回数券とフリーパス、回数券2枚なども同時に使える。使ったものは利用記録（pass_usages）にも残す
+    const usedPasses=state.usePassIds.map(id=>state.passes.find(x=>x.id===id)).filter(Boolean);
+    const passFailed=[];
+    for(const usedPass of usedPasses){
       try{
-        const passRows=await sbGet("passes",`?id=eq.${usedPass.id}`);
-        const pass=Array.isArray(passRows)&&passRows.length>0?passRows[0]:null;
-        if(pass){
-          const newRemaining=Math.max(0,(pass.remaining_count||0)-1);
-          await sbPatch("passes",pass.id,{
-            remaining_count:newRemaining,
-            active:newRemaining>0,
-          });
+        if(isTicketPass(usedPass)){
+          const passRows=await sbGet("passes",`?id=eq.${usedPass.id}`);
+          const pass=Array.isArray(passRows)&&passRows.length>0?passRows[0]:null;
+          if(pass){
+            const newRemaining=Math.max(0,(pass.remaining_count||0)-1);
+            await sbPatch("passes",pass.id,{remaining_count:newRemaining,active:newRemaining>0});
+          }
         }
+        await sbPost("pass_usages",{pass_id:usedPass.id,booking_id:booking.id,used_date:booking.date});
       }catch(e){
-        console.error("回数券の残数更新に失敗しました",e);
+        console.error("回数券・フリーパスの利用の記録に失敗しました",e);
+        passFailed.push(usedPass.pass_type);
       }
     }
+    if(passFailed.length) alert(`会計は保存されましたが、次の回数券・フリーパスの利用を記録できませんでした。\n${passFailed.join("\n")}\n\n管理画面の回数券管理で残り回数を確認してください。`);
 
     // 会計で選んだ保険の種類・負担割合・回数に合わせて、予約のメニュー表記も実態に揃える
     // （予約時の初期値「鍼灸併用 3割 初診」のまま残り、保険診療で会計したのに一覧が鍼灸併用になる問題の対策）
@@ -1900,7 +1904,7 @@ async function save(){
     }
 
     // レシート表示用に、確定時点の利用内容（消費後の残回数）を固定しておく
-    state.passUsedInfo=getPassUsage();
+    state.passUsedInfo=getPassUsages();
     state.done=true;
   }catch(e){
     alert("保存エラー："+e.message+"\n\nログイン状態が切れている可能性があります。お手数ですが管理画面に戻って再ログインしてから、もう一度お試しください。");
@@ -2023,9 +2027,10 @@ function render(){
           <div class="card" style="border:2px solid #7c3aed;">
             <div class="card-header" style="background:#f5f3ff;color:#6d28d9;">🎫 回数券・フリーパス（お持ちの分）</div>
             <div class="card-body">
+              ${state.passes.length>1?`<div style="font-size:11px;color:#6d28d9;font-weight:700;margin-bottom:6px;">今回使うものをすべてタップしてください（回数券とフリーパスなど、いくつでも同時に使えます）</div>`:""}
               ${state.passes.map(p=>{
                 const ticket=isTicketPass(p);
-                const sel=state.usePassId===p.id;
+                const sel=state.usePassIds.includes(p.id);
                 return `<button onclick="togglePass(${p.id})" style="width:100%;text-align:left;padding:10px 12px;margin-bottom:6px;border-radius:10px;cursor:pointer;border:2px solid ${sel?"#7c3aed":"#e2e8f0"};background:${sel?"#f5f3ff":"white"};">
                   <div style="font-size:13px;font-weight:800;color:#1e293b;">${sel?"✅ ":""}${p.pass_type}</div>
                   <div style="font-size:11px;color:#64748b;margin-top:3px;">
@@ -2235,7 +2240,7 @@ async function init(){
         return true;
       });
       // 予約時にパス消費を選んでいた場合は、最初から選択状態にしておく
-      if(booking.consumed_pass_id&&state.passes.some(p=>p.id===booking.consumed_pass_id)) state.usePassId=booking.consumed_pass_id;
+      if(booking.consumed_pass_id&&state.passes.some(p=>p.id===booking.consumed_pass_id)) state.usePassIds=[booking.consumed_pass_id];
     }catch(e){ console.error("回数券・FPの取得に失敗しました",e); }
     // 前回会計の取得は画面表示を止めない（失敗しても会計はそのまま使える）。取得できたら描画し直す
     loadPrevPayments().then(()=>{ try{ if(!state.done&&!state.saving) render(); }catch(e){} }).catch(()=>{});
@@ -2308,16 +2313,14 @@ async function init(){
           if(new URLSearchParams(location.search).get("fix")==="1") state.fixing=state.alreadyPaid;
           // 回数券・フリーパスを使っていた場合は、レシートに利用内容を載せる
           try{
-            const uses=await sbGet("pass_usages",`?booking_id=eq.${booking.id}&order=id.desc&limit=1`);
-            const passId=(Array.isArray(uses)&&uses[0]&&uses[0].pass_id)||booking.consumed_pass_id||null;
-            if(passId){
-              const pr=await sbGet("passes",`?id=eq.${passId}`);
-              const p=Array.isArray(pr)&&pr[0];
-              if(p){
-                const ticket=isTicketPass(p);
-                state.passUsedInfo={kind:ticket?"回数券":"フリーパス",label:p.pass_type,
-                  remainingAfter:ticket?Math.max(0,p.remaining_count||0):null,total:p.total_count||null,expiry:p.expiry_date||null};
-              }
+            const uses=await sbGet("pass_usages",`?booking_id=eq.${booking.id}&order=id.asc`);
+            let ids=[...new Set((Array.isArray(uses)?uses:[]).map(u=>u.pass_id).filter(Boolean))];
+            if(!ids.length&&booking.consumed_pass_id) ids=[booking.consumed_pass_id];
+            if(ids.length){
+              const pr=await sbGet("passes",`?id=in.(${ids.join(",")})`);
+              const byId={}; (Array.isArray(pr)?pr:[]).forEach(p=>{ byId[p.id]=p; });
+              const list=ids.map(id=>byId[id]).filter(Boolean).map(p=>passUsageOf(p,true));
+              if(list.length) state.passUsedInfo=list;
             }
           }catch(e){}
         }
