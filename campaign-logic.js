@@ -112,7 +112,7 @@
   function summarize(rows,campaign,visits){
     const gifts=((CAMPAIGNS[campaign]||{}).gifts)||[];
     const hasVisits=Array.isArray(visits);
-    const empty=()=>({visited:hasVisits?0:null,opened:0,chosen:0,line:0,booking:0,redeemed:0,shared:0,fromShare:0,bonus:0});
+    const empty=()=>({visited:hasVisits?0:null,opened:0,chosen:0,line:0,booking:0,redeemed:0,shared:0,fromShare:0,bonus:0,bonusRedeemed:0});
     const byClinic={}; CLINICS.forEach(c=>byClinic[c.code]=empty());
     const byGift={}; gifts.forEach(g=>byGift[g.key]={offered:0,chosen:0,redeemed:0,bonus:0});
     const byDay={}; const byVia={}; const total=empty();
@@ -135,9 +135,10 @@
       if(r.shared_at) add("shared");
       if(r.via==="share") add("fromShare");
       if(r.bonus_chosen) add("bonus");
+      if(r.bonus_chosen&&r.bonus_redeemed_at) add("bonusRedeemed");
       for(const k of r.offered||[]){ (byGift[k]||(byGift[k]={offered:0,chosen:0,redeemed:0,bonus:0})).offered++; }
       if(r.chosen){ const g=byGift[r.chosen]||(byGift[r.chosen]={offered:0,chosen:0,redeemed:0,bonus:0}); g.chosen++; if(r.redeemed_at) g.redeemed++; }
-      if(r.bonus_chosen){ (byGift[r.bonus_chosen]||(byGift[r.bonus_chosen]={offered:0,chosen:0,redeemed:0,bonus:0})).bonus++; }
+      if(r.bonus_chosen){ const b=byGift[r.bonus_chosen]||(byGift[r.bonus_chosen]={offered:0,chosen:0,redeemed:0,bonus:0,bonusRedeemed:0}); b.bonus++; if(r.bonus_redeemed_at) b.bonusRedeemed=(b.bonusRedeemed||0)+1; }
       const d=String(r.created_at||"").slice(0,10); if(d) byDay[d]=(byDay[d]||0)+1;
     }
     const rate=x=>({...x,openRate:pct(x.opened,x.visited),chooseRate:pct(x.chosen,x.opened),lineRate:pct(x.line,x.chosen),redeemRate:pct(x.redeemed,x.chosen)});
@@ -167,13 +168,43 @@
     const gn=k=>k?((gifts.find(g=>g.key===k)||{name:k}).name):"";
     const t=v=>v?String(v).replace("T"," ").slice(0,19):"";
     const q=v=>{ v=v==null?"":String(v); if(/^[=+\-@\t\r]/.test(v)) v="'"+v; return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
-    const head=["参加日時","院","来た経路","紹介元コード","確認コード","候補に出た特典","選んだ特典","選んだ日時","2つ目の特典","LINEを押した","予約ページへ","友達に教えた","来院で使った"];
+    const head=["参加日時","院","来た経路","紹介元コード","確認コード","候補に出た特典","選んだ特典","選んだ日時","2つ目の特典","LINEを押した","予約ページへ","友達に教えた","来院で使った","2つ目を来院で使った"];
     const lines=[head.join(",")];
     for(const r of rows||[]){
       lines.push([t(r.created_at),(clinicByCode(r.clinic)||{name:r.clinic}).name,viaLabel(r.via||"direct"),r.ref_code||"",r.code||"",
-        (r.offered||[]).map(gn).join(" / "),gn(r.chosen),t(r.chosen_at),gn(r.bonus_chosen),t(r.line_at),t(r.booking_at),t(r.shared_at),t(r.redeemed_at)].map(q).join(","));
+        (r.offered||[]).map(gn).join(" / "),gn(r.chosen),t(r.chosen_at),gn(r.bonus_chosen),t(r.line_at),t(r.booking_at),t(r.shared_at),t(r.redeemed_at),t(r.bonus_redeemed_at)].map(q).join(","));
     }
     return "\ufeff"+lines.join("\r\n")+"\r\n";
+  }
+
+  // 受付：redeem_campaign_code の答えを、出す文とボタンにする（特典が2つあるときは特典ごとに使用済みにできる）
+  //   actions: [{label, which:"main"|"bonus", undo}]
+  function redeemView(r,fmtDate){
+    fmtDate=fmtDate||(s=>String(s||"").slice(0,10));
+    if(!r) return {ok:false,text:"記録できませんでした",actions:[]};
+    if(r.reason==="not_found") return {ok:false,text:"このコードは見つかりません。打ち間違いがないか確かめてください。",actions:[]};
+    if(r.reason==="not_chosen") return {ok:false,text:"特典がまだ選ばれていないコードです。",actions:[]};
+    if(r.reason==="bad_which"||r.reason==="no_bonus") return {ok:false,text:"このコードでは、その操作はできません。",actions:[]};
+    const cl=r.clinic?(clinicByCode(r.clinic)||{name:r.clinic}).name:"";
+    const nm=k=>k?((giftOf(r.campaign,k)||{name:k}).name):"";
+    const g={main:nm(r.chosen),bonus:nm(r.bonus)};
+    const used={main:r.redeemed_at,bonus:r.bonus_redeemed_at};
+    const two=!!r.bonus;
+    const other=w=>w==="main"?"bonus":"main";
+    const mark=w=>({label:`「${g[w]}」を使用済みにする`,which:w,undo:false});
+    const undo=w=>({label:`「${g[w]}」の使用済みを取り消す`,which:w,undo:true});
+    if(r.reason==="choose") return {ok:false,choose:true,text:`${cl}：特典が2つあるコードです（2つとも次回以降のご来院で使えます）。今日お使いになる特典を押してください。`,actions:[mark("main"),mark("bonus")]};
+    const w=r.which||"main";
+    const rest=two&&!used[other(w)]?`（もう1つ「${g[other(w)]}」はまだ使えます）`:"";
+    if(r.reason==="already"){
+      return {ok:false,already:true,text:`すでに使用済みです（${cl}・${g[w]}・${fmtDate(used[w])}）${rest}`,
+        actions:[...(rest?[mark(other(w))]:[]),undo(w)]};
+    }
+    if(r.ok){
+      if(r.undo) return {ok:true,text:`取り消しました（${cl}・${g[w]}）`,actions:[]};
+      return {ok:true,text:`✅ 使用済みにしました：${cl}・${g[w]}${rest}`,actions:[...(rest?[{...mark(other(w)),label:`「${g[other(w)]}」も今日使う`}]:[]),undo(w)]};
+    }
+    return {ok:false,text:"記録できませんでした",actions:[]};
   }
 
   // お友達に送る文章（特典の中身は書かない）
@@ -199,6 +230,6 @@
     return /^[a-z0-9_-]{1,20}$/.test(v)?v:null;
   }
 
-  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
+  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);

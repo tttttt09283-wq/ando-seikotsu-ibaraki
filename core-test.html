@@ -647,7 +647,7 @@ function CampaignPanel({toast}){
   const loadRows=useCallback(async()=>{ if(!cid) return; setRows(null); setVisits(null); try{
     const v=await apiAll(`campaign_visits?campaign_id=eq.${enc(cid)}&select=id,clinic,via,visits,first_at`).catch(()=>null); // 読めないときは「—」
     setVisits(Array.isArray(v)?v:null);
-    setRows(await apiAll(`campaign_draws?campaign_id=eq.${enc(cid)}&select=id,code,clinic,offered,chosen,chosen_at,created_at,line_at,booking_at,redeemed_at,shared_at,via,ref_code,bonus_chosen`));
+    setRows(await apiAll(`campaign_draws?campaign_id=eq.${enc(cid)}&select=id,code,clinic,offered,chosen,chosen_at,created_at,line_at,booking_at,redeemed_at,shared_at,via,ref_code,bonus_chosen,bonus_redeemed_at`));
   }catch(e){ setRows([]); toast("❌ "+e.message); } },[cid,toast]);
   const downloadCsv=()=>{ if(!rows) return;
     const blob=new Blob([CL_.csvOf(rows,cid)],{type:"text/csv;charset=utf-8"}); const a=document.createElement("a");
@@ -655,12 +655,10 @@ function CampaignPanel({toast}){
   useEffect(()=>{ loadCampaigns(); },[loadCampaigns]);
   useEffect(()=>{ loadRows(); },[loadRows]);
   const sum=useMemo(()=>rows?CL_.summarize(rows,cid,visits):null,[rows,cid,visits]);
-  const redeem=async(undo)=>{ const c=code.trim(); if(!c) return; try{
-    const r=await api("rpc/redeem_campaign_code",{method:"POST",body:{p_code:c,p_undo:!!undo}});
-    const cl=r&&r.clinic?(CL_.clinicByCode(r.clinic)||{name:r.clinic}).name:""; const g=r&&r.chosen?(CL_.giftOf(r.campaign,r.chosen)||{name:r.chosen}).name:""+(r&&r.bonus?" ＋ "+((CL_.giftOf(r.campaign,r.bonus)||{name:r.bonus}).name):"");
-    if(r.ok) { setRedeemMsg({ok:true,text:undo?`取り消しました（${cl}・${g}）`:`✅ 使用済みにしました：${cl}・${g}`}); if(!undo) setCode(""); loadRows(); }
-    else setRedeemMsg({ok:false,text:r.reason==="not_found"?"このコードは見つかりません。打ち間違いがないか確かめてください。":r.reason==="already"?`すでに使用済みです（${cl}・${g}・${fmtDate(String(r.redeemed_at).slice(0,10))}）`:"特典がまだ選ばれていないコードです。"});
-  }catch(e){ setRedeemMsg({ok:false,text:e.message}); } };
+  const redeem=async(undo,which,codeArg)=>{ const c=(codeArg||code).trim(); if(!c) return; try{
+    const r=await api("rpc/redeem_campaign_code",{method:"POST",body:{p_code:c,p_undo:!!undo,p_which:which||null}});
+    setRedeemMsg({...CL_.redeemView(r,d=>fmtDate(String(d).slice(0,10))),code:c}); if(r&&r.ok){ setCode(""); loadRows(); }
+  }catch(e){ setRedeemMsg({ok:false,text:e.message,actions:[]}); } };
   const addCampaign=async e=>{ e.preventDefault(); try{
     await api("campaigns",{method:"POST",body:{id:form.id.trim().toLowerCase(),name:form.name.trim(),start_date:form.start_date||null,end_date:form.end_date||null,notes:form.notes.trim()||null}});
     setForm({id:"",name:"",start_date:"",end_date:"",notes:""}); toast("✅ 企画を追加しました"); loadCampaigns();
@@ -675,7 +673,7 @@ function CampaignPanel({toast}){
       <div style={{display:"flex",gap:8}}><input className="input" value={code} onChange={e=>{setCode(e.target.value.toUpperCase());setRedeemMsg(null);}} placeholder="確認コード" autoCapitalize="characters" style={{fontFamily:"monospace",letterSpacing:".1em"}}/>
         <button className="btn btn-green" onClick={()=>redeem(false)} disabled={!code.trim()}>使用済みにする</button></div>
       {redeemMsg&&<p style={{marginTop:8,fontWeight:700,fontSize:13,color:redeemMsg.ok?"#047857":"#b91c1c"}}>{redeemMsg.text}</p>}
-      {redeemMsg&&!redeemMsg.ok&&/使用済み/.test(redeemMsg.text)&&<button className="btn btn-outline btn-sm" style={{marginTop:6}} onClick={()=>redeem(true)}>使用済みを取り消す</button>}
+      {redeemMsg&&(redeemMsg.actions||[]).length>0&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:6}}>{redeemMsg.actions.map(a=><button key={a.which+a.undo} className={a.undo?"btn btn-outline btn-sm":"btn btn-green btn-sm"} onClick={()=>redeem(a.undo,a.which,redeemMsg.code)}>{a.label}</button>)}</div>}
     </div></div>
 
     <div className="card"><div className="card-h">🎁 実施した企画 <span className="chip" style={{background:"#eef2ff",color:"#1e3a5f"}}>{campaigns.length}件</span></div><div className="card-b">
@@ -686,7 +684,7 @@ function CampaignPanel({toast}){
     {cur&&!sum&&<p className="muted" style={{padding:20,textAlign:"center"}}>読み込み中...</p>}
     {sum&&<>
       <div className="grid3" style={{gridTemplateColumns:"repeat(auto-fit,minmax(110px,1fr))",marginBottom:12}}>
-        {[["ページを開いた",T.visited==null?"—":T.visited,""],["参加した",T.opened,fmtPct(T.openRate)],["特典を決めた",T.chosen,fmtPct(T.chooseRate)],["LINEを押した",T.line,fmtPct(T.lineRate)],["予約ページへ",T.booking,""],["来院で使った",T.redeemed,fmtPct(T.redeemRate)],["友達に教えた",T.shared,""],["友達から来た",T.fromShare,""],["SNSで2つ目",T.bonus,""]].map(([l,v,r])=>
+        {[["ページを開いた",T.visited==null?"—":T.visited,""],["参加した",T.opened,fmtPct(T.openRate)],["特典を決めた",T.chosen,fmtPct(T.chooseRate)],["LINEを押した",T.line,fmtPct(T.lineRate)],["予約ページへ",T.booking,""],["来院で使った",T.redeemed,fmtPct(T.redeemRate)],["友達に教えた",T.shared,""],["友達から来た",T.fromShare,""],["SNSで2つ目",T.bonus,"使った "+T.bonusRedeemed]].map(([l,v,r])=>
           <div key={l} className="stat"><b>{v}</b><span>{l}{r&&<><br/>{r}</>}</span></div>)}
       </div>
       <p className="muted" style={{marginBottom:12}}>「参加した」＝袋をあけた（ルーレットを回した）人。％は「参加÷開いた」「決めた÷参加」「LINE÷決めた」「来院で使った÷決めた」。分母が0のときは「—」。
@@ -715,7 +713,7 @@ function CampaignPanel({toast}){
         {sum.gifts.map(g=><div key={g.key} style={{marginBottom:10}}>
           <div style={{display:"flex",justifyContent:"space-between",fontSize:13,fontWeight:700}}><span>{g.name}</span><span>{fmtPct(g.pickRate)}</span></div>
           <div className="bar"><div style={{width:`${Math.round((g.pickRate||0)*100)}%`,background:"#d62f35"}}/></div>
-          <div className="muted">候補に出た {g.offered}回・選ばれた {g.chosen}回・来院で使った {g.redeemed}回{g.bonus?`・2つ目で選ばれた ${g.bonus}回`:""}</div>
+          <div className="muted">候補に出た {g.offered}回・選ばれた {g.chosen}回・来院で使った {g.redeemed}回{g.bonus?`・2つ目で選ばれた ${g.bonus}回（来院で使った ${g.bonusRedeemed||0}回）`:""}</div>
         </div>)}
       </div></div>
 

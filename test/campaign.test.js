@@ -77,7 +77,7 @@ test("集計：院ごと・特典ごと・日ごと、分母ゼロは null", () 
     { clinic: "ibaraki", offered: ["ems", "stretch", "skeletal"], chosen: "stretch", line_at: "x", booking_at: "x", created_at: "2026-12-15T02:00:00Z" },
   ];
   const s = L.summarize(rows, "xmas2026");
-  assert.deepEqual({ ...s.total }, { visited: null, opened: 3, chosen: 2, line: 2, booking: 1, redeemed: 1, shared: 0, fromShare: 0, bonus: 0, openRate: null, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
+  assert.deepEqual({ ...s.total }, { visited: null, opened: 3, chosen: 2, line: 2, booking: 1, redeemed: 1, shared: 0, fromShare: 0, bonus: 0, bonusRedeemed: 0, openRate: null, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
   const hr = s.clinics.find((c) => c.code === "hirakata");
   assert.equal(hr.opened, 2); assert.equal(hr.chosen, 1); assert.equal(hr.redeemRate, 1);
   const tsuda = s.clinics.find((c) => c.code === "tsuda");
@@ -191,7 +191,7 @@ test("CSV：見出し＋1人1行、Excel用BOM、カンマ・式になる文字�
   assert.ok(csv.startsWith("﻿参加日時,院,来た経路,紹介元コード,確認コード,"));
   const lines = csv.slice(1).trim().split("\r\n");
   assert.equal(lines.length, 3);
-  assert.equal(lines[1], "2026-12-15 01:00:00,香里園院,Threads,,KRAA-AAAA,美容鍼 or 美容灸 1回無料 / EMS 1回無料,EMS 1回無料,,,2026-12-15 01:02:00,,,");
+  assert.equal(lines[1], "2026-12-15 01:00:00,香里園院,Threads,,KRAA-AAAA,美容鍼 or 美容灸 1回無料 / EMS 1回無料,EMS 1回無料,,,2026-12-15 01:02:00,,,,");
   assert.match(lines[2], /,'=1\+1,/);
   assert.match(lines[2], /お友達からの共有,KRAA-AAAA,/);
 });
@@ -210,4 +210,28 @@ test("SNSシェアで2つ目：香里園院のクリスマスだけ。2つ目は
   assert.equal(s.total.bonus, 1);
   assert.equal(s.gifts.find((g) => g.key === "skeletal").bonus, 1);
   assert.equal(s.gifts.find((g) => g.key === "skeletal").chosen, 0); // 「選ばれた割合」は1つ目だけで数える
+});
+
+test("受付：特典が2つあるコードは特典ごとに使用済みにできる（2つとも次回以降に使える）", () => {
+  const base = { clinic: "kourien", campaign: "xmas2026", chosen: "ems1", bonus: "skeletal" };
+  const choose = L.redeemView({ ...base, ok: false, reason: "choose" });
+  assert.equal(choose.choose, true);
+  assert.match(choose.text, /特典が2つ/);
+  assert.equal(JSON.stringify(choose.actions.map((a) => [a.which, a.undo])), JSON.stringify([["main", false], ["bonus", false]]));
+  assert.match(choose.actions[1].label, /骨格矯正/);
+  const done = L.redeemView({ ...base, ok: true, which: "bonus", undo: false, bonus_redeemed_at: "2026-12-20T01:00:00Z" });
+  assert.match(done.text, /使用済みにしました：香里園院・骨格矯正 1回お試し（もう1つ「EMS 1回無料」はまだ使えます）/);
+  assert.equal(JSON.stringify(done.actions.map((a) => [a.which, a.undo])), JSON.stringify([["main", false], ["bonus", true]]));
+  const both = L.redeemView({ ...base, ok: false, reason: "already", which: "main", redeemed_at: "2026-12-21T01:00:00Z", bonus_redeemed_at: "2026-12-20T01:00:00Z" });
+  assert.match(both.text, /すでに使用済みです（香里園院・EMS 1回無料・2026-12-21）$/);
+  assert.equal(JSON.stringify(both.actions.map((a) => [a.which, a.undo])), JSON.stringify([["main", true]]));
+  // 1つだけのコードは今までどおり
+  const one = L.redeemView({ clinic: "hirakata", campaign: "xmas2026", chosen: "ext10", ok: true, which: "main", undo: false, redeemed_at: "x" });
+  assert.equal(one.text, "✅ 使用済みにしました：枚方本院・施術時間 10分延長");
+  assert.equal(L.redeemView({ ok: false, reason: "not_found" }).actions.length, 0);
+  // 集計：2つ目を来院で使った数
+  const s = L.summarize([{ clinic: "kourien", offered: ["biyoshin", "ems1", "skeletal"], chosen: "ems1", bonus_chosen: "skeletal", bonus_redeemed_at: "x", created_at: "2026-12-15" }], "xmas2026");
+  assert.equal(s.total.bonusRedeemed, 1);
+  assert.equal(s.total.redeemed, 0);
+  assert.equal(s.gifts.find((g) => g.key === "skeletal").bonusRedeemed, 1);
 });
