@@ -6711,15 +6711,23 @@ function StatsPanel({bookings,payments,stores,todayStr,workMinutesOf}){
                   // 先月だけの方でも、今月来ている方は分かるように（カルテ数は会計の保険の種類で数えるため、今月の会計で保険を選んでいないと入らない）
                   const nk=n=>String(n||"").replace(/[\s　]/g,"");
                   const curVisitors=new Map(((cur.lists&&cur.lists.totalUnique)||[]).map(x=>[nk(x.name),x]));
-                  const what={juKarte:"柔整の会計なし",acuKarte:"鍼灸保険の会計なし",newCount:"新規ではない",revisitCount:"",totalUnique:"",churn:""}[t.key]||"";
+                  const what={juKarte:"柔整保険なし",acuKarte:"鍼灸保険なし",newCount:"新規ではない",revisitCount:"",totalUnique:"",churn:""}[t.key]||"";
                   const row=x=>({name:x.name,sub:x.sub||`${x.visits!=null?`${x.visits}回来院`:""}${x.last?`・最後 ${x.last}`:""}`});
-                  const rowPrev=x=>{ const r=row(x); const c=curVisitors.get(nk(x.name)); return c&&t.key!=="churn"?{...r,name:`${x.name}　🔵 今月も来院あり${what?`（${what}）`:""}`,sub:`${r.sub}　／今月 ${c.visits}回来院・最後 ${c.last}`}:r; };
+                  const rowPrev=x=>{ const r=row(x); const c=curVisitors.get(nk(x.name)); return c?{...r,sub:`先月 ${r.sub}　／今月 ${c.visits}回来院・最後 ${c.last}`}:r; };
+                  // 先月だけの方を2つに分ける：今月も来院あり（この数には入っていない）／今月は来院なし
+                  const splitByVisit=t.key!=="churn"&&t.key!=="totalUnique";
+                  const removedCame=splitByVisit?d.removed.filter(x=>curVisitors.has(nk(x.name))):[];
+                  const removedNot=splitByVisit?d.removed.filter(x=>!curVisitors.has(nk(x.name))):d.removed;
                   setListModal({title:`${t.label}：先月との差 ${curPeople.length-prevPeople.length>0?"+":""}${curPeople.length-prevPeople.length}人`,items:[
                     {header:`今月だけの方（先月はいなかった）${d.added.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#dc2626":"#059669"},
                     ...(d.added.length?d.added.map(row):[{name:"—",sub:"いません"}]),
-                    {header:`先月だけの方（今月は「${t.label}」に入っていない）${d.removed.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#059669":"#dc2626"},
-                    ...(d.removed.length?d.removed.map(rowPrev):[{name:"—",sub:"いません"}]),
-                    ...(["juKarte","acuKarte"].includes(t.key)&&d.removed.some(x=>curVisitors.has(nk(x.name)))?[{header:"🔵 の方は今月も来ていますが、今月の会計で保険（"+(t.key==="juKarte"?"保険診療":"鍼灸")+"）が選ばれていません。保険で施術しているなら、会計画面で保険の種類を選んでください",color:"#2563eb"}]:[]),
+                    {header:`先月だけの方（今月は来院なし）${removedNot.length}名`,color:LOWER_IS_BETTER.has(t.key)?"#059669":"#dc2626"},
+                    ...(removedNot.length?removedNot.map(rowPrev):[{name:"—",sub:"いません"}]),
+                    ...(splitByVisit?[
+                      {header:`今月も来院あり・${what||("「"+t.label+"」ではない")}（${t.label}には数えない）${removedCame.length}名`,color:"#2563eb"},
+                      ...(removedCame.length?removedCame.map(rowPrev):[{name:"—",sub:"いません"}]),
+                      ...(["juKarte","acuKarte"].includes(t.key)&&removedCame.length?[{name:"※",sub:`${t.label}は、今月の会計で${t.key==="juKarte"?"柔整保険（保険診療）":"鍼灸保険"}を受けた方だけです。保険で施術しているなら、会計画面で保険の種類を選んでください`}]:[]),
+                    ]:[]),
                   ]});
                 }:null;
                 const onClick=pl&&pl.length?()=>setListModal({title:`${t.label}（${pl.length}名）`,items:pl.map(x=>({name:x.name,sub:`この期間 ${x.visits}回来院${x.last?`・最後 ${x.last}`:""}${t.key==="newCount"&&x.first?`・初回 ${x.first}`:""}`}))})
@@ -19603,7 +19611,8 @@ function Dashboard({user,onLogout}){
       const saved=localStorage.getItem("ando_admin_last_view");
       // 「新規予約フォーム」は編集中データが保存されていないため、そのまま復元すると壊れた画面になる。
       // その場合はカレンダーへ戻す。
-      return (saved&&saved!=="form")?saved:"calendar";
+      // 一旦メニューから外した画面（経営ダッシュボード・行動管理・TEAM LINK・美容メニュー管理）はカレンダーへ
+      return (saved&&saved!=="form"&&!["dashboard","actions","team_link","beauty_manager"].includes(saved))?saved:"calendar";
     }catch(e){ return "calendar"; }
   });
   const [showMenuOrder,setShowMenuOrder]=React.useState(false);
@@ -20855,7 +20864,9 @@ function Dashboard({user,onLogout}){
     ]},
   ];
   // 並び替え（共有設定 menu_order）を当てたメニュー
-  const SIDEBAR_GROUPS = applyMenuOrder(SIDEBAR_GROUPS_DEFAULT, readMenuOrder());
+  // 一旦メニューから外している項目（2026-12-15。画面と記録は残してあるので、ここから消せば元に戻る）
+  const HIDDEN_MENU_IDS=new Set(["dashboard","actions","team_link","beauty"]);
+  const SIDEBAR_GROUPS = applyMenuOrder(SIDEBAR_GROUPS_DEFAULT, readMenuOrder()).filter(g=>!HIDDEN_MENU_IDS.has(g.id));
   if(loading)return(<div className="loading"><div className="loading-spinner"></div><div style={{fontWeight:700,color:"#1e3a5f",fontSize:14}}>読み込み中...</div></div>);
 
   return(
@@ -20968,7 +20979,7 @@ function Dashboard({user,onLogout}){
             >
               📅 カレンダー
             </button>
-            {[{id:"dashboard",label:"📊 経営ダッシュボード"},{id:"actions",label:"✅ 行動管理（タスク・会議）"},{id:"team_link",label:"📡 TEAM LINK（連絡・申し送り）",badge:teamUnread}].map(p=>(
+            {[{id:"dashboard",label:"📊 経営ダッシュボード"},{id:"actions",label:"✅ 行動管理（タスク・会議）"},{id:"team_link",label:"📡 TEAM LINK（連絡・申し送り）",badge:teamUnread}].filter(p=>!HIDDEN_MENU_IDS.has(p.id)).map(p=>(
               <button key={p.id}
                 className={`sidebar-btn ${view===p.id?"active":""}`}
                 onClick={()=>setView(p.id)}
