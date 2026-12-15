@@ -28,7 +28,16 @@
         {key:"beauty",  name:"美容メニュー 無料",    desc:"美容メニューを無料で体験できます。",                weight:10, icon:"beauty"},
         {key:"skeletal",name:"骨格矯正 1回お試し",   desc:"骨格のゆがみを整える施術を1回お試しできます。",      weight:15, icon:"spine"},
         {key:"stretch", name:"ストレッチ 1回お試し", desc:"からだをしっかり伸ばすストレッチを1回お試しできます。", weight:15, icon:"stretch"},
+        // ↓ 香里園院だけで出す特典（only の院以外の抽選には入らない）
+        {key:"biyoshin", name:"美容鍼・灸 1回無料",      desc:"美容鍼・美容灸を1回無料で受けられます。",          weight:0, icon:"acu",     only:["kourien"]},
+        {key:"ems1",     name:"EMS 1回無料",             desc:"電気の刺激で、筋肉をしっかり動かします。",          weight:0, icon:"ems",     only:["kourien"]},
+        {key:"massage10",name:"延長マッサージ 10分",     desc:"マッサージを10分長くします。",                     weight:1, icon:"clock",   only:["kourien"]},
+        {key:"scapula",  name:"肩甲骨はがし 1回お試し", desc:"かたまった肩甲骨まわりをほぐす施術を1回お試しできます。", weight:1, icon:"scapula", only:["kourien"]},
       ],
+      // 院ごとの出し方。fixed＝必ず出る特典、pickOne＝この中から1つをランダム（同じ確率）
+      clinicOffers:{
+        kourien:{ fixed:["biyoshin","ems1"], pickOne:["skeletal","massage10","scapula"] },
+      },
     },
     // お正月の運だめし：ルーレットの運勢ごとに、決まった3つの特典から1つ選ぶ（運勢と特典の組み合わせは omikuji.html）
     newyear2027:{
@@ -54,6 +63,19 @@
       out.push(pool[i].key); pool.splice(i,1);
     }
     return out;
+  }
+
+  // その院で出す特典を決める。clinicOffers があればその決まりで、無ければ重みつきで n 個
+  function drawOffersFor(campaign,clinicCode,rand){
+    const c=CAMPAIGNS[campaign]; if(!c) return [];
+    const rule=(c.clinicOffers||{})[clinicCode];
+    if(rule){
+      rand=rand||Math.random;
+      const one=rule.pickOne&&rule.pickOne.length?[rule.pickOne[Math.min(rule.pickOne.length-1,Math.floor(rand()*rule.pickOne.length))]]:[];
+      return [...rule.fixed,...one];
+    }
+    const pool=c.gifts.filter(g=>!g.only||g.only.includes(clinicCode));
+    return drawOffers(pool.filter(g=>g.weight>0),c.offerCount,rand);
   }
 
   function makeCode(head,rand){
@@ -103,6 +125,6 @@
     return {total:rate(total),clinics,gifts:giftRows,days};
   }
 
-  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,makeCode,lineMessage,lineSendUrl,summarize,pct};
+  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,summarize,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);
