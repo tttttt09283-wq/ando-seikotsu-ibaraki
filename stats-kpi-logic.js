@@ -105,7 +105,26 @@
     const ck=new Set((curList||[]).map(key)), pk=new Set((prevList||[]).map(key));
     return {added:(curList||[]).filter(x=>!pk.has(key(x))),removed:(prevList||[]).filter(x=>!ck.has(key(x)))};
   }
-  const api={tileKpis,TILES,fmtTile,prevRange,shiftMonth,churnKpis,diffPeople};
+  // 純カルテ数の一覧：期間に保険（柔整・鍼灸）の会計があった実人数（両方の方は1人）。院で絞る
+  // 1人ずつ：柔整か鍼灸か、期間の来院回数、最後の来院日、最後の担当
+  function karteList({bookings,payments,start,end,storeId,firstStoreId}){
+    const bookingById={}; (bookings||[]).forEach(b=>{ bookingById[b.id]=b; });
+    const m={};
+    (payments||[]).forEach(p=>{
+      if(!p||p.is_refund||p.is_training||!p.payment_date||p.payment_date<start||p.payment_date>end) return;
+      const b=bookingById[p.booking_id]||null;
+      if(storeId!=null&&((b&&b.store_id)||firstStoreId||1)!==storeId) return;
+      const name=(b&&b.patient_name)||p.patient_name||""; const k=norm(name); if(!k) return;
+      const d=depts(p);
+      const e=m[k]=m[k]||{key:k,name,phone:(b&&b.phone)||"",ju:false,acu:false,days:new Set(),last:"",staffId:null};
+      if(d.ju) e.ju=true; if(d.acu) e.acu=true;
+      e.days.add(p.payment_date);
+      if(p.payment_date>=e.last){ e.last=p.payment_date; e.staffId=(b&&b.staff_id)||p.staff_id||e.staffId; }
+    });
+    return Object.values(m).filter(e=>e.ju||e.acu).map(e=>({key:e.key,name:e.name,phone:e.phone,ju:e.ju,acu:e.acu,visits:e.days.size,last:e.last,staffId:e.staffId}))
+      .sort((a,b)=>a.last<b.last?1:a.last>b.last?-1:String(a.name).localeCompare(String(b.name),"ja"));
+  }
+  const api={tileKpis,TILES,fmtTile,prevRange,shiftMonth,churnKpis,diffPeople,karteList};
   if(typeof module!=="undefined"&&module.exports) module.exports=api;
   root.StatsKpi=api;
 })(typeof window!=="undefined"?window:globalThis);

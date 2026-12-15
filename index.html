@@ -607,7 +607,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse","sixpad_pitch"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -14620,6 +14620,101 @@ function AcuReimburseCard(){
   );
 }
 
+// ===== SIXPAD 声掛けチェック（純カルテ数の表） =====
+// 純カルテ数＝その月に保険（柔整・鍼灸）の会計があった実人数（両方の方は1人）。計算は stats-kpi-logic.js の karteList
+// 声掛けの記録は共有設定 sixpad_pitch：{患者キー:{status:"声掛け済み"|"検討中"|"購入"|"見送り", date, by, note}}
+// SIXPAD の回数券を持っている方は、回数券の記録から自動で「購入済み」と出す
+const SIXPAD_PITCH_KEY="sixpad_pitch";
+const SIXPAD_STATUS=[
+  {id:"声掛け済み",color:"#2563eb",bg:"#dbeafe"},
+  {id:"検討中",color:"#b45309",bg:"#fef3c7"},
+  {id:"購入",color:"#047857",bg:"#d1fae5"},
+  {id:"見送り",color:"#64748b",bg:"#f1f5f9"},
+];
+function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
+  const K=window.StatsKpi;
+  const ver=useSharedSettingsVersion();
+  const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
+  const [storeId,setStoreId]=React.useState(firstStoreId);
+  const [ym,setYm]=React.useState(todayStr.slice(0,7));
+  const [filter,setFilter]=React.useState("all");
+  const [passes,setPasses]=React.useState([]);
+  const read=()=>{ try{ const v=JSON.parse(localStorage.getItem(SIXPAD_PITCH_KEY)||"null"); return v&&typeof v==="object"?v:{}; }catch(e){ return {}; } };
+  const [marks,setMarks]=React.useState(read);
+  React.useEffect(()=>{ setMarks(read()); },[ver]);
+  React.useEffect(()=>{ sb.select("passes","?pass_type=ilike.*SIXPAD*&select=patient_name,pass_type,purchased_date,is_training").then(r=>setPasses(Array.isArray(r)?r.filter(p=>!p.is_training):[])).catch(()=>{}); },[]);
+  const [y,m]=ym.split("-").map(Number);
+  const start=`${ym}-01`, end=`${ym}-${String(new Date(y,m,0).getDate()).padStart(2,"0")}`;
+  const list=React.useMemo(()=>K?K.karteList({bookings,payments,start,end,storeId,firstStoreId}):[],[bookings,payments,start,end,storeId,firstStoreId]);
+  const nk=n=>String(n||"").replace(/[\s　]/g,"");
+  const owned=React.useMemo(()=>{ const o={}; passes.forEach(p=>{ const k=nk(p.patient_name); if(!o[k]||p.purchased_date>o[k].purchased_date) o[k]=p; }); return o; },[passes]);
+  const staffName=id=>((STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"—");
+  const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  const statusOf=r=>owned[r.key]?"購入":((marks[r.key]||{}).status||"");
+  async function setStatus(r,status){
+    const cur=read();
+    if(!status) delete cur[r.key];
+    else{ let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){} cur[r.key]={...(cur[r.key]||{}),status,date:todayStr,by:(u&&u.name)||"",name:r.name}; }
+    setMarks(cur);
+    const ok=await sharedSettings.saveNow({[SIXPAD_PITCH_KEY]:JSON.stringify(cur)});
+    if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+  }
+  const counts={total:list.length,pitched:0,buy:0,consider:0,no:0,none:0};
+  list.forEach(r=>{ const s=statusOf(r); if(!s) counts.none++; else { counts.pitched++; if(s==="購入") counts.buy++; if(s==="検討中") counts.consider++; if(s==="見送り") counts.no++; } });
+  const shown=list.filter(r=>{ const s=statusOf(r); return filter==="all"||(filter==="none"?!s:s===filter); });
+  const pct=(a,b)=>b?Math.round(a/b*100)+"%":"—";
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
+  const th={padding:"7px 8px",textAlign:"left",background:"#f1f5f9",color:"#475569",fontSize:12,whiteSpace:"nowrap"};
+  const td={padding:"7px 8px",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const chip=(on,st,onClick,label)=><button type="button" onClick={onClick} style={{padding:"4px 9px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(on?st.color:"#e2e8f0"),background:on?st.bg:"white",color:on?st.color:"#64748b"}}>{label||st.id}</button>;
+  if(!K) return <div style={card}>読み込み中…</div>;
+  return(
+    <div style={{maxWidth:1100}}>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f",marginRight:6}}>⚡ SIXPAD 声掛けチェック（純カルテ数）</div>
+        {(stores||[]).length>1&&<select aria-label="院" value={storeId} onChange={e=>setStoreId(Number(e.target.value))} style={inp}>{stores.map(s=><option key={s.id} value={s.id}>{String(s.name).replace(/^あんど整骨院[\s　]*/,"")}</option>)}</select>}
+        <input type="month" aria-label="月" value={ym} onChange={e=>e.target.value&&setYm(e.target.value)} style={inp}/>
+      </div>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap"}}>
+        {[["純カルテ数",`${counts.total}人`,"#1e3a5f",`${md(start)}〜${md(end)} に保険（柔整・鍼灸）の会計があった実人数`],
+          ["声掛け済み",`${counts.pitched}人`,"#2563eb",`声掛け率 ${pct(counts.pitched,counts.total)}`],
+          ["購入",`${counts.buy}人`,"#047857",`購入率 ${pct(counts.buy,counts.total)}（声掛けした方の ${pct(counts.buy,counts.pitched)}）`],
+          ["まだ声掛けしていない",`${counts.none}人`,"#dc2626",`検討中 ${counts.consider}人・見送り ${counts.no}人`]].map(([l,v,c,sub])=>
+          <div key={l} style={{flex:"1 1 170px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
+            <div style={{fontSize:11.5,color:"#64748b",fontWeight:700}}>{l}</div><div style={{fontSize:22,fontWeight:800,color:c}}>{v}</div><div style={{fontSize:11,color:"#94a3b8"}}>{sub}</div></div>)}
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:8}}>
+          {[["all",`すべて ${counts.total}`],["none",`まだ ${counts.none}`],["声掛け済み",`声掛け済み ${counts.pitched-counts.buy-counts.consider-counts.no}`],["検討中",`検討中 ${counts.consider}`],["購入",`購入 ${counts.buy}`],["見送り",`見送り ${counts.no}`]].map(([k,l])=>
+            <button key={k} type="button" onClick={()=>setFilter(k)} style={{padding:"6px 12px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(filter===k?"#1e3a5f":"#e2e8f0"),background:filter===k?"#1e3a5f":"white",color:filter===k?"white":"#475569"}}>{l}</button>)}
+        </div>
+        <table style={{borderCollapse:"collapse",width:"100%",minWidth:820}}>
+          <thead><tr>{["#","患者様","保険","今月の来院","最後の来院","最後の担当","SIXPAD の声掛け","記録"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {shown.length===0&&<tr><td colSpan={8} style={{...td,textAlign:"center",color:"#94a3b8"}}>該当する方はいません</td></tr>}
+            {shown.map((r,i)=>{ const st=statusOf(r), mk=marks[r.key], own=owned[r.key]; return(
+              <tr key={r.key} style={{background:st==="購入"?"#f0fdf4":!st?"white":"#f8fafc"}}>
+                <td style={{...td,color:"#94a3b8"}}>{i+1}</td>
+                <td style={{...td,fontWeight:700}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:r.name}</td>
+                <td style={td}>{r.ju&&<span style={{background:"#dbeafe",color:"#1d4ed8",borderRadius:6,padding:"1px 6px",fontSize:11,fontWeight:800,marginRight:3}}>柔整</span>}{r.acu&&<span style={{background:"#ede9fe",color:"#6d28d9",borderRadius:6,padding:"1px 6px",fontSize:11,fontWeight:800}}>鍼灸</span>}</td>
+                <td style={td}>{r.visits}回</td><td style={td}>{md(r.last)}</td><td style={td}>{staffName(r.staffId)}</td>
+                <td style={td}>{own?<span style={{background:"#047857",color:"white",borderRadius:6,padding:"2px 8px",fontSize:12,fontWeight:800}}>✅ 購入済み（{own.pass_type}・{md(own.purchased_date)}）</span>
+                  :<span style={{display:"inline-flex",gap:4,flexWrap:"wrap"}}>{SIXPAD_STATUS.map(x=><React.Fragment key={x.id}>{chip(st===x.id,x,()=>setStatus(r,st===x.id?null:x.id))}</React.Fragment>)}</span>}</td>
+                <td style={{...td,fontSize:11.5,color:"#64748b"}}>{!own&&mk?`${md(mk.date)}${mk.by?` ${mk.by}`:""}`:""}</td>
+              </tr>); })}
+          </tbody>
+        </table>
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:8,lineHeight:1.7}}>
+          ・純カルテ数＝この月に保険（柔整・鍼灸）の会計があった実人数です（柔整と鍼灸の両方の方は1人）。自費だけの方は入りません。<br/>
+          ・声掛けしたら「声掛け済み」、反応に合わせて「検討中」「購入」「見送り」を押してください（スタッフで共有。もう一度押すと消えます）。<br/>
+          ・SIXPAD の回数券を買った方は、回数券の記録から自動で「購入済み」になります。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ===== フォロー・離反の日数の設定（各種設定 →「フォロー・離反の日数」で変えられる） =====
 // app_settings「follow_rules」：{cancelDays, noVisitMin, noVisitMax, band1, band2, band3}
 const FOLLOW_RULES_DEFAULT={cancelDays:14,noVisitMin:20,noVisitMax:30,band1:20,band2:60,band3:90};
@@ -20823,6 +20918,7 @@ function Dashboard({user,onLogout}){
     ]},
     {id:"marketing",label:"集客・フォロー",color:"#0891b2",items:[
       {id:"churn_track",label:"離反の推移・最終来院チェック",icon:"trending",special:""},
+      {id:"sixpad_pitch",label:"⚡ SIXPAD 声掛けチェック（純カルテ数）",icon:"clipboard-list",special:""},
       {id:"churn_alert",label:"離反防止アラート",icon:"bell",special:""},
       {id:"body_check_stats",label:"カラダ年齢チェックの集計",icon:"trending",special:""},
       {id:"event_stats",label:"イベント集計（クリスマスプレゼントなど）",icon:"trending",special:""},
@@ -21510,6 +21606,7 @@ function Dashboard({user,onLogout}){
 
           {/* 離反防止アラート */}
           {view==="system_requests"&&<SystemRequestPanel user={user} isAdmin={isAdmin} stores={stores}/>}
+          {view==="sixpad_pitch"&&<SixpadPitchPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_track"&&<ChurnTrackPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_alert"&&<ChurnAlertPanel bookings={bookings} todayStr={todayStr}/>}
           {view==="body_check_stats"&&<BodyCheckStatsPanel bookings={bookings} todayStr={todayStr}/>}

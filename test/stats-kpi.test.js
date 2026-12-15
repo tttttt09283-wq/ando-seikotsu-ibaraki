@@ -81,3 +81,25 @@ test("先月との差の人：今月だけ・先月だけ", () => {
   assert.deepEqual([...d.added.map((x) => x.name)], ["佐藤 花子"]);
   assert.deepEqual([...d.removed.map((x) => x.name)], ["鈴木 一郎"]);
 });
+
+test("純カルテ数の一覧：保険の会計があった実人数（柔整・鍼灸、両方は1人）", () => {
+  const bk = [
+    { id: 1, patient_name: "山田 太郎", store_id: 1, staff_id: 2 },
+    { id: 2, patient_name: "山田太郎", store_id: 1, staff_id: 3 },
+    { id: 3, patient_name: "佐藤 花子", store_id: 1 },
+    { id: 4, patient_name: "茨木 次郎", store_id: 2 },
+    { id: 5, patient_name: "自費 三子", store_id: 1 },
+  ];
+  const pay = [
+    { id: 1, booking_id: 1, payment_date: "2026-12-02", insurance_type: "手技療法", insurance_amount: 800 },
+    { id: 2, booking_id: 2, payment_date: "2026-12-09", insurance_type: "手技療法＋鍼灸併用", insurance_amount: 1400 },
+    { id: 3, booking_id: 3, payment_date: "2026-12-05", insurance_type: "鍼灸のみ", insurance_amount: 0 },
+    { id: 4, booking_id: 4, payment_date: "2026-12-05", insurance_type: "手技療法", insurance_amount: 800 },
+    { id: 5, booking_id: 5, payment_date: "2026-12-05", insurance_amount: 0, jifee_amount: 5000, total_amount: 5000 },
+  ];
+  const list = K.karteList({ bookings: bk, payments: pay, start: "2026-12-01", end: "2026-12-31", storeId: 1 });
+  assert.equal(list.length, 2);
+  const y = list.find((x) => x.key === "山田太郎");
+  assert.deepEqual([y.ju, y.acu, y.visits, y.last, y.staffId], [true, true, 2, "2026-12-09", 3]);
+  assert.equal(list.find((x) => x.key === "佐藤花子").acu, true);
+});
