@@ -14627,6 +14627,7 @@ function AcuReimburseCard(){
 const SIXPAD_PITCH_KEY="sixpad_pitch";
 const SIXPAD_STATUS=[
   {id:"声掛け済み",color:"#2563eb",bg:"#dbeafe"},
+  {id:"体験",color:"#7c3aed",bg:"#ede9fe"},
   {id:"検討中",color:"#b45309",bg:"#fef3c7"},
   {id:"購入",color:"#047857",bg:"#d1fae5"},
   {id:"見送り",color:"#64748b",bg:"#f1f5f9"},
@@ -14650,7 +14651,17 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const owned=React.useMemo(()=>{ const o={}; passes.forEach(p=>{ const k=nk(p.patient_name); if(!o[k]||p.purchased_date>o[k].purchased_date) o[k]=p; }); return o; },[passes]);
   const staffName=id=>((STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"—");
   const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
-  const statusOf=r=>owned[r.key]?"購入":((marks[r.key]||{}).status||"");
+  // 会計の自費項目に「SIXPAD 体験」がある方（その月まで）は、記録が無くても自動で「体験」
+  const trialed=React.useMemo(()=>{
+    const bk={}; (bookings||[]).forEach(b=>{ bk[b.id]=b; });
+    const o={};
+    (payments||[]).forEach(p=>{
+      if(!p||p.is_refund||p.is_training||!p.payment_date||p.payment_date>end) return;
+      (Array.isArray(p.jifee_items)?p.jifee_items:[]).forEach(it=>{ if(/SIXPAD.*体験|体験.*SIXPAD/i.test(String(it&&it.label||""))){ const k=nk(((bk[p.booking_id]||{}).patient_name)||p.patient_name); if(k&&(!o[k]||p.payment_date>o[k])) o[k]=p.payment_date; } });
+    });
+    return o;
+  },[payments,bookings,end]);
+  const statusOf=r=>owned[r.key]?"購入":((marks[r.key]||{}).status||(trialed[r.key]?"体験":""));
   async function setStatus(r,status){
     const cur=read();
     if(!status) delete cur[r.key];
@@ -14659,8 +14670,8 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
     const ok=await sharedSettings.saveNow({[SIXPAD_PITCH_KEY]:JSON.stringify(cur)});
     if(!ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
   }
-  const counts={total:list.length,pitched:0,buy:0,consider:0,no:0,none:0};
-  list.forEach(r=>{ const s=statusOf(r); if(!s) counts.none++; else { counts.pitched++; if(s==="購入") counts.buy++; if(s==="検討中") counts.consider++; if(s==="見送り") counts.no++; } });
+  const counts={total:list.length,pitched:0,trial:0,buy:0,consider:0,no:0,none:0};
+  list.forEach(r=>{ const s=statusOf(r); if(!s) counts.none++; else { counts.pitched++; if(s==="体験") counts.trial++; if(s==="購入") counts.buy++; if(s==="検討中") counts.consider++; if(s==="見送り") counts.no++; } });
   const shown=list.filter(r=>{ const s=statusOf(r); return filter==="all"||(filter==="none"?!s:s===filter); });
   const pct=(a,b)=>b?Math.round(a/b*100)+"%":"—";
   const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
@@ -14679,6 +14690,7 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
       <div style={{...card,display:"flex",gap:8,flexWrap:"wrap"}}>
         {[["純カルテ数",`${counts.total}人`,"#1e3a5f",`${md(start)}〜${md(end)} に保険（柔整・鍼灸）の会計があった実人数`],
           ["声掛け済み",`${counts.pitched}人`,"#2563eb",`声掛け率 ${pct(counts.pitched,counts.total)}`],
+          ["体験",`${counts.trial}人`,"#7c3aed",`体験率 ${pct(counts.trial,counts.total)}（いま体験の段階の方）`],
           ["購入",`${counts.buy}人`,"#047857",`購入率 ${pct(counts.buy,counts.total)}（声掛けした方の ${pct(counts.buy,counts.pitched)}）`],
           ["まだ声掛けしていない",`${counts.none}人`,"#dc2626",`検討中 ${counts.consider}人・見送り ${counts.no}人`]].map(([l,v,c,sub])=>
           <div key={l} style={{flex:"1 1 170px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
@@ -14686,7 +14698,7 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
       </div>
       <div style={{...card,overflowX:"auto"}}>
         <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:8}}>
-          {[["all",`すべて ${counts.total}`],["none",`まだ ${counts.none}`],["声掛け済み",`声掛け済み ${counts.pitched-counts.buy-counts.consider-counts.no}`],["検討中",`検討中 ${counts.consider}`],["購入",`購入 ${counts.buy}`],["見送り",`見送り ${counts.no}`]].map(([k,l])=>
+          {[["all",`すべて ${counts.total}`],["none",`まだ ${counts.none}`],["声掛け済み",`声掛け済み ${counts.pitched-counts.trial-counts.buy-counts.consider-counts.no}`],["体験",`体験 ${counts.trial}`],["検討中",`検討中 ${counts.consider}`],["購入",`購入 ${counts.buy}`],["見送り",`見送り ${counts.no}`]].map(([k,l])=>
             <button key={k} type="button" onClick={()=>setFilter(k)} style={{padding:"6px 12px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(filter===k?"#1e3a5f":"#e2e8f0"),background:filter===k?"#1e3a5f":"white",color:filter===k?"white":"#475569"}}>{l}</button>)}
         </div>
         <table style={{borderCollapse:"collapse",width:"100%",minWidth:820}}>
@@ -14701,13 +14713,14 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
                 <td style={td}>{r.visits}回</td><td style={td}>{md(r.last)}</td><td style={td}>{staffName(r.staffId)}</td>
                 <td style={td}>{own?<span style={{background:"#047857",color:"white",borderRadius:6,padding:"2px 8px",fontSize:12,fontWeight:800}}>✅ 購入済み（{own.pass_type}・{md(own.purchased_date)}）</span>
                   :<span style={{display:"inline-flex",gap:4,flexWrap:"wrap"}}>{SIXPAD_STATUS.map(x=><React.Fragment key={x.id}>{chip(st===x.id,x,()=>setStatus(r,st===x.id?null:x.id))}</React.Fragment>)}</span>}</td>
-                <td style={{...td,fontSize:11.5,color:"#64748b"}}>{!own&&mk?`${md(mk.date)}${mk.by?` ${mk.by}`:""}`:""}</td>
+                <td style={{...td,fontSize:11.5,color:"#64748b"}}>{!own&&mk?`${md(mk.date)}${mk.by?` ${mk.by}`:""}`:(!own&&trialed[r.key]?`会計で体験 ${md(trialed[r.key])}`:"")}</td>
               </tr>); })}
           </tbody>
         </table>
         <div style={{fontSize:11.5,color:"#64748b",marginTop:8,lineHeight:1.7}}>
           ・純カルテ数＝この月に保険（柔整・鍼灸）の会計があった実人数です（柔整と鍼灸の両方の方は1人）。自費だけの方は入りません。<br/>
-          ・声掛けしたら「声掛け済み」、反応に合わせて「検討中」「購入」「見送り」を押してください（スタッフで共有。もう一度押すと消えます）。<br/>
+          ・声掛けしたら「声掛け済み」、反応に合わせて「体験」「検討中」「購入」「見送り」を押してください（スタッフで共有。もう一度押すと消えます）。<br/>
+          ・会計で「SIXPAD 体験」を付けた方は、自動で「体験」になります。<br/>
           ・SIXPAD の回数券を買った方は、回数券の記録から自動で「購入済み」になります。
         </div>
       </div>
