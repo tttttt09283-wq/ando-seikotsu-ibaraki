@@ -21,6 +21,8 @@
   const CAMPAIGNS={
     xmas2026:{
       id:"xmas2026", name:"2026 クリスマスプレゼント", label:"クリスマスプレゼント", path:"/christmas", expire:"2027年1月31日", offerCount:3,
+      // SNSでシェアした投稿のリンクから誰かが来たら、残りの候補からもう1つ選べる院（データベースの campaigns.bonus_clinics と同じにする）
+      bonusClinics:["kourien"],
       shareText:"スマホでサンタさんの袋をタッチすると、プレゼントが3つ出てきて好きなのを1つ選べるよ！中身は開けてからのお楽しみ✨",
       gifts:[
         {key:"ext10",   name:"施術時間 10分延長",    desc:"料金そのままで、施術を10分長くします。",            weight:20, icon:"clock"},
@@ -86,9 +88,16 @@
     return (head||"XM")+c.slice(0,2)+"-"+c.slice(2);
   }
 
-  function lineMessage(clinic,gift,code,label){
-    return `あんど整骨院 ${clinic.name}さん、こんにちは。\n${label||"クリスマスプレゼント"}で「${gift.name}」が当たりました！（コード：${code}）\nこの特典を使って予約をお願いします。`;
+  function lineMessage(clinic,gift,code,label,bonusGift){
+    const names=bonusGift?`「${gift.name}」と「${bonusGift.name}」`:`「${gift.name}」`;
+    return `あんど整骨院 ${clinic.name}さん、こんにちは。\n${label||"クリスマスプレゼント"}で${names}が当たりました！（コード：${code}）\nこの特典を使って予約をお願いします。`;
   }
+  // SNSシェアで2つ目が選べる院か
+  function bonusEligible(campaign,clinicCode){ const c=CAMPAIGNS[campaign]; return !!(c&&c.bonusClinics&&c.bonusClinics.includes(clinicCode)); }
+  // 2つ目に選べる特典＝候補に出たうち、1つ目以外
+  function bonusOptions(offered,chosen){ return (offered||[]).filter(k=>k!==chosen); }
+  // Threads の投稿画面を文章入りで開くURL。院の特典つきの投稿なので #PR を付ける（ステマ規制）
+  function threadsPostUrl(text){ return "https://www.threads.net/intent/post?text="+encodeURIComponent(text); }
   // 文章入りでトークを開くURL（ベーシックIDがあるときだけ）。無ければ null
   function lineSendUrl(clinic,message){
     if(!clinic||!clinic.lineBasicId) return null;
@@ -103,9 +112,9 @@
   function summarize(rows,campaign,visits){
     const gifts=((CAMPAIGNS[campaign]||{}).gifts)||[];
     const hasVisits=Array.isArray(visits);
-    const empty=()=>({visited:hasVisits?0:null,opened:0,chosen:0,line:0,booking:0,redeemed:0,shared:0,fromShare:0});
+    const empty=()=>({visited:hasVisits?0:null,opened:0,chosen:0,line:0,booking:0,redeemed:0,shared:0,fromShare:0,bonus:0});
     const byClinic={}; CLINICS.forEach(c=>byClinic[c.code]=empty());
-    const byGift={}; gifts.forEach(g=>byGift[g.key]={offered:0,chosen:0,redeemed:0});
+    const byGift={}; gifts.forEach(g=>byGift[g.key]={offered:0,chosen:0,redeemed:0,bonus:0});
     const byDay={}; const byVia={}; const total=empty();
     const viaRow=v=>byVia[v]||(byVia[v]=empty());
     for(const r of visits||[]){
@@ -125,8 +134,10 @@
       if(r.redeemed_at) add("redeemed");
       if(r.shared_at) add("shared");
       if(r.via==="share") add("fromShare");
-      for(const k of r.offered||[]){ (byGift[k]||(byGift[k]={offered:0,chosen:0,redeemed:0})).offered++; }
-      if(r.chosen){ const g=byGift[r.chosen]||(byGift[r.chosen]={offered:0,chosen:0,redeemed:0}); g.chosen++; if(r.redeemed_at) g.redeemed++; }
+      if(r.bonus_chosen) add("bonus");
+      for(const k of r.offered||[]){ (byGift[k]||(byGift[k]={offered:0,chosen:0,redeemed:0,bonus:0})).offered++; }
+      if(r.chosen){ const g=byGift[r.chosen]||(byGift[r.chosen]={offered:0,chosen:0,redeemed:0,bonus:0}); g.chosen++; if(r.redeemed_at) g.redeemed++; }
+      if(r.bonus_chosen){ (byGift[r.bonus_chosen]||(byGift[r.bonus_chosen]={offered:0,chosen:0,redeemed:0,bonus:0})).bonus++; }
       const d=String(r.created_at||"").slice(0,10); if(d) byDay[d]=(byDay[d]||0)+1;
     }
     const rate=x=>({...x,openRate:pct(x.opened,x.visited),chooseRate:pct(x.chosen,x.opened),lineRate:pct(x.line,x.chosen),redeemRate:pct(x.redeemed,x.chosen)});
@@ -156,11 +167,11 @@
     const gn=k=>k?((gifts.find(g=>g.key===k)||{name:k}).name):"";
     const t=v=>v?String(v).replace("T"," ").slice(0,19):"";
     const q=v=>{ v=v==null?"":String(v); if(/^[=+\-@\t\r]/.test(v)) v="'"+v; return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
-    const head=["参加日時","院","来た経路","紹介元コード","確認コード","候補に出た特典","選んだ特典","選んだ日時","LINEを押した","予約ページへ","友達に教えた","来院で使った"];
+    const head=["参加日時","院","来た経路","紹介元コード","確認コード","候補に出た特典","選んだ特典","選んだ日時","2つ目の特典","LINEを押した","予約ページへ","友達に教えた","来院で使った"];
     const lines=[head.join(",")];
     for(const r of rows||[]){
       lines.push([t(r.created_at),(clinicByCode(r.clinic)||{name:r.clinic}).name,viaLabel(r.via||"direct"),r.ref_code||"",r.code||"",
-        (r.offered||[]).map(gn).join(" / "),gn(r.chosen),t(r.chosen_at),t(r.line_at),t(r.booking_at),t(r.shared_at),t(r.redeemed_at)].map(q).join(","));
+        (r.offered||[]).map(gn).join(" / "),gn(r.chosen),t(r.chosen_at),gn(r.bonus_chosen),t(r.line_at),t(r.booking_at),t(r.shared_at),t(r.redeemed_at)].map(q).join(","));
     }
     return "\ufeff"+lines.join("\r\n")+"\r\n";
   }
@@ -188,6 +199,6 @@
     return /^[a-z0-9_-]{1,20}$/.test(v)?v:null;
   }
 
-  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
+  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);

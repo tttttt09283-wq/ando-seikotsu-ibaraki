@@ -14189,7 +14189,7 @@ function EventStatsPanel(){
   }catch(e){ setCampaigns([]); setErr(e.message); } };
   const loadRows=async()=>{ if(!cid) return; setRows(null); setVisits(null); try{
     const [r,v]=await Promise.all([
-      sb.select("campaign_draws",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,code,clinic,offered,chosen,chosen_at,created_at,line_at,booking_at,redeemed_at,shared_at,via,ref_code&order=id.asc`),
+      sb.select("campaign_draws",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,code,clinic,offered,chosen,chosen_at,created_at,line_at,booking_at,redeemed_at,shared_at,via,ref_code,bonus_chosen&order=id.asc`),
       sb.select("campaign_visits",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,clinic,via,visits,first_at&order=id.asc`)]);
     setVisits(Array.isArray(v)?v:null); // ページを開いた数が読めないときは「—」にして、ほかの集計は出す
     setRows(asList(r));
@@ -14205,7 +14205,7 @@ function EventStatsPanel(){
   const redeem=async undo=>{ const c=code.trim(); if(!c) return; try{
     const r=await sb.query("rpc/redeem_campaign_code","POST",{p_code:c,p_undo:!!undo});
     if(!r||r.ok===undefined) throw new Error((r&&r.message)||"記録できませんでした");
-    const cl=r.clinic?(CL.clinicByCode(r.clinic)||{name:r.clinic}).name:""; const g=r.chosen?(CL.giftOf(r.campaign,r.chosen)||{name:r.chosen}).name:"";
+    const cl=r.clinic?(CL.clinicByCode(r.clinic)||{name:r.clinic}).name:""; const g=r.chosen?(CL.giftOf(r.campaign,r.chosen)||{name:r.chosen}).name:""+(r&&r.bonus?" ＋ "+((CL.giftOf(r.campaign,r.bonus)||{name:r.bonus}).name):"");
     if(r.ok){ setMsg({ok:true,text:undo?`取り消しました（${cl}・${g}）`:`✅ 使用済みにしました：${cl}・${g}`}); if(!undo) setCode(""); loadRows(); }
     else setMsg({ok:false,already:r.reason==="already",text:r.reason==="not_found"?"このコードは見つかりません。打ち間違いがないか確かめてください。":r.reason==="already"?`すでに使用済みです（${cl}・${g}・${fmtD(r.redeemed_at)}）`:"特典がまだ選ばれていないコードです。"});
   }catch(e){ setMsg({ok:false,text:e.message}); } };
@@ -14255,7 +14255,7 @@ function EventStatsPanel(){
       {sum&&<>
         <div style={card}>
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            {big("ページを開いた",T.visited==null?"—":T.visited,"開いた人の "+fmtPct(T.openRate)+" が参加")}{big("参加した",T.opened)}{big("特典を決めた",T.chosen,"参加した人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}{big("友達に教えた",T.shared)}{big("友達から来た",T.fromShare)}
+            {big("ページを開いた",T.visited==null?"—":T.visited,"開いた人の "+fmtPct(T.openRate)+" が参加")}{big("参加した",T.opened)}{big("特典を決めた",T.chosen,"参加した人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}{big("友達に教えた",T.shared)}{big("友達から来た",T.fromShare)}{T.bonus>0&&big("SNSで2つ目",T.bonus,"シェアで2つ目を選んだ人")}
           </div>
           <div style={{fontSize:11,color:"#94a3b8",marginTop:6}}>「参加した」＝袋をあけた（ルーレットを回した）人。同じスマホは1人として数えます。分母が0のときは「—」と表示します。</div>
           <button type="button" onClick={downloadCsv} style={{...btn("#1e3a5f"),marginTop:10}}>⬇ CSVダウンロード（1人1行）</button>
@@ -14295,7 +14295,7 @@ function EventStatsPanel(){
           {sum.gifts.map(g=><div key={g.key} style={{marginBottom:10}}>
             <div style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:13.5,fontWeight:700,color:"#1e293b"}}><span>{g.name}</span><span>{fmtPct(g.pickRate)}</span></div>
             <div style={{height:8,background:"#f1f5f9",borderRadius:99,marginTop:4,overflow:"hidden"}}><div style={{height:"100%",width:Math.round((g.pickRate||0)*100)+"%",background:"#d62f35",borderRadius:99}}/></div>
-            <div style={{fontSize:11.5,color:"#64748b",marginTop:2}}>候補に出た {g.offered}回・選ばれた {g.chosen}回・来院で使った {g.redeemed}回</div>
+            <div style={{fontSize:11.5,color:"#64748b",marginTop:2}}>候補に出た {g.offered}回・選ばれた {g.chosen}回・来院で使った {g.redeemed}回{g.bonus?`・2つ目で選ばれた ${g.bonus}回`:""}</div>
           </div>)}
         </div>
 

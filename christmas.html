@@ -95,6 +95,15 @@
   .opt[aria-pressed="true"] .rd{border-color:var(--red);background:radial-gradient(var(--red) 45%,#fff 50%)}
   .decide{margin-top:14px;background:var(--red);box-shadow:0 4px 0 #9c1f24}
   .decide[disabled]{opacity:.55}
+  /* SNSでシェアして2つ目（香里園院） */
+  .gift .bonus{margin-top:10px;background:#fff0f0;border:2px dashed var(--red);border-radius:12px;padding:8px 10px;font-weight:800;color:var(--red);font-size:15px}
+  .gift .bonus small{display:block;font-weight:500;color:var(--sub);font-size:12.5px}
+  .btn.threads{background:#101010;box-shadow:0 4px 0 #000;margin-top:12px}
+  .btn.insta{background:linear-gradient(45deg,#f9a03f,#e1306c 55%,#833ab4);box-shadow:0 4px 0 #8a2a6b;margin-top:12px}
+  .bsteps{margin:10px 0 0;padding:10px 12px 10px 30px;background:#fff6dc;border-radius:12px;font-size:13.5px;line-height:1.7}
+  .bsteps a{color:#c13584;font-weight:800}
+  .bnote{font-size:12px;color:var(--sub);margin:10px 0 0}
+  .bstat{margin:12px 0 0;padding:8px 10px;border-radius:10px;background:#f3f6fb;font-size:13px;text-align:center;font-weight:700;color:#334}
   .modal{position:fixed;inset:0;background:rgba(10,15,30,.6);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
   .modal .box{background:#fff;color:var(--ink);border-radius:16px;padding:20px 18px;max-width:360px;width:100%;text-align:center}
   .modal .box b{display:block;font-size:20px;color:var(--red);margin-bottom:6px}
@@ -180,6 +189,7 @@
       <div class="ic" id="gIcon"></div>
       <h2 id="gName"></h2>
       <p class="desc" id="gDesc"></p>
+      <div class="bonus hidden" id="gBonus"></div>
       <div class="code" id="gCode"></div>
       <dl>
         <dt>引いた日</dt><dd id="gDate"></dd>
@@ -189,6 +199,9 @@
       </dl>
       <div class="show">受付でこの画面をお見せください</div>
     </div>
+
+    <!-- SNSでシェアすると2つ目が選べる（香里園院だけ） -->
+    <div class="offers hidden" id="bonusBox"></div>
 
     <div class="cta">
       <h3>特典を使ってご予約ください</h3>
@@ -332,11 +345,14 @@ function showResult(st){
   $('gIcon').innerHTML = ICONS[g.icon];
   $('gName').textContent = g.name;
   $('gDesc').textContent = g.desc;
+  const bg = st.bonus ? L.giftOf(CAMPAIGN.id, st.bonus) : null;
+  if (bg){ $('gBonus').innerHTML = `＋ 2つ目の特典：${bg.name}<small>${bg.desc}</small>`; $('gBonus').classList.remove('hidden'); }
+  else $('gBonus').classList.add('hidden');
   $('gCode').textContent = st.code;
   $('gDate').textContent = st.date;
   $('gExpire').textContent = CAMPAIGN.expire + ' まで';
   $('gClinic').textContent = 'あんど整骨院 ' + CL.name;
-  const msg = L.lineMessage(CL, g, st.code);
+  const msg = L.lineMessage(CL, g, st.code, undefined, bg);
   $('msgPreview').textContent = msg;
   const direct = L.lineSendUrl(CL, msg);
   const steps = direct
@@ -362,6 +378,7 @@ function showResult(st){
   if (CL.bookingUrl){ $('bookBtn').href = CL.bookingUrl; $('bookBtn').classList.remove('hidden'); $('bookBtn').onclick = () => action(st, 'booking'); }
   else $('bookBtn').classList.add('hidden');
   $('shareBtn').onclick = () => share(st);
+  startBonus(st);
   $('lead').textContent = 'サンタさんからプレゼントが届きました！';
   $('stage').classList.add('sack-open');
   $('result').classList.remove('hidden');
@@ -378,6 +395,88 @@ function share(st){
     const a = document.createElement('a'); a.href = L.lineShareUrl(text + '\n' + url); a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
     $('shareNote').textContent = 'LINEで送り先を選んでください。';
   }
+}
+
+/* ---- SNSでシェアすると、特典がもう1つ選べる（香里園院だけ。データベースで確かめる） ---- */
+let bonusTimer = null, bonusShown = null;
+function linkFor(st, via){ return location.origin + '/christmas/' + CL.code + '?via=' + via + '&ref=' + encodeURIComponent(st.code); }
+function openLink(href){ const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
+function startBonus(st){
+  clearInterval(bonusTimer); bonusTimer = null; bonusShown = null;
+  if (!L.bonusEligible(CAMPAIGN.id, CL.code) || st.bonus){ $('bonusBox').classList.add('hidden'); return; }
+  renderBonus(st, false);
+  checkBonus(st);
+  bonusTimer = setInterval(() => { if (document.visibilityState === 'visible') checkBonus(st); }, 15000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && window.__bonusSt) checkBonus(window.__bonusSt); });
+function checkBonus(st){
+  window.__bonusSt = st;
+  if (st.bonus) return;
+  rpc('campaign_bonus_status', { code: st.code, visitor_id: st.visitor }).then(r => {
+    if (!r || !r.ok || !r.eligible) return;
+    if (r.bonus){ st.bonus = r.bonus; save(st); clearInterval(bonusTimer); showResult(st); return; }
+    if (r.unlocked){ clearInterval(bonusTimer); renderBonus(st, true); }
+    else if ($('bxStat')) $('bxStat').textContent = 'まだリンクから来た人はいません。来たら、この画面で選べるようになります。';
+  });
+}
+function renderBonus(st, unlocked){
+  if (bonusShown === unlocked) return; bonusShown = unlocked;
+  const box = $('bonusBox'); box.classList.remove('hidden');
+  if (!unlocked){
+    box.innerHTML = `<span class="ribbon" style="display:table;margin:0 auto">もう1つもらえる！</span>
+      <h2>SNSでシェアすると<br>特典がもう1つ選べます</h2>
+      <p>シェアした投稿のリンクから、だれか1人がこのページを開くと、残りの2つから もう1つ選べるようになります。</p>
+      <button class="btn threads" id="bxThreads" type="button">Threadsに投稿する</button>
+      <button class="btn insta" id="bxInsta" type="button">インスタのストーリー用にリンクをコピー</button>
+      <ol class="bsteps hidden" id="bxSteps"><li>リンクをコピーしました</li><li>インスタでストーリーを作り、スタンプの「リンク」を選ぶ</li><li>コピーしたリンクを貼りつけて投稿する</li></ol>
+      <p class="bnote">※院からの特典つきの投稿になるため、投稿には「#PR」を入れてください。<br>※下の「お友達に教える」からLINEで送っても大丈夫です。</p>
+      <p class="bstat" id="bxStat">確認しています…</p>`;
+    $('bxThreads').onclick = () => {
+      action(st, 'share');
+      openLink(L.threadsPostUrl(L.shareMessage(CL, CAMPAIGN.id) + '\n' + linkFor(st, 'threads') + '\n#PR #あんど整骨院 #' + CL.name.replace(/院$/, '')));
+    };
+    $('bxInsta').onclick = () => {
+      action(st, 'share');
+      const url = linkFor(st, 'instagram');
+      const done = ok => {
+        $('bxSteps').classList.remove('hidden');
+        $('bxSteps').firstElementChild.innerHTML = ok ? 'リンクをコピーしました（<a href="instagram://story-camera">インスタを開く</a>）' : `このリンクをコピーしてください：<br><span style="user-select:all;word-break:break-all">${url}</span>`;
+      };
+      try { navigator.clipboard.writeText(url).then(() => done(true), () => done(false)); } catch { done(false); }
+    };
+    return;
+  }
+  const opts = L.bonusOptions(st.offered, st.chosen);
+  box.innerHTML = `<span class="ribbon" style="display:table;margin:0 auto">シェアありがとうございます！</span>
+    <h2>来てくれた人がいました！</h2>
+    <p>残りの2つから、もう1つ選んでください。決めたあとは変えられません。</p>
+    <div id="bxOpts">${opts.map(k => { const g = L.giftOf(CAMPAIGN.id, k);
+      return `<button class="opt" data-k="${k}" aria-pressed="false"><span class="oi">${ICONS[g.icon]}</span><span class="ot"><b>${g.name}</b><span>${g.desc}</span></span><span class="rd"></span></button>`; }).join('')}</div>
+    <button class="btn decide" id="bxDecide" disabled>もう1つの特典をえらんでください</button>
+    <p class="bstat hidden" id="bxErr"></p>`;
+  let pick = null;
+  box.querySelectorAll('.opt').forEach(el => el.onclick = () => {
+    pick = el.dataset.k; box.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === el)));
+    $('bxDecide').disabled = false; $('bxDecide').textContent = 'この特典に決める';
+  });
+  $('bxDecide').onclick = () => {
+    if (!pick) return;
+    $('mdName').textContent = L.giftOf(CAMPAIGN.id, pick).name; $('modal').classList.remove('hidden');
+    $('mdNo').onclick = () => $('modal').classList.add('hidden');
+    $('mdYes').onclick = () => {
+      $('modal').classList.add('hidden'); $('bxDecide').disabled = true; $('bxDecide').textContent = '記録しています…';
+      rpc('choose_campaign_bonus', { code: st.code, visitor_id: st.visitor, gift: pick }).then(ok => {
+        if (ok === true){
+          st.bonus = pick; save(st);
+          const r = box.getBoundingClientRect(); sparkle(innerWidth / 2, Math.max(120, r.top + 80));
+          showResult(st); setTimeout(() => $('result').scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+        } else {
+          $('bxDecide').disabled = false; $('bxDecide').textContent = 'この特典に決める';
+          $('bxErr').textContent = 'うまく記録できませんでした。電波の良いところで、もう一度押してください。'; $('bxErr').classList.remove('hidden');
+        }
+      });
+    };
+  };
 }
 
 /* ---- 袋をあける ---- */

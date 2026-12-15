@@ -77,7 +77,7 @@ test("集計：院ごと・特典ごと・日ごと、分母ゼロは null", () 
     { clinic: "ibaraki", offered: ["ems", "stretch", "skeletal"], chosen: "stretch", line_at: "x", booking_at: "x", created_at: "2026-12-15T02:00:00Z" },
   ];
   const s = L.summarize(rows, "xmas2026");
-  assert.deepEqual({ ...s.total }, { visited: null, opened: 3, chosen: 2, line: 2, booking: 1, redeemed: 1, shared: 0, fromShare: 0, openRate: null, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
+  assert.deepEqual({ ...s.total }, { visited: null, opened: 3, chosen: 2, line: 2, booking: 1, redeemed: 1, shared: 0, fromShare: 0, bonus: 0, openRate: null, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
   const hr = s.clinics.find((c) => c.code === "hirakata");
   assert.equal(hr.opened, 2); assert.equal(hr.chosen, 1); assert.equal(hr.redeemRate, 1);
   const tsuda = s.clinics.find((c) => c.code === "tsuda");
@@ -191,7 +191,23 @@ test("CSV：見出し＋1人1行、Excel用BOM、カンマ・式になる文字�
   assert.ok(csv.startsWith("﻿参加日時,院,来た経路,紹介元コード,確認コード,"));
   const lines = csv.slice(1).trim().split("\r\n");
   assert.equal(lines.length, 3);
-  assert.equal(lines[1], "2026-12-15 01:00:00,香里園院,Threads,,KRAA-AAAA,美容鍼 or 美容灸 1回無料 / EMS 1回無料,EMS 1回無料,,2026-12-15 01:02:00,,,");
+  assert.equal(lines[1], "2026-12-15 01:00:00,香里園院,Threads,,KRAA-AAAA,美容鍼 or 美容灸 1回無料 / EMS 1回無料,EMS 1回無料,,,2026-12-15 01:02:00,,,");
   assert.match(lines[2], /,'=1\+1,/);
   assert.match(lines[2], /お友達からの共有,KRAA-AAAA,/);
+});
+
+test("SNSシェアで2つ目：香里園院のクリスマスだけ。2つ目は1つ目以外の候補から。LINE文に2つとも入る", () => {
+  assert.equal(L.bonusEligible("xmas2026", "kourien"), true);
+  for (const c of L.CLINICS) if (c.code !== "kourien") assert.equal(L.bonusEligible("xmas2026", c.code), false, c.code);
+  assert.equal(L.bonusEligible("newyear2027", "kourien"), false);
+  assert.equal(JSON.stringify(L.bonusOptions(["biyoshin", "ems1", "skeletal"], "ems1")), JSON.stringify(["biyoshin", "skeletal"]));
+  const kr = L.clinicByCode("kourien");
+  const m = L.lineMessage(kr, { name: "EMS 1回無料" }, "KRAA-AAAA", undefined, { name: "骨格矯正 1回お試し" });
+  assert.match(m, /「EMS 1回無料」と「骨格矯正 1回お試し」が当たりました/);
+  assert.match(L.lineMessage(kr, { name: "EMS 1回無料" }, "KRAA-AAAA"), /で「EMS 1回無料」が当たりました/);
+  assert.equal(L.threadsPostUrl("a #PR"), "https://www.threads.net/intent/post?text=a%20%23PR");
+  const s = L.summarize([{ clinic: "kourien", offered: ["biyoshin", "ems1", "skeletal"], chosen: "ems1", bonus_chosen: "skeletal", created_at: "2026-12-15" }], "xmas2026");
+  assert.equal(s.total.bonus, 1);
+  assert.equal(s.gifts.find((g) => g.key === "skeletal").bonus, 1);
+  assert.equal(s.gifts.find((g) => g.key === "skeletal").chosen, 0); // 「選ばれた割合」は1つ目だけで数える
 });
