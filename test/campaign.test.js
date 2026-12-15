@@ -57,26 +57,43 @@ test("LINE：ベーシックIDがあるときだけ文章入りのURL、無い�
   assert.equal(decodeURIComponent(u.split("/?")[1]), msg);
 });
 
-test("集計：院ごと・特典ごと・日ごと、分母ゼロは null", () => {
+test("実施する院：クリスマス・お正月とも香里園院のみ", () => {
+  for (const id of ["xmas2026", "newyear2027"]) {
+    assert.deepEqual([...L.campaignClinics(id).map((c) => c.code)], ["kourien"]);
+    // 院の指定なし・ほかの院のURLでも香里園院になる
+    assert.equal(L.clinicForPage(id, "").code, "kourien");
+    assert.equal(L.clinicForPage(id, "hirakata").code, "kourien");
+    assert.equal(L.clinicForPage(id, "kourien").code, "kourien");
+  }
+  // clinics を持たない企画は全院（院を選ぶ画面）
+  assert.equal(L.campaignClinics("nope").length, 7);
+});
+
+test("集計：実施院（香里園院）だけを数える、特典ごと・日ごと、分母ゼロは null", () => {
   const rows = [
-    { clinic: "hirakata", offered: ["ems", "off10", "ext10"], chosen: "ems", line_at: "x", redeemed_at: "x", created_at: "2026-12-14T01:00:00Z" },
-    { clinic: "hirakata", offered: ["ems", "beauty", "ext10"], chosen: null, created_at: "2026-12-14T02:00:00Z" },
-    { clinic: "ibaraki", offered: ["ems", "stretch", "skeletal"], chosen: "stretch", line_at: "x", booking_at: "x", created_at: "2026-12-15T02:00:00Z" },
+    { clinic: "kourien", offered: ["ems", "off10", "ext10"], chosen: "ems", line_at: "x", redeemed_at: "x", created_at: "2026-12-14T01:00:00Z" },
+    { clinic: "kourien", offered: ["ems", "beauty", "ext10"], chosen: null, created_at: "2026-12-14T02:00:00Z" },
+    { clinic: "kourien", offered: ["ems", "stretch", "skeletal"], chosen: "stretch", line_at: "x", booking_at: "x", created_at: "2026-12-15T02:00:00Z" },
+    // ほかの院の記録（試しに開いたもの）は数えない
+    { clinic: "hirakata", offered: ["ems", "off10", "ext10"], chosen: "ems", line_at: "x", created_at: "2026-12-14T01:00:00Z" },
   ];
   const s = L.summarize(rows, "xmas2026");
   assert.deepEqual({ ...s.total }, { opened: 3, chosen: 2, line: 2, booking: 1, redeemed: 1, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
-  const hr = s.clinics.find((c) => c.code === "hirakata");
-  assert.equal(hr.opened, 2); assert.equal(hr.chosen, 1); assert.equal(hr.redeemRate, 1);
-  const tsuda = s.clinics.find((c) => c.code === "tsuda");
-  assert.equal(tsuda.opened, 0); assert.equal(tsuda.redeemRate, null); // 参加ゼロは「—」
-  assert.equal(s.clinics.length, 7);
+  assert.deepEqual([...s.clinics.map((c) => c.code)], ["kourien"]);
   const ems = s.gifts.find((g) => g.key === "ems");
   assert.equal(ems.offered, 3); assert.equal(ems.chosen, 1); assert.equal(ems.pickRate, 1 / 3);
   assert.equal(s.gifts.find((g) => g.key === "stretch").pickRate, 1);
   assert.equal(s.gifts[0].key, "stretch"); // 選ばれた割合の高い順
+  assert.equal(s.gifts.find((g) => g.key === "beauty").pickRate, 0);
+  assert.equal(s.gifts.find((g) => g.key === "pct"), undefined);
+  assert.equal(s.gifts.find((g) => g.key === "skeletal").chosen, 0);
   assert.deepEqual(JSON.parse(JSON.stringify(s.days.map((d) => [d.date, d.count]))), [["2026-12-14", 2], ["2026-12-15", 1]]);
-  // 院ごとの合計＝全体
   for (const k of ["opened", "chosen", "line", "booking", "redeemed"]) assert.equal(s.clinics.reduce((a, c) => a + c[k], 0), s.total[k]);
+});
+
+test("集計：院が1つも記録が無くても0件の行が出る", () => {
+  const s = L.summarize([], "newyear2027");
+  assert.equal(s.clinics.length, 1); assert.equal(s.clinics[0].opened, 0); assert.equal(s.clinics[0].redeemRate, null);
 });
 
 test("集計：記録が無くても壊れない", () => {

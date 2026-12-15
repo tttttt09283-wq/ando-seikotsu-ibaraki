@@ -240,7 +240,7 @@ const ICONS = {
 /* ---- どの院か（URLの /christmas/院コード、または ?clinic=） ---- */
 let CL = null;
 { const m = location.pathname.match(/\/christmas\/([a-z0-9_-]+)/i), q = new URLSearchParams(location.search).get('clinic');
-  CL = L.clinicByCode(((m && m[1]) || q || '').toLowerCase()); }
+  CL = L.clinicForPage(CAMPAIGN.id, ((m && m[1]) || q || '').toLowerCase()); }
 
 /* ---- 雪 ---- */
 const cv = $('snow'), ctx = cv.getContext('2d'); let flakes = [];
@@ -381,9 +381,9 @@ if (CL) start();
 else {
   $('clinicName').textContent = 'あんど整骨院';
   $('lead').textContent = '';
-  $('clinicList').innerHTML = L.CLINICS.map(c => `<button data-k="${c.code}">${c.name}</button>`).join('');
+  $('clinicList').innerHTML = L.campaignClinics(CAMPAIGN.id).map(c => `<button data-k="${c.code}">${c.name}</button>`).join('');
   $('clinicList').querySelectorAll('button').forEach(b => b.onclick = () => {
-    CL = L.clinicByCode(b.dataset.k);
+    CL = L.clinicForPage(CAMPAIGN.id, b.dataset.k);
     try { history.replaceState(null, '', '/christmas/' + CL.code); } catch {}
     start(); scrollTo(0, 0);
   });
