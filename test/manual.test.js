@@ -178,3 +178,25 @@ test("画面に送るデータ：一般スタッフ（G2）には G4 以上の�
   assert.equal(boss.grades.length, 6);
   assert.equal(boss.manual.length, attachEval(DEFAULT_MANUAL, withAddedDefaults(DEFAULT_ITEMS)).length);
 });
+
+test("各クラスの定性を1つずつ追加：台帳に保存済みのマニュアルにも入り、評価項目にはつながず、読んだ人には更新ありと出る", async () => {
+  const { DEFAULT_MANUAL, parseManual, manualRows, withAddedManual, readStatus } = await import("../lib/manual.js");
+  const ids = { G1: "g1_aftercare", G2: "g2_plan_explain", G3: "g3_model", G4: "g4_quality", G5: "g5_visit", G6: "g6_standard_review" };
+  const old = DEFAULT_MANUAL.filter((m) => !Object.values(ids).includes(m.id));
+  const out = withAddedManual(parseManual(manualRows(old)));
+  for (const [g, id] of Object.entries(ids)) {
+    const m = out.find((x) => x.id === id);
+    assert.ok(m, id);
+    assert.equal(m.grade, g);
+    assert.equal(m.measure, "定性");
+    assert.equal(m.evalId, "");
+    assert.equal(readStatus(new Map([[`k|${g}`, { at: "2026-12-14 10:00" }]]), out, "k", g).state, "更新あり");
+  }
+  // G4 院長の「施術者・定性」が空でなくなる
+  assert.ok(out.some((m) => m.grade === "G4" && m.area === "施術者" && m.measure === "定性"));
+  // G1 は社内実技チェックのすぐ後ろ
+  const g1 = out.filter((m) => m.grade === "G1" && m.area === "施術者" && m.measure === "定性").map((m) => m.id);
+  assert.deepEqual(g1, ["g1_skill_check", "g1_aftercare"]);
+  // 2回かけても増えない
+  assert.equal(withAddedManual(out).length, out.length);
+});
