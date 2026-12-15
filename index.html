@@ -14187,7 +14187,7 @@ function EventStatsPanel(){
     const all=asList(await sb.select("campaign_draws","?select=id,campaign_id")); const n={}; all.forEach(r=>n[r.campaign_id]=(n[r.campaign_id]||0)+1); setCounts(n);
   }catch(e){ setCampaigns([]); setErr(e.message); } };
   const loadRows=async()=>{ if(!cid) return; setRows(null); try{
-    setRows(asList(await sb.select("campaign_draws",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,clinic,offered,chosen,created_at,line_at,booking_at,redeemed_at&order=id.asc`)));
+    setRows(asList(await sb.select("campaign_draws",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,clinic,offered,chosen,created_at,line_at,booking_at,redeemed_at,shared_at,via&order=id.asc`)));
   }catch(e){ setRows([]); setErr(e.message); } };
   React.useEffect(()=>{ loadCampaigns(); },[]);
   React.useEffect(()=>{ loadRows(); },[cid]);
@@ -14247,7 +14247,7 @@ function EventStatsPanel(){
       {sum&&<>
         <div style={card}>
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            {big("袋をあけた",T.opened)}{big("特典を決めた",T.chosen,"あけた人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}
+            {big("袋をあけた",T.opened)}{big("特典を決めた",T.chosen,"あけた人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}{big("友達に教えた",T.shared)}{big("友達から来た",T.fromShare)}
           </div>
           <div style={{fontSize:11,color:"#94a3b8",marginTop:6}}>分母が0のときは「—」と表示します。</div>
         </div>
@@ -14255,10 +14255,16 @@ function EventStatsPanel(){
         <div style={card}>
           <div style={h}>🏥 院ごと</div>
           <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
-            <thead><tr><th style={{...th,textAlign:"left"}}>院</th><th style={th}>あけた</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>予約ページ</th><th style={th}>来院で使った</th><th style={th}>使用率</th></tr></thead>
-            <tbody>{sum.clinics.map(c=><tr key={c.code}><td style={{...td,textAlign:"left",fontWeight:700}}>{c.name}</td><td style={td}>{c.opened}</td><td style={td}>{c.chosen}</td><td style={td}>{c.line}</td><td style={td}>{c.booking}</td><td style={td}>{c.redeemed}</td><td style={td}>{fmtPct(c.redeemRate)}</td></tr>)}
-              <tr><td style={{...td,textAlign:"left",fontWeight:900}}>合計</td><td style={{...td,fontWeight:900}}>{T.opened}</td><td style={{...td,fontWeight:900}}>{T.chosen}</td><td style={{...td,fontWeight:900}}>{T.line}</td><td style={{...td,fontWeight:900}}>{T.booking}</td><td style={{...td,fontWeight:900}}>{T.redeemed}</td><td style={{...td,fontWeight:900}}>{fmtPct(T.redeemRate)}</td></tr></tbody>
+            <thead><tr><th style={{...th,textAlign:"left"}}>院</th><th style={th}>あけた</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>予約ページ</th><th style={th}>来院で使った</th><th style={th}>使用率</th><th style={th}>友達に教えた</th><th style={th}>友達から</th></tr></thead>
+            <tbody>{sum.clinics.map(c=><tr key={c.code}><td style={{...td,textAlign:"left",fontWeight:700}}>{c.name}</td><td style={td}>{c.opened}</td><td style={td}>{c.chosen}</td><td style={td}>{c.line}</td><td style={td}>{c.booking}</td><td style={td}>{c.redeemed}</td><td style={td}>{fmtPct(c.redeemRate)}</td><td style={td}>{c.shared}</td><td style={td}>{c.fromShare}</td></tr>)}
+              <tr><td style={{...td,textAlign:"left",fontWeight:900}}>合計</td><td style={{...td,fontWeight:900}}>{T.opened}</td><td style={{...td,fontWeight:900}}>{T.chosen}</td><td style={{...td,fontWeight:900}}>{T.line}</td><td style={{...td,fontWeight:900}}>{T.booking}</td><td style={{...td,fontWeight:900}}>{T.redeemed}</td><td style={{...td,fontWeight:900}}>{fmtPct(T.redeemRate)}</td><td style={{...td,fontWeight:900}}>{T.shared}</td><td style={{...td,fontWeight:900}}>{T.fromShare}</td></tr></tbody>
           </table></div>
+        </div>
+
+        <div style={card}>
+          <div style={h}>📣 どこから来たか・お友達への共有</div>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>袋をあけた人が、どのURLから来たか。お友達に教えた人 {T.shared}人／お友達から来た人 {T.fromShare}人。</div>
+          {sum.vias.length?sum.vias.map(v=><div key={v.via} style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"4px 0",borderBottom:"1px solid #f1f5f9"}}><span>{CL.viaLabel(v.via)}</span><b>{v.count}人</b></div>):<div style={{color:"#94a3b8",fontSize:13}}>まだ参加がありません</div>}
         </div>
 
         <div style={card}>

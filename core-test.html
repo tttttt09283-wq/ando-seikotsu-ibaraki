@@ -644,7 +644,7 @@ function CampaignPanel({toast}){
     const all=await apiAll("campaign_draws?select=id,campaign_id"); const n={}; all.forEach(r=>n[r.campaign_id]=(n[r.campaign_id]||0)+1); setCounts(n);
   }catch(e){ setCampaigns([]); toast("❌ "+e.message); } },[toast]);
   const loadRows=useCallback(async()=>{ if(!cid) return; setRows(null); try{
-    setRows(await apiAll(`campaign_draws?campaign_id=eq.${enc(cid)}&select=id,clinic,offered,chosen,created_at,line_at,booking_at,redeemed_at`));
+    setRows(await apiAll(`campaign_draws?campaign_id=eq.${enc(cid)}&select=id,clinic,offered,chosen,created_at,line_at,booking_at,redeemed_at,shared_at,via`));
   }catch(e){ setRows([]); toast("❌ "+e.message); } },[cid,toast]);
   useEffect(()=>{ loadCampaigns(); },[loadCampaigns]);
   useEffect(()=>{ loadRows(); },[loadRows]);
@@ -680,14 +680,19 @@ function CampaignPanel({toast}){
     {cur&&!sum&&<p className="muted" style={{padding:20,textAlign:"center"}}>読み込み中...</p>}
     {sum&&<>
       <div className="grid3" style={{gridTemplateColumns:"repeat(auto-fit,minmax(110px,1fr))",marginBottom:12}}>
-        {[["袋をあけた",T.opened,""],["特典を決めた",T.chosen,fmtPct(T.chooseRate)],["LINEを押した",T.line,fmtPct(T.lineRate)],["予約ページへ",T.booking,""],["来院で使った",T.redeemed,fmtPct(T.redeemRate)]].map(([l,v,r])=>
+        {[["袋をあけた",T.opened,""],["特典を決めた",T.chosen,fmtPct(T.chooseRate)],["LINEを押した",T.line,fmtPct(T.lineRate)],["予約ページへ",T.booking,""],["来院で使った",T.redeemed,fmtPct(T.redeemRate)],["友達に教えた",T.shared,""],["友達から来た",T.fromShare,""]].map(([l,v,r])=>
           <div key={l} className="stat"><b>{v}</b><span>{l}{r&&<><br/>{r}</>}</span></div>)}
       </div>
       <p className="muted" style={{marginBottom:12}}>％は「決めた÷あけた」「LINE÷決めた」「来院で使った÷決めた」。分母が0のときは「—」。</p>
 
       <div className="card"><div className="card-h">🏥 院ごと</div><div className="card-b" style={{overflowX:"auto"}}>
-        <table className="m"><thead><tr><th>院</th><th>あけた</th><th>決めた</th><th>LINE</th><th>予約ページ</th><th>来院で使った</th><th>使用率</th></tr></thead>
-        <tbody>{sum.clinics.map(c=><tr key={c.code} style={CLINIC===c.code?{background:"#eff6ff",fontWeight:800}:null}><td>{c.name}</td><td>{c.opened}</td><td>{c.chosen}</td><td>{c.line}</td><td>{c.booking}</td><td>{c.redeemed}</td><td>{fmtPct(c.redeemRate)}</td></tr>)}</tbody></table>
+        <table className="m"><thead><tr><th>院</th><th>あけた</th><th>決めた</th><th>LINE</th><th>予約ページ</th><th>来院で使った</th><th>使用率</th><th>友達に教えた</th><th>友達から</th></tr></thead>
+        <tbody>{sum.clinics.map(c=><tr key={c.code} style={CLINIC===c.code?{background:"#eff6ff",fontWeight:800}:null}><td>{c.name}</td><td>{c.opened}</td><td>{c.chosen}</td><td>{c.line}</td><td>{c.booking}</td><td>{c.redeemed}</td><td>{fmtPct(c.redeemRate)}</td><td>{c.shared}</td><td>{c.fromShare}</td></tr>)}</tbody></table>
+      </div></div>
+
+      <div className="card"><div className="card-h">📣 どこから来たか・お友達への共有</div><div className="card-b">
+        <p className="muted" style={{marginBottom:8}}>お友達に教えた人 {T.shared}人／お友達から来た人 {T.fromShare}人</p>
+        {sum.vias.length?sum.vias.map(v=><div key={v.via} style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"4px 0"}}><span>{CL_.viaLabel(v.via)}</span><b>{v.count}人</b></div>):<p className="muted">まだ参加がありません</p>}
       </div></div>
 
       <div className="card"><div className="card-h">✨ 特典ごと（どれが求められているか）</div><div className="card-b">

@@ -21,6 +21,7 @@
   const CAMPAIGNS={
     xmas2026:{
       id:"xmas2026", name:"2026 クリスマスプレゼント", label:"クリスマスプレゼント", path:"/christmas", expire:"2027年1月31日", offerCount:3,
+      shareText:"スマホでサンタさんの袋をタッチすると、プレゼントが3つ出てきて好きなのを1つ選べるよ！中身は開けてからのお楽しみ✨",
       gifts:[
         {key:"ext10",   name:"施術時間 10分延長",    desc:"料金そのままで、施術を10分長くします。",            weight:20, icon:"clock"},
         {key:"off10",   name:"自費メニュー 10%オフ", desc:"自費のメニューが10%オフになります。",              weight:20, icon:"pct"},
@@ -42,6 +43,7 @@
     // お正月の運だめし：ルーレットの運勢ごとに、決まった3つの特典から1つ選ぶ（運勢と特典の組み合わせは omikuji.html）
     newyear2027:{
       id:"newyear2027", name:"2027 お正月 運だめし", label:"お正月の運だめし", path:"/omikuji", expire:"2027年2月28日", offerCount:3,
+      shareText:"スマホでルーレットを回すと、運勢と特典が出るよ！",
       gifts:[
         {key:"half",    name:"施術1回 半額",      desc:"次回の施術料金が半額になります。",           icon:"ticket"},
         {key:"ext10",   name:"施術時間 10分延長", desc:"料金そのままで、施術を10分長くします。",       icon:"clock"},
@@ -99,10 +101,10 @@
   // 集計。rows は campaign_draws の行（clinic, offered[], chosen, line_at, booking_at, redeemed_at, created_at）
   function summarize(rows,campaign){
     const gifts=((CAMPAIGNS[campaign]||{}).gifts)||[];
-    const emptyClinic=()=>({opened:0,chosen:0,line:0,booking:0,redeemed:0});
+    const emptyClinic=()=>({opened:0,chosen:0,line:0,booking:0,redeemed:0,shared:0,fromShare:0});
     const byClinic={}; CLINICS.forEach(c=>byClinic[c.code]=emptyClinic());
     const byGift={}; gifts.forEach(g=>byGift[g.key]={offered:0,chosen:0,redeemed:0});
-    const byDay={}; const total=emptyClinic();
+    const byDay={}; const byVia={}; const total=emptyClinic();
     for(const r of rows||[]){
       const c=byClinic[r.clinic]||(byClinic[r.clinic]=emptyClinic());
       const add=k=>{ c[k]++; total[k]++; };
@@ -111,6 +113,9 @@
       if(r.line_at) add("line");
       if(r.booking_at) add("booking");
       if(r.redeemed_at) add("redeemed");
+      if(r.shared_at) add("shared");
+      if(r.via==="share") add("fromShare");
+      const v=r.via||"direct"; byVia[v]=(byVia[v]||0)+1;
       for(const k of r.offered||[]){ (byGift[k]||(byGift[k]={offered:0,chosen:0,redeemed:0})).offered++; }
       if(r.chosen){ const g=byGift[r.chosen]||(byGift[r.chosen]={offered:0,chosen:0,redeemed:0}); g.chosen++; if(r.redeemed_at) g.redeemed++; }
       const d=String(r.created_at||"").slice(0,10); if(d) byDay[d]=(byDay[d]||0)+1;
@@ -122,9 +127,27 @@
       pickRate:pct(byGift[key].chosen,byGift[key].offered)}));
     giftRows.sort((a,b)=>(b.pickRate??-1)-(a.pickRate??-1));
     const days=Object.keys(byDay).sort().map(d=>({date:d,count:byDay[d]}));
-    return {total:rate(total),clinics,gifts:giftRows,days};
+    const vias=Object.keys(byVia).map(via=>({via,count:byVia[via]})).sort((a,b)=>b.count-a.count);
+    return {total:rate(total),clinics,gifts:giftRows,days,vias};
   }
 
-  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,summarize,pct};
+    // お友達に送る文章（特典の中身は書かない）
+  function shareMessage(clinic,campaign){
+    const c=CAMPAIGNS[campaign]||{};
+    const head=`あんど整骨院 ${clinic?clinic.name:""}で${c.label||"イベント"}をやってるよ🎁`;
+    return c.shareText?head+"\n"+c.shareText:head;
+  }
+  const VIA_LABELS={direct:"直接（院のLINE・QRなど）",share:"お友達からの共有",threads:"Threads",instagram:"Instagram",line:"LINE配信"};
+  function viaLabel(v){ return VIA_LABELS[v]||v; }
+  function lineShareUrl(text){ return "https://line.me/R/share?text="+encodeURIComponent(text); }
+  // URLの ?via= を読む（英数字・-・_ の20文字まで。ほかは無視）
+  function viaOf(search){
+    const m=/[?&]via=([^&#]*)/.exec(String(search||""));
+    let v=""; if(m){ try{ v=decodeURIComponent(m[1].replace(/\+/g," ")); }catch(e){ v=""; } }
+    v=v.toLowerCase();
+    return /^[a-z0-9_-]{1,20}$/.test(v)?v:null;
+  }
+
+  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,shareMessage,lineShareUrl,viaOf,viaLabel,summarize,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);
