@@ -177,6 +177,7 @@
 </main>
 
 <script src="/campaign-logic.js"></script>
+<script src="/campaign-guide.js"></script>
 <script>
 /* ===== ここを書き換えると内容が変わります（院・LINE・特典の名前は campaign-logic.js） ===== */
 const L = window.CampaignLogic;
@@ -343,12 +344,14 @@ function showCoupon(st){
     : ['下の緑の<br>ボタンを押す', 'LINEが開いたら<br>トークを開く', '入力欄を長押しで<br>貼りつけて送信']).map((t, i) => `<div><b>${i + 1}</b>${t}</div>`).join('');
   const btn = $('lineBtn');
   if (direct){ btn.href = direct; btn.textContent = 'LINEで予約する（送信するだけ）'; $('lineNote').textContent = 'ご希望の日時は、院からのお返事でうかがいます。'; }
-  else if (CL.lineUrl){ btn.href = CL.lineUrl; btn.textContent = '文章をコピーしてLINEを開く'; $('lineNote').textContent = '文章はボタンを押したときにコピーされます。ご希望の日時は、院からのお返事でうかがいます。'; }
-  else { btn.href = '#'; btn.textContent = '文章をコピーする'; $('lineNote').textContent = '院の公式LINEのトーク画面に貼りつけて送信してください。'; }
+  else if (CL.lineUrl){ btn.href = CL.lineUrl; btn.textContent = 'LINEで予約する'; $('lineNote').textContent = '押すと、やり方を順番にご案内します。日時は院からのお返事でうかがいます。'; }
+  else { btn.href = '#'; btn.textContent = 'LINEで予約する'; $('lineNote').textContent = '院の公式LINEのトーク画面に貼りつけて送信してください。'; }
   btn.onclick = e => {
     action(st, 'line');
-    if (!direct){ try { navigator.clipboard.writeText(msg).catch(() => {}); } catch {} }
-    if (!direct && !CL.lineUrl){ e.preventDefault(); btn.textContent = 'コピーしました'; }
+    if (direct) return; // 文章入りでLINEが開く（送信するだけ）
+    // コピーして、やり方を絵つきで案内する（LINEのアプリ内ブラウザでもコピーできるように）
+    e.preventDefault();
+    CampaignGuide.copyText(msg).then(copied => CampaignGuide.lineGuide({ msg, lineUrl: CL.lineUrl, copied }));
   };
   if (CL.bookingUrl){ $('bookBtn').href = CL.bookingUrl; $('bookBtn').classList.remove('hidden'); $('bookBtn').onclick = () => action(st, 'booking'); }
   else $('bookBtn').classList.add('hidden');
