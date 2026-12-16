@@ -12,7 +12,7 @@
     {code:"ibaraki",     name:"茨木院",     codeHead:"IB", lineBasicId:"", lineUrl:"https://lin.ee/oG4Yspx", bookingUrl:"/booking-ibaraki.html"},
     {code:"tsuda",       name:"津田院",     codeHead:"TD", lineBasicId:"", lineUrl:"https://lin.ee/8RkSbCs", bookingUrl:""},
     {code:"owada",       name:"大和田院",   codeHead:"OW", lineBasicId:"", lineUrl:"https://lin.ee/w57TFnA", bookingUrl:""},
-    // 香里園院の公式LINEは未確認。今は予約ページ（booking.html）にあるリンクを仮に入れている
+    // 香里園院の公式LINEは https://lin.ee/UmNuuyy（予約ページと同じ。院に確認済み）
     {code:"kourien",     name:"香里園院",   codeHead:"KR", lineBasicId:"", lineUrl:"https://lin.ee/UmNuuyy", bookingUrl:"/booking.html", campaignBooking:true},
   ];
   const clinicByCode=c=>CLINICS.find(x=>x.code===c)||null;
@@ -91,7 +91,8 @@
 
   function lineMessage(clinic,gift,code,label,bonusGift){
     const names=bonusGift?`「${gift.name}」と「${bonusGift.name}」`:`「${gift.name}」`;
-    return `あんど整骨院 ${clinic.name}さん、こんにちは。\n${label||"クリスマスプレゼント"}で${names}が当たりました！（コード：${code}）\nこの特典を使って予約をお願いします。`;
+    // 院の公式LINEに送る文なので、院名のあいさつ（「あんど整骨院 ○○院さん、こんにちは。」）は付けない
+    return `${label||"クリスマスプレゼント"}で${names}が当たりました！（コード：${code}）\nこの特典を使って予約をお願いします。`;
   }
   // SNSシェアで2つ目が選べる院か
   function bonusEligible(campaign,clinicCode){ const c=CAMPAIGNS[campaign]; return !!(c&&c.bonusClinics&&c.bonusClinics.includes(clinicCode)); }

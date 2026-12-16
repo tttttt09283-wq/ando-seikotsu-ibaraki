@@ -63,7 +63,7 @@ test("確認コード：院の頭文字＋形式がデータベースの決ま�
 test("LINE：ベーシックIDがあるときだけ文章入りのURL、無いときは null", () => {
   const c = { name: "茨木院", lineBasicId: "" };
   const msg = L.lineMessage(c, { name: "EMS 無料" }, "IBAB-CDEF");
-  assert.match(msg, /茨木院さん/); assert.match(msg, /「EMS 無料」/); assert.match(msg, /IBAB-CDEF/);
+  assert.doesNotMatch(msg, /あんど整骨院|さん、こんにちは/); assert.match(msg, /^クリスマスプレゼントで「EMS 無料」が当たりました！/); assert.match(msg, /「EMS 無料」/); assert.match(msg, /IBAB-CDEF/);
   assert.equal(L.lineSendUrl(c, msg), null);
   const u = L.lineSendUrl({ ...c, lineBasicId: "123abcd" }, msg);
   assert.ok(u.startsWith("https://line.me/R/oaMessage/%40123abcd/?"));
@@ -103,7 +103,7 @@ test("お正月の運だめし：特典6種、LINEの文章に企画名が入る
   assert.equal(N.gifts.length, 6);
   assert.equal(new Set(N.gifts.map((g) => g.key)).size, 6);
   const msg = L.lineMessage(L.clinicByCode("katano"), L.giftOf("newyear2027", "ems"), "KTAB-CDEF", N.label);
-  assert.match(msg, /交野院さん/); assert.match(msg, /お正月の運だめしで「EMS 無料」/);
+  assert.doesNotMatch(msg, /交野院さん/); assert.match(msg, /お正月の運だめしで「EMS 無料」/);
   // 企画名を渡さないときはクリスマス（既存の呼び方）
   assert.match(L.lineMessage(L.clinicByCode("katano"), { name: "x" }, "KTAB-CDEF"), /クリスマスプレゼントで/);
   // 運だめしの運勢ごとの特典キーは、すべて newyear2027 にある（omikuji.html の設定と合わせる）
