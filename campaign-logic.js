@@ -13,7 +13,7 @@
     {code:"tsuda",       name:"津田院",     codeHead:"TD", lineBasicId:"", lineUrl:"https://lin.ee/8RkSbCs", bookingUrl:""},
     {code:"owada",       name:"大和田院",   codeHead:"OW", lineBasicId:"", lineUrl:"https://lin.ee/w57TFnA", bookingUrl:""},
     // 香里園院の公式LINEは未確認。今は予約ページ（booking.html）にあるリンクを仮に入れている
-    {code:"kourien",     name:"香里園院",   codeHead:"KR", lineBasicId:"", lineUrl:"https://lin.ee/UmNuuyy", bookingUrl:"/booking.html"},
+    {code:"kourien",     name:"香里園院",   codeHead:"KR", lineBasicId:"", lineUrl:"https://lin.ee/UmNuuyy", bookingUrl:"/booking.html", campaignBooking:true},
   ];
   const clinicByCode=c=>CLINICS.find(x=>x.code===c)||null;
 
@@ -24,18 +24,19 @@
       // SNSでシェアした投稿のリンクから誰かが来たら、残りの候補からもう1つ選べる院（データベースの campaigns.bonus_clinics と同じにする）
       bonusClinics:["kourien"],
       shareText:"スマホでサンタさんの袋をタッチすると、プレゼントが3つ出てきて好きなのを1つ選べるよ！中身は開けてからのお楽しみ✨",
+      // extra：その特典を使う予約で、いつもの施術時間に足す分（予約ページで枠を長く取る）
       gifts:[
-        {key:"ext10",   name:"施術時間 10分延長",    desc:"料金そのままで、施術を10分長くします。",            weight:20, icon:"clock"},
+        {key:"ext10",   name:"施術時間 10分延長",    desc:"料金そのままで、施術を10分長くします。",            weight:20, icon:"clock", extra:10},
         {key:"off10",   name:"自費メニュー 10%オフ", desc:"自費のメニューが10%オフになります。",              weight:20, icon:"pct"},
-        {key:"ems",     name:"EMS 無料",             desc:"電気の刺激で、筋肉をしっかり動かします。",          weight:20, icon:"ems"},
-        {key:"beauty",  name:"美容メニュー 無料",    desc:"美容メニューを無料で体験できます。",                weight:10, icon:"beauty"},
-        {key:"skeletal",name:"骨格矯正 1回お試し",   desc:"骨格のゆがみを整える施術を1回お試しできます。",      weight:15, icon:"spine"},
-        {key:"stretch", name:"ストレッチ 1回お試し", desc:"からだをしっかり伸ばすストレッチを1回お試しできます。", weight:15, icon:"stretch"},
+        {key:"ems",     name:"EMS 無料",             desc:"電気の刺激で、筋肉をしっかり動かします。",          weight:20, icon:"ems", extra:20},
+        {key:"beauty",  name:"美容メニュー 無料",    desc:"美容メニューを無料で体験できます。",                weight:10, icon:"beauty", extra:30},
+        {key:"skeletal",name:"骨格矯正 1回お試し",   desc:"骨格のゆがみを整える施術を1回お試しできます。",      weight:15, icon:"spine", extra:10},
+        {key:"stretch", name:"ストレッチ 1回お試し", desc:"からだをしっかり伸ばすストレッチを1回お試しできます。", weight:15, icon:"stretch", extra:10},
         // ↓ 香里園院だけで出す特典（only の院以外の抽選には入らない）
-        {key:"biyoshin", name:"美容鍼 or 美容灸 1回無料", desc:"美容鍼か美容灸のどちらか1つを、1回無料で受けられます。",          weight:0, icon:"acu",     only:["kourien"]},
-        {key:"ems1",     name:"EMS 1回無料",             desc:"電気の刺激で、筋肉をしっかり動かします。",          weight:0, icon:"ems",     only:["kourien"]},
-        {key:"massage10",name:"延長マッサージ 10分",     desc:"マッサージを10分長くします。",                     weight:1, icon:"clock",   only:["kourien"]},
-        {key:"scapula",  name:"肩甲骨はがし 1回お試し", desc:"かたまった肩甲骨まわりをほぐす施術を1回お試しできます。", weight:1, icon:"scapula", only:["kourien"]},
+        {key:"biyoshin", name:"美容鍼 or 美容灸 1回無料", desc:"美容鍼か美容灸のどちらか1つを、1回無料で受けられます。",          weight:0, icon:"acu",     only:["kourien"], extra:30},
+        {key:"ems1",     name:"EMS 1回無料",             desc:"電気の刺激で、筋肉をしっかり動かします。",          weight:0, icon:"ems",     only:["kourien"], extra:20},
+        {key:"massage10",name:"延長マッサージ 10分",     desc:"マッサージを10分長くします。",                     weight:1, icon:"clock",   only:["kourien"], extra:10},
+        {key:"scapula",  name:"肩甲骨はがし 1回お試し", desc:"かたまった肩甲骨まわりをほぐす施術を1回お試しできます。", weight:1, icon:"scapula", only:["kourien"], extra:10},
       ],
       // 院ごとの出し方。fixed＝必ず出る特典、pickOne＝この中から1つをランダム（同じ確率）
       clinicOffers:{
@@ -48,10 +49,10 @@
       shareText:"スマホでルーレットを回すと、運勢と特典が出るよ！",
       gifts:[
         {key:"half",    name:"施術1回 半額",      desc:"次回の施術料金が半額になります。",           icon:"ticket"},
-        {key:"ext10",   name:"施術時間 10分延長", desc:"料金そのままで、施術を10分長くします。",       icon:"clock"},
+        {key:"ext10",   name:"施術時間 10分延長", desc:"料金そのままで、施術を10分長くします。",       icon:"clock", extra:10},
         {key:"pelvis",  name:"骨盤チェック 無料", desc:"骨盤のゆがみをくわしく確かめます。",          icon:"pelvis"},
         {key:"posture", name:"姿勢分析 無料",     desc:"写真で姿勢をはかり、結果をお渡しします。",    icon:"posture"},
-        {key:"ems",     name:"EMS 無料",          desc:"電気の刺激で、筋肉をしっかり動かします。",     icon:"ems"},
+        {key:"ems",     name:"EMS 無料",          desc:"電気の刺激で、筋肉をしっかり動かします。",     icon:"ems", extra:20},
         {key:"stretch", name:"セルフケア指導",    desc:"ご自宅でできるストレッチをお伝えします。",    icon:"stretch"},
       ],
     },
@@ -207,6 +208,35 @@
     return {ok:false,text:"記録できませんでした",actions:[]};
   }
 
+  // ---- 特典を使って予約する（予約ページ /booking.html が ?src=campaign&cp=&cc=&g= を読む） ----
+  function giftExtra(campaign,key){ const g=giftOf(campaign,key); return g&&g.extra>0?g.extra:0; }
+  // 予約ページへのリンク。特典つきの予約に対応した院（campaignBooking）だけ、企画・確認コード・特典を付ける
+  function bookingLink(clinic,campaign,code,keys){
+    if(!clinic||!clinic.bookingUrl) return null;
+    if(!clinic.campaignBooking) return clinic.bookingUrl;
+    const ks=(keys||[]).filter(k=>giftOf(campaign,k));
+    return clinic.bookingUrl+"?src=campaign&cp="+encodeURIComponent(campaign)+"&cc="+encodeURIComponent(code||"")+"&g="+ks.map(encodeURIComponent).join(",");
+  }
+  // 予約ページ側：URLの値を確かめて、特典の一覧（名前・足す分）にする。おかしい値は捨てる
+  function bookingRefOf(search){
+    const get=k=>{ const m=new RegExp("[?&]"+k+"=([^&#]*)").exec(String(search||"")); if(!m) return ""; try{ return decodeURIComponent(m[1]); }catch(e){ return ""; } };
+    if(get("src")!=="campaign") return null;
+    const cp=get("cp"), c=CAMPAIGNS[cp]; if(!c) return null;
+    const code=get("cc").toUpperCase(); if(!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return null;
+    const keys=[]; get("g").split(",").forEach(k=>{ if(giftOf(cp,k)&&!keys.includes(k)&&keys.length<2) keys.push(k); });
+    if(!keys.length) return null;
+    return {campaign:cp,label:c.label,code,gifts:keys.map(k=>({key:k,name:giftOf(cp,k).name,extra:giftExtra(cp,k)}))};
+  }
+  // 今回の予約で使う特典（keys）の、足す分の合計
+  function extraFor(ref,keys){ if(!ref) return 0; return ref.gifts.filter(g=>!keys||keys.includes(g.key)).reduce((n,g)=>n+g.extra,0); }
+  // 予約に残す一文（スタッフが予約表で見る）
+  function bookingNote(ref,keys){
+    if(!ref) return null;
+    const gs=ref.gifts.filter(g=>!keys||keys.includes(g.key)); if(!gs.length) return null;
+    const ex=gs.reduce((n,g)=>n+g.extra,0);
+    return `🎁 ${ref.label}（${ref.code}）：${gs.map(g=>g.name).join("＋")}${ex?`（＋${ex}分）`:""}`;
+  }
+
   // お友達に送る文章（特典の中身は書かない）
   function shareMessage(clinic,campaign){
     const c=CAMPAIGNS[campaign]||{};
@@ -230,6 +260,6 @@
     return /^[a-z0-9_-]{1,20}$/.test(v)?v:null;
   }
 
-  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
+  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,giftExtra,bookingLink,bookingRefOf,extraFor,bookingNote,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);
