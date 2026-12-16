@@ -91,7 +91,8 @@
 
   function lineMessage(clinic,gift,code,label,bonusGift){
     const names=bonusGift?`「${gift.name}」と「${bonusGift.name}」`:`「${gift.name}」`;
-    return `あんど整骨院 ${clinic.name}さん、こんにちは。\n${label||"クリスマスプレゼント"}で${names}が当たりました！（コード：${code}）\nこの特典を使って予約をお願いします。`;
+    // 院の公式LINEに送る文なので、院名のあいさつ（「あんど整骨院 ○○院さん、こんにちは。」）は付けない
+    return `${label||"クリスマスプレゼント"}で${names}が当たりました！（コード：${code}）\nこの特典を使って予約をお願いします。`;
   }
   // SNSシェアで2つ目が選べる院か
   function bonusEligible(campaign,clinicCode){ const c=CAMPAIGNS[campaign]; return !!(c&&c.bonusClinics&&c.bonusClinics.includes(clinicCode)); }
