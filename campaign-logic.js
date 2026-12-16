@@ -12,7 +12,7 @@
     {code:"ibaraki",     name:"茨木院",     codeHead:"IB", lineBasicId:"", lineUrl:"https://lin.ee/oG4Yspx", bookingUrl:"/booking-ibaraki.html"},
     {code:"tsuda",       name:"津田院",     codeHead:"TD", lineBasicId:"", lineUrl:"https://lin.ee/8RkSbCs", bookingUrl:""},
     {code:"owada",       name:"大和田院",   codeHead:"OW", lineBasicId:"", lineUrl:"https://lin.ee/w57TFnA", bookingUrl:""},
-    // 香里園院の公式LINEは未確認。今は予約ページ（booking.html）にあるリンクを仮に入れている
+    // 香里園院の公式LINEは https://lin.ee/UmNuuyy（予約ページと同じ。院に確認済み）
     {code:"kourien",     name:"香里園院",   codeHead:"KR", lineBasicId:"", lineUrl:"https://lin.ee/UmNuuyy", bookingUrl:"/booking.html", campaignBooking:true},
   ];
   const clinicByCode=c=>CLINICS.find(x=>x.code===c)||null;
