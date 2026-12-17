@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>会計 - あんど整骨院</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/churn-logic.js"></script>
+<script src="/milestone-logic.js"></script>
 <script>
 //
 // StarWebPrintBuilder API
@@ -1930,6 +1932,72 @@ async function save(){
 const MARK_REVIEW={requested:{label:"依頼済み",color:"#92400e",bg:"#fef3c7"},got:{label:"獲得",color:"#065f46",bg:"#d1fae5"}};
 const MARK_ACU={guided:{label:"案内済み",color:"#1e40af",bg:"#dbeafe"},handed:{label:"同意書渡し",color:"#92400e",bg:"#fde68a"},received:{label:"同意書受取",color:"#065f46",bg:"#a7f3d0"},got:{label:"獲得",color:"#065f46",bg:"#d1fae5"},no:{label:"✖",color:"#991b1b",bg:"#fee2e2"}};
 function patientMarkKey(name){ return String(name||"").replace(/[\s　]/g,""); }
+// ===== 節目（院と関わって何日目・周年・来院何回目）。計算は milestone-logic.js、設定・記録は管理画面と同じ共有設定 =====
+// 来院＝会計のある日（返金・練習は除く）＋この予約の日（会計前でも今日の来院として数える）
+async function loadMilestone(){
+  const ML=window.MilestoneLogic;
+  if(!ML||!booking||booking.is_training) return;
+  try{
+    const [pays,st]=await Promise.all([
+      sbGet("payments",`?patient_name=eq.${encodeURIComponent(booking.patient_name)}&select=id,booking_id,payment_date,is_refund,is_training&order=payment_date.asc`),
+      sbGet("app_settings","?key=in.(milestone_rules,milestone_gifts)&select=key,value"),
+    ]);
+    const set={}; (Array.isArray(st)?st:[]).forEach(r=>{ try{ set[r.key]=JSON.parse(r.value||"null"); }catch(e){} });
+    const R=ML.normRules(set.milestone_rules);
+    const gifts=set.milestone_gifts&&typeof set.milestone_gifts==="object"?set.milestone_gifts:{};
+    const ds=new Set((Array.isArray(pays)?pays:[]).filter(p=>!p.is_refund&&!p.is_training&&p.payment_date).map(p=>p.payment_date));
+    if(booking.date) ds.add(booking.date);
+    const ref=booking.date||todayStr();
+    const visits=[...ds].sort().map(date=>({date}));
+    const info=ML.forPatient(visits,ref,R);
+    if(!info){ state.milestone=null; return; }
+    const key=patientMarkKey(booking.patient_name);
+    state.milestone={...info,key,ref,gifts:R.gifts,pending:ML.pendingFor(info,key,ref,R,gifts),given:gifts};
+  }catch(e){ console.error("節目の読み込みに失敗しました",e); }
+}
+async function recordMilestone(id,mode){
+  const ML=window.MilestoneLogic, ms=state.milestone;
+  if(!ML||!ms||state.milestoneSaving) return;
+  const m=ms.pending.find(x=>x.id===id); if(!m) return;
+  let gift="";
+  if(mode==="give"){
+    const v=prompt(`${booking.patient_name} 様「${m.label}」にお渡ししたものを入れてください（空でもOK）`,ms.gifts[id]||"");
+    if(v===null) return;
+    gift=v.trim();
+  }else if(!confirm(`${booking.patient_name} 様の「${m.label}」は、今回はお渡ししないことにしますか？\n（管理画面の「節目のプレゼント」で取り消せます）`)) return;
+  state.milestoneSaving=true; render();
+  try{
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    // 保存の直前に最新を読み直して、この1件だけ足す（ほかの端末の記録を消さない）
+    const rows=await sbGet("app_settings","?key=eq.milestone_gifts&select=value");
+    let cur={}; try{ cur=Array.isArray(rows)&&rows[0]?(JSON.parse(rows[0].value||"{}")||{}):{}; }catch(e){ cur={}; }
+    cur[ML.giftKey(ms.key,id)]={date:todayStr(),by:(u&&u.name)||STAFF[booking.staff_id]||"",gift,name:booking.patient_name,label:m.label,...(mode==="skip"?{skipped:true}:{})};
+    const res=await sbUpsert("app_settings",{key:"milestone_gifts",value:JSON.stringify(cur),updated_at:new Date().toISOString()},"key");
+    if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"保存できませんでした");
+    ms.pending=ms.pending.filter(x=>x.id!==id);
+    ms.msg=mode==="give"?`✓ ${m.label}のお渡しを記録しました`:`✓ ${m.label}は「渡さない」にしました`;
+  }catch(e){ alert("保存できませんでした："+e.message+"\n\nログインし直して、もう一度お試しください。"); }
+  state.milestoneSaving=false; render();
+}
+function renderMilestone(){
+  const ms=state.milestone; if(!ms) return "";
+  const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  const next=[ms.nextDays&&`${escH(ms.nextDays.label)}（あと${ms.nextDays.inDays}日・${md(ms.nextDays.date)}）`,ms.nextVisits&&`${escH(ms.nextVisits.label)}（あと${ms.nextVisits.left}回）`].filter(Boolean).join("・");
+  const hot=ms.pending.length>0;
+  return `<div class="card" style="border:2px solid ${hot?"#f59e0b":"#e2e8f0"};">
+    <div class="card-header" style="background:${hot?"#fffbeb":"#f8fafc"};color:${hot?"#92400e":"#334155"};">🤝 院と関わって ${ms.dayNo.toLocaleString()}日目・来院${ms.visitCount}回目<span style="font-weight:600;font-size:11px;color:#64748b;margin-left:6px;">（はじめての来院 ${ms.first.slice(0,4)}/${md(ms.first)}）</span></div>
+    <div class="card-body">
+      ${ms.pending.map(m=>`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fef3c7;border-radius:10px;padding:10px 12px;margin-bottom:6px;">
+        <div style="flex:1;min-width:180px;"><div style="font-size:14px;font-weight:800;color:#92400e;">🎁 ${m.date===ms.ref?"今日":md(m.date)+" に"}「${escH(m.label)}」の節目です</div>
+        ${ms.gifts[m.id]?`<div style="font-size:12px;color:#7c3aed;font-weight:700;margin-top:2px;">おすすめ：${escH(ms.gifts[m.id])}</div>`:""}</div>
+        <button onclick="recordMilestone('${m.id}','give')" ${state.milestoneSaving?"disabled":""} style="padding:8px 14px;border-radius:8px;border:none;background:#059669;color:white;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;">🎁 お渡しした</button>
+        <button onclick="recordMilestone('${m.id}','skip')" ${state.milestoneSaving?"disabled":""} style="padding:8px 12px;border-radius:8px;border:1.5px solid #cbd5e1;background:white;color:#64748b;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">渡さない</button>
+      </div>`).join("")}
+      ${ms.msg?`<div style="font-size:12px;font-weight:700;color:#059669;margin-bottom:4px;">${escH(ms.msg)}</div>`:""}
+      ${next?`<div style="font-size:12px;color:#64748b;">次の節目：${next}</div>`:""}
+    </div>
+  </div>`;
+}
 async function loadPatientMark(){
   try{ const rows=await sbGet("patient_marks",`?patient_key=eq.${encodeURIComponent(patientMarkKey(booking.patient_name))}&limit=1`);
     state.mark=Array.isArray(rows)&&rows[0]?rows[0]:{}; }catch(e){ state.mark={}; }
@@ -1997,6 +2065,7 @@ function render(){
             <button onclick="registerMissingPasses()" style="display:block;width:100%;margin-top:8px;padding:9px;border-radius:8px;border:none;background:#dc2626;color:white;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;">🎫 回数券・フリーパスを登録する</button></div>`:""}
         </div>
         ${state.mark?renderPatientMarks():""}
+        ${renderMilestone()}
         ${renderRefundSection()}
         ${renderReceiptSection()}
         ${renderNextBookings()}
@@ -2025,6 +2094,7 @@ function render(){
       <div class="main-grid">
         <div class="left-col">
           ${state.mark&&!state.fixing?renderPatientMarks():""}
+          ${!state.fixing?renderMilestone():""}
           ${renderPrevPayments()}
           ${isPreOpenPeriod()&&!state.fixing?`
           <div class="card" style="border:2px solid #f59e0b;">
@@ -2259,6 +2329,7 @@ async function init(){
     loadPrevPayments().then(()=>{ try{ if(!state.done&&!state.saving) render(); }catch(e){} }).catch(()=>{});
     // 口コミ・鍼灸保険の印も、画面表示を止めずに読み込む
     loadPatientMark().then(()=>{ try{ if(!state.saving) render(); }catch(e){} }).catch(()=>{});
+    loadMilestone().then(()=>{ try{ if(!state.saving) render(); }catch(e){} }).catch(()=>{});
     document.getElementById("patientBadge").textContent=booking.patient_name+" 様";
     if(booking.is_training){ document.getElementById("trainingBanner").style.display="block"; }
     // レシート発行頻度の希望（問診票または過去の会計時の設定）を読み込む
