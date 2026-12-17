@@ -15,6 +15,7 @@
 <script src="/sales-report-logic.js"></script>
 <script src="/inventory-logic.js"></script>
 <script src="/churn-logic.js"></script>
+<script src="/milestone-logic.js"></script>
 <script src="/stats-kpi-logic.js"></script>
 <script src="/campaign-logic.js"></script>
 <script src="/sales-simulator-logic.js"></script>
@@ -607,7 +608,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse","sixpad_pitch"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse","sixpad_pitch","milestone_rules","milestone_gifts"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -9981,6 +9982,15 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
   // 選択中患者の情報
   const selBks=selPatient?bookings.filter(b=>b.patient_name===selPatient).sort((a,b)=>b.date.localeCompare(a.date)):[];
   const firstBk=selBks.length>0?selBks[selBks.length-1]:null;
+  // 院と関わって何日目・節目（会計のある日で数える。milestone-logic.js）
+  const msVer=useSharedSettingsVersion();
+  const msByKey=React.useMemo(()=>window.ChurnLogic?window.ChurnLogic.visitsByPatient(allPayments,bookings):{},[allPayments,bookings]);
+  const ms=React.useMemo(()=>{
+    const ML=window.MilestoneLogic; if(!ML||!selPatient) return null;
+    const e=msByKey[String(selPatient).replace(/[\s　]/g,"")]; if(!e) return null;
+    const R=readMilestoneRules(); const info=ML.forPatient(e.visits,todayStr,R); if(!info) return null;
+    return {...info,key:e.key,name:e.name,pending:ML.pendingFor(info,e.key,todayStr,R,readJsonSetting(MILESTONE_GIFTS_KEY)),gifts:R.gifts};
+  },[msByKey,selPatient,todayStr,msVer]);
 
   // 患者情報（フリガナ・電話・住所・カルテNo.）は予約ごとに保存されているため、
   // 新しい予約から順に見て、値が入っている最新のものを表示する（編集した内容がすぐ反映されるように）
@@ -10225,6 +10235,14 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
                       :<span style={{marginLeft:8}}><LineLinkQrButton small name={selPatient} phone={patientInfo?.phone||firstBk?.phone} storeId={firstBk?.store_id} label="LINE未連携 → QRを出す"/></span>}
                   </div>
                   <ReceiptFrequencyEditor key={selPatient} name={selPatient} phone={patientInfo?.phone||firstBk?.phone}/>
+                  {ms&&<div style={{marginTop:6,display:"flex",gap:6,flexWrap:"wrap",alignItems:"center",fontSize:12,color:"white"}}>
+                    <span style={{background:"rgba(255,255,255,.18)",borderRadius:6,padding:"2px 8px",fontWeight:800}} title={`はじめての来院：${ms.first}`}>🤝 院と関わって {ms.dayNo.toLocaleString()}日目（{ms.first.slice(0,4)}/{Number(ms.first.slice(5,7))}/{Number(ms.first.slice(8,10))}〜）</span>
+                    {ms.pending.map(m=><span key={m.id} style={{display:"inline-flex",gap:4,alignItems:"center",background:"#fef3c7",color:"#92400e",borderRadius:6,padding:"2px 8px",fontWeight:800}}>
+                      🎁 {m.label}の節目（{Number(m.date.slice(5,7))}/{Number(m.date.slice(8,10))}）{ms.gifts[m.id]?`・おすすめ：${ms.gifts[m.id]}`:""}
+                      <button type="button" onClick={()=>recordMilestoneGift({key:ms.key,name:ms.name,gift:ms.gifts[m.id]||""},m,todayStr,"give")} style={{marginLeft:4,padding:"1px 8px",borderRadius:6,border:"none",background:"#059669",color:"white",fontWeight:800,fontSize:11,cursor:"pointer",fontFamily:"inherit"}}>お渡しした</button>
+                    </span>)}
+                    {!ms.pending.length&&(ms.nextDays||ms.nextVisits)&&<span style={{color:"rgba(255,255,255,.75)"}}>次の節目：{[ms.nextDays&&`${ms.nextDays.label}（あと${ms.nextDays.inDays}日）`,ms.nextVisits&&`${ms.nextVisits.label}（あと${ms.nextVisits.left}回）`].filter(Boolean).join("・")}</span>}
+                  </div>}
                 </div>
                 <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}>
                   {[{label:"来院",val:selBks.filter(b=>!b.cancelled).length+"回",color:"#60a5fa"},{label:"施術録",val:treatments.length+"件",color:"#34d399"},{label:"成約",val:treatments.filter(t=>t.result==="成約").length+"件",color:"#fbbf24"},{label:"キャンセル",val:selBks.filter(b=>b.cancelled).length+"回",color:"#f87171"}].map(item=>(
@@ -14787,6 +14805,184 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
           ・会計で「SIXPAD 体験」を付けた方は、自動で「体験」になります。<br/>
           ・SIXPAD の回数券を買った方は、回数券の記録から自動で「購入済み」になります。
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ===== 節目のプレゼント（患者様が院と関わって何日目・何周年・来院何回目） =====
+// 計算は milestone-logic.js（window.MilestoneLogic）、来院は churn-logic.js の visitsByPatient（会計のある日）。テストは test/milestone.test.js
+// 設定は共有設定 milestone_rules：{days:[100,200,500], years:[1,2,3,5,10], visits:[10,30,50,100], windowDays, soonDays, gifts:{節目ID:"おすすめ"}}
+// お渡しの記録は共有設定 milestone_gifts：{"患者キー|節目ID":{date, by, gift, name, skipped}}
+const MILESTONE_RULES_KEY="milestone_rules", MILESTONE_GIFTS_KEY="milestone_gifts";
+const readJsonSetting=k=>{ try{ const v=JSON.parse(localStorage.getItem(k)||"null"); return v&&typeof v==="object"&&!Array.isArray(v)?v:{}; }catch(e){ return {}; } };
+function readMilestoneRules(){ return window.MilestoneLogic?window.MilestoneLogic.normRules(readJsonSetting(MILESTONE_RULES_KEY)):null; }
+// お渡しした・渡さない を記録する（どちらも一覧の「まだ」から外れる）。cancel で取り消し
+async function recordMilestoneGift(row,m,todayStr,mode){
+  const ML=window.MilestoneLogic;
+  const gk=ML.giftKey(row.key,m.id);
+  let gift="";
+  if(mode==="give"){
+    const v=window.prompt(`${row.name} 様「${m.label}」にお渡ししたものを入れてください（空でもOK）`,row.gift||"");
+    if(v===null) return;
+    gift=v.trim();
+  }
+  if(mode==="skip"&&!window.confirm(`${row.name} 様の「${m.label}」は、今回はお渡ししないことにしますか？\n（一覧の「まだ」から外れます。あとで取り消せます）`)) return;
+  let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+  const res=await sharedSettings.updateJson(MILESTONE_GIFTS_KEY,o=>{
+    if(mode==="cancel") delete o[gk];
+    else o[gk]={date:todayStr,by:(u&&u.name)||"",gift,name:row.name,label:m.label,...(mode==="skip"?{skipped:true}:{})};
+  });
+  if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+}
+function MilestonePanel({payments,bookings,stores,todayStr,onOpenPatient}){
+  const ML=window.MilestoneLogic, CL=window.ChurnLogic;
+  const ver=useSharedSettingsVersion();
+  const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
+  const [storeId,setStoreId]=React.useState(null);
+  const [tab,setTab]=React.useState("pending");
+  const [q,setQ]=React.useState("");
+  const [showSettings,setShowSettings]=React.useState(false);
+  const rules=React.useMemo(()=>readMilestoneRules(),[ver]);
+  const gifts=React.useMemo(()=>readJsonSetting(MILESTONE_GIFTS_KEY),[ver]);
+  const byKey=React.useMemo(()=>CL?CL.visitsByPatient(payments,bookings,{firstStoreId}):{},[payments,bookings,firstStoreId]);
+  const data=React.useMemo(()=>ML&&rules?ML.lists(byKey,todayStr,rules,gifts):{pending:[],soon:[],given:[],all:[]},[byKey,todayStr,rules,gifts]);
+  if(!ML||!CL||!rules) return <div style={{padding:20}}>読み込み中…</div>;
+  const nk=n=>String(n||"").replace(/[\s　]/g,"");
+  const match=r=>(storeId==null||r.store===storeId)&&(!q.trim()||nk(r.name).includes(nk(q)));
+  const staffName=id=>((STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"—");
+  const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  const ymd=d=>d?`${d.slice(0,4)}/${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
+  const th={padding:"7px 8px",textAlign:"left",background:"#f1f5f9",color:"#475569",fontSize:12,whiteSpace:"nowrap"};
+  const td={padding:"7px 8px",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const btn=(bg,fg,bd)=>({padding:"4px 10px",borderRadius:8,border:`1.5px solid ${bd||bg}`,background:bg,color:fg,fontWeight:800,fontSize:12,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"});
+  const chip=(t,c,bg)=><span style={{background:bg,color:c,borderRadius:6,padding:"2px 8px",fontSize:12,fontWeight:800}}>{t}</span>;
+  const nameCell=r=><td style={{...td,fontWeight:800}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:r.name}</td>;
+  const pending=data.pending.filter(match), soon=data.soon.filter(match), all=data.all.filter(match).sort((a,b)=>b.dayNo-a.dayNo);
+  const given=data.given.filter(g=>!q.trim()||nk(g.name||g.key).includes(nk(q)));
+  const thisMonth=todayStr.slice(0,7);
+  const givenMonth=data.given.filter(g=>!g.skipped&&String(g.date||"").startsWith(thisMonth)).length;
+  const tabs=[["pending",`🎁 節目を迎えた・まだ ${pending.length}`],["soon",`⏳ もうすぐ ${soon.length}`],["given",`✅ お渡しの記録 ${given.length}`],["all",`👥 全員の日数 ${all.length}`]];
+  return(
+    <div style={{maxWidth:1150}}>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f",marginRight:6}}>🎁 節目のプレゼント（院と関わって何日目）</div>
+        {(stores||[]).length>1&&<select aria-label="院" value={storeId==null?"":storeId} onChange={e=>setStoreId(e.target.value===""?null:Number(e.target.value))} style={inp}><option value="">全院</option>{stores.map(s=><option key={s.id} value={s.id}>{String(s.name).replace(/^あんど整骨院[\s　]*/,"")}</option>)}</select>}
+        <input aria-label="名前で探す" placeholder="名前で探す" value={q} onChange={e=>setQ(e.target.value)} style={{...inp,fontWeight:600,width:160}}/>
+        <button type="button" onClick={()=>setShowSettings(x=>!x)} style={{...btn("white","#475569","#cbd5e1"),marginLeft:"auto"}}>⚙ 節目とプレゼントの設定</button>
+      </div>
+      {showSettings&&<MilestoneRulesCard rules={rules}/>}
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap"}}>
+        {[["節目を迎えた・まだ",`${pending.length}人`,"#dc2626",`節目の日から${rules.windowDays}日以内で、まだお渡ししていない方`],
+          ["もうすぐ節目",`${soon.length}人`,"#d97706",`${rules.soonDays}日以内に日数・周年／次の来院で回数の節目`],
+          ["今月お渡しした",`${givenMonth}件`,"#059669","「お渡しした」を押した数"]].map(([l,v,c,sub])=>
+          <div key={l} style={{flex:"1 1 200px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
+            <div style={{fontSize:11.5,color:"#64748b",fontWeight:700}}>{l}</div><div style={{fontSize:22,fontWeight:800,color:c}}>{v}</div><div style={{fontSize:11,color:"#94a3b8"}}>{sub}</div></div>)}
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
+          {tabs.map(([k,l])=><button key={k} type="button" onClick={()=>setTab(k)} style={{padding:"6px 12px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(tab===k?"#1e3a5f":"#e2e8f0"),background:tab===k?"#1e3a5f":"white",color:tab===k?"white":"#475569"}}>{l}</button>)}
+        </div>
+        {tab==="pending"&&<table style={{borderCollapse:"collapse",width:"100%",minWidth:900}}>
+          <thead><tr>{["患者様","節目","節目の日","いま","来院","最後の来院","最後の担当","おすすめ","お渡し"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {pending.length===0&&<tr><td colSpan={9} style={{...td,textAlign:"center",color:"#94a3b8"}}>いまお渡しを待っている方はいません</td></tr>}
+            {pending.map(r=><tr key={r.key+r.milestone.id}>
+              {nameCell(r)}
+              <td style={td}>{chip("🎉 "+r.milestone.label,"#b91c1c","#fee2e2")}</td>
+              <td style={td}>{md(r.milestone.date)}</td>
+              <td style={td}>{r.dayNo.toLocaleString()}日目</td><td style={td}>{r.visitCount}回</td><td style={td}>{md(r.lastVisit)}</td><td style={td}>{staffName(r.staffId)}</td>
+              <td style={{...td,color:"#7c3aed",fontWeight:700}}>{r.gift||"—"}</td>
+              <td style={td}><span style={{display:"inline-flex",gap:4}}>
+                <button type="button" onClick={()=>recordMilestoneGift(r,r.milestone,todayStr,"give")} style={btn("#059669","white")}>🎁 お渡しした</button>
+                <button type="button" onClick={()=>recordMilestoneGift(r,r.milestone,todayStr,"skip")} style={btn("white","#64748b","#cbd5e1")}>渡さない</button>
+              </span></td>
+            </tr>)}
+          </tbody></table>}
+        {tab==="soon"&&<table style={{borderCollapse:"collapse",width:"100%",minWidth:820}}>
+          <thead><tr>{["患者様","次の節目","いつ","いま","来院","最後の来院","最後の担当","おすすめ"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {soon.length===0&&<tr><td colSpan={8} style={{...td,textAlign:"center",color:"#94a3b8"}}>もうすぐ節目の方はいません</td></tr>}
+            {soon.map(r=><tr key={r.key+r.milestone.id}>
+              {nameCell(r)}
+              <td style={td}>{chip(r.milestone.label,"#b45309","#fef3c7")}</td>
+              <td style={td}>{r.when}{r.milestone.date?`（${md(r.milestone.date)}）`:""}</td>
+              <td style={td}>{r.dayNo.toLocaleString()}日目</td><td style={td}>{r.visitCount}回</td><td style={td}>{md(r.lastVisit)}</td><td style={td}>{staffName(r.staffId)}</td>
+              <td style={{...td,color:"#7c3aed",fontWeight:700}}>{r.gift||"—"}</td>
+            </tr>)}
+          </tbody></table>}
+        {tab==="given"&&<table style={{borderCollapse:"collapse",width:"100%",minWidth:720}}>
+          <thead><tr>{["日付","患者様","節目","お渡ししたもの","記録した人",""].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {given.length===0&&<tr><td colSpan={6} style={{...td,textAlign:"center",color:"#94a3b8"}}>まだ記録がありません</td></tr>}
+            {given.map(g=><tr key={g.key+g.id}>
+              <td style={td}>{ymd(g.date)}</td>
+              {nameCell({name:g.name||g.key})}
+              <td style={td}>{g.label}</td>
+              <td style={td}>{g.skipped?<span style={{color:"#94a3b8"}}>（渡さない）</span>:(g.gift||"—")}</td>
+              <td style={td}>{g.by||"—"}</td>
+              <td style={td}><button type="button" onClick={()=>{ if(window.confirm(`${g.name||g.key} 様「${g.label}」の記録を取り消しますか？`)) recordMilestoneGift({key:g.key,name:g.name||g.key},{id:g.id,label:g.label},todayStr,"cancel"); }} style={btn("white","#b91c1c","#fecaca")}>取り消す</button></td>
+            </tr>)}
+          </tbody></table>}
+        {tab==="all"&&<table style={{borderCollapse:"collapse",width:"100%",minWidth:820}}>
+          <thead><tr>{["患者様","はじめての来院","いま","来院","最後の来院","次の節目（日数・周年）","次の節目（回数）"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {all.length===0&&<tr><td colSpan={7} style={{...td,textAlign:"center",color:"#94a3b8"}}>該当する方はいません</td></tr>}
+            {all.slice(0,500).map(r=><tr key={r.key}>
+              {nameCell(r)}
+              <td style={td}>{ymd(r.first)}</td>
+              <td style={{...td,fontWeight:800}}>{r.dayNo.toLocaleString()}日目</td><td style={td}>{r.visitCount}回</td><td style={td}>{md(r.lastVisit)}</td>
+              <td style={td}>{r.nextDays?`${r.nextDays.label}（あと${r.nextDays.inDays}日・${md(r.nextDays.date)}）`:"—"}</td>
+              <td style={td}>{r.nextVisits?`${r.nextVisits.label}（あと${r.nextVisits.left}回）`:"—"}</td>
+            </tr>)}
+          </tbody></table>}
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:10,lineHeight:1.7}}>
+          ・「何日目」＝はじめて来院（会計）した日を1日目として、今日まで何日目かです。全院の来院をまとめて数えます（院で絞るときは最後に来院した院）。<br/>
+          ・節目：日数（{rules.days.map(n=>n+"日目").join("・")||"なし"}）、周年（{rules.years.map(n=>n+"周年").join("・")||"なし"}＝はじめての来院の翌年以降の同じ日）、来院回数（{rules.visits.map(n=>n+"回目").join("・")||"なし"}）。「⚙ 節目とプレゼントの設定」で変えられます。<br/>
+          ・お渡ししたら「🎁 お渡しした」を押してください（スタッフで共有）。会計画面にも、節目を迎えた方には 🎁 のお知らせが出ます。
+        </div>
+      </div>
+    </div>
+  );
+}
+function MilestoneRulesCard({rules}){
+  const ML=window.MilestoneLogic;
+  const toText=a=>(a||[]).join("、");
+  const [v,setV]=React.useState({days:toText(rules.days),years:toText(rules.years),visits:toText(rules.visits),windowDays:String(rules.windowDays),soonDays:String(rules.soonDays),gifts:{...rules.gifts}});
+  const [msg,setMsg]=React.useState("");
+  const parse=t=>String(t||"").split(/[^\d]+/).filter(Boolean).map(Number);
+  const ids=[...ML.normRules({days:parse(v.days),years:parse(v.years),visits:parse(v.visits)}).days.map(n=>"d"+n),...ML.normRules({years:parse(v.years)}).years.map(n=>"y"+n),...ML.normRules({visits:parse(v.visits)}).visits.map(n=>"v"+n)];
+  async function save(){
+    const r=ML.normRules({days:parse(v.days),years:parse(v.years),visits:parse(v.visits),windowDays:v.windowDays,soonDays:v.soonDays,gifts:Object.fromEntries(Object.entries(v.gifts).filter(([k,x])=>ids.includes(k)&&String(x||"").trim()).map(([k,x])=>[k,String(x).trim()]))});
+    const ok=await sharedSettings.saveNow({[MILESTONE_RULES_KEY]:JSON.stringify(r)});
+    window.dispatchEvent(new Event("ando-shared-settings"));
+    setMsg(ok?"✓ 保存しました":"⚠ 保存できませんでした（ログインし直して、もう一度保存してください）");
+  }
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontFamily:"inherit"};
+  const row=(label,k,help)=><label style={{display:"flex",alignItems:"center",gap:8,padding:"7px 0",borderTop:"1px solid #f1f5f9",flexWrap:"wrap"}}>
+    <span style={{fontWeight:800,fontSize:13,minWidth:170}}>{label}</span>
+    <input value={v[k]} onChange={e=>{ setV(o=>({...o,[k]:e.target.value})); setMsg(""); }} style={{...inp,width:220}} aria-label={label}/>
+    <span style={{fontSize:11.5,color:"#64748b"}}>{help}</span></label>;
+  return(
+    <div style={{background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12,border:"1.5px solid #cbd5e1"}}>
+      <div style={{fontSize:14,fontWeight:800,color:"#1e3a5f",marginBottom:6}}>⚙ 節目とプレゼントの設定（全スタッフ共通）</div>
+      {row("日数の節目（日目）","days","例：100、200、500（数字を「、」で区切る）")}
+      {row("周年","years","例：1、2、3、5、10")}
+      {row("来院回数の節目（回目）","visits","例：10、30、50、100")}
+      {row("「まだ」に出す期間（日）","windowDays","節目の日からこの日数のあいだ、一覧と会計画面に出します")}
+      {row("「もうすぐ」に出す日数","soonDays","この日数以内に日数・周年の節目を迎える方")}
+      <div style={{fontWeight:800,fontSize:13,margin:"10px 0 4px"}}>節目ごとのおすすめプレゼント（空でもOK）</div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(250px,1fr))",gap:6}}>
+        {ids.map(id=><label key={id} style={{display:"flex",alignItems:"center",gap:6,fontSize:12.5}}>
+          <span style={{minWidth:80,fontWeight:700}}>{ML.labelOf(id)}</span>
+          <input value={v.gifts[id]||""} onChange={e=>{ const x=e.target.value; setV(o=>({...o,gifts:{...o.gifts,[id]:x}})); setMsg(""); }} placeholder="例：ドリンク・タオル" aria-label={`${ML.labelOf(id)}のプレゼント`} style={{...inp,flex:1,minWidth:0}}/>
+        </label>)}
+      </div>
+      <div style={{display:"flex",gap:10,alignItems:"center",marginTop:12}}>
+        <button type="button" onClick={save} style={{padding:"8px 18px",borderRadius:8,border:"none",background:"#1e3a5f",color:"white",fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>保存する</button>
+        <span style={{fontSize:12.5,fontWeight:700,color:msg.startsWith("✓")?"#059669":"#b91c1c"}}>{msg}</span>
       </div>
     </div>
   );
@@ -20997,6 +21193,7 @@ function Dashboard({user,onLogout}){
     {id:"marketing",label:"集客・フォロー",color:"#0891b2",items:[
       {id:"churn_track",label:"離反の推移・最終来院チェック",icon:"trending",special:""},
       {id:"sixpad_pitch",label:"⚡ SIXPAD 声掛けチェック（純カルテ数）",icon:"clipboard-list",special:""},
+      {id:"milestones",label:"🎁 節目のプレゼント（関わって何日目）",icon:"users",special:""},
       {id:"churn_alert",label:"離反防止アラート",icon:"bell",special:""},
       {id:"body_check_stats",label:"カラダ年齢チェックの集計",icon:"trending",special:""},
       {id:"event_stats",label:"イベント集計（クリスマスプレゼントなど）",icon:"trending",special:""},
@@ -21685,6 +21882,7 @@ function Dashboard({user,onLogout}){
 
           {/* 離反防止アラート */}
           {view==="system_requests"&&<SystemRequestPanel user={user} isAdmin={isAdmin} stores={stores}/>}
+          {view==="milestones"&&<MilestonePanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="sixpad_pitch"&&<SixpadPitchPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_track"&&<ChurnTrackPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_alert"&&<ChurnAlertPanel bookings={bookings} todayStr={todayStr}/>}
