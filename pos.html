@@ -1734,11 +1734,61 @@ function renderRefundSection(){
   </div>`;
 }
 
+// この予約で使った回数券・フリーパス（pass_usages。記録が無い古い会計は予約の consumed_pass_id）を読み、
+// レシート用の内容（passUsedInfo）と「使用済み」の一覧（usedPassIds）にする。使い切った券も一覧に出す
+async function loadUsedPasses(){
+  try{
+    const uses=await sbGet("pass_usages",`?booking_id=eq.${booking.id}&order=id.asc`);
+    state.usedFromUsages=Array.isArray(uses)&&uses.length>0;
+    let ids=[...new Set((Array.isArray(uses)?uses:[]).map(u=>u.pass_id).filter(Boolean))];
+    if(!ids.length&&booking.consumed_pass_id) ids=[booking.consumed_pass_id];
+    state.usedPassIds=ids;
+    state.passUsedInfo=null;
+    if(ids.length){
+      const pr=await sbGet("passes",`?id=in.(${ids.join(",")})`);
+      const byId={}; (Array.isArray(pr)?pr:[]).forEach(p=>{ byId[p.id]=p; });
+      ids.forEach(id=>{ const p=byId[id]; if(!p) return; const i=state.passes.findIndex(x=>x.id===id); if(i>=0) state.passes[i]=p; else state.passes.push(p); });
+      const list=ids.map(id=>byId[id]).filter(Boolean).map(p=>passUsageOf(p,true));
+      if(list.length) state.passUsedInfo=list;
+    }
+  }catch(e){ console.error("使った回数券の読み込みに失敗しました",e); }
+}
+// 会計の修正で、回数券・フリーパスの使用を足す／取り消す（足す＝残り1減らして記録、取り消す＝残り1戻して記録を消す）
+async function applyPassFix(addIds,removeIds){
+  const failed=[];
+  for(const id of addIds){
+    const p=state.passes.find(x=>x.id===id); if(!p) continue;
+    try{
+      if(isTicketPass(p)){
+        const r=await sbGet("passes",`?id=eq.${id}`); const cur=Array.isArray(r)&&r[0];
+        if(cur){ const n=Math.max(0,(cur.remaining_count||0)-1); await sbPatch("passes",id,{remaining_count:n,active:n>0}); }
+      }
+      const res=await sbPost("pass_usages",{pass_id:id,booking_id:booking.id,used_date:booking.date});
+      if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"記録できませんでした");
+    }catch(e){ failed.push(`${p.pass_type}（使用の追加）`); }
+  }
+  for(const id of removeIds){
+    const p=state.passes.find(x=>x.id===id)||{pass_type:"回数券"};
+    try{
+      if(isTicketPass(p)){
+        const r=await sbGet("passes",`?id=eq.${id}`); const cur=Array.isArray(r)&&r[0];
+        if(cur){ const n=Math.min(cur.total_count||Infinity,(cur.remaining_count||0)+1); await sbPatch("passes",id,{remaining_count:n,active:true}); }
+      }
+      const uses=await sbGet("pass_usages",`?booking_id=eq.${booking.id}&pass_id=eq.${id}&select=id`);
+      for(const u of (Array.isArray(uses)?uses:[])) await sbDelete("pass_usages",u.id);
+      if(booking.consumed_pass_id===id){ await sbPatch("bookings",booking.id,{consumed_pass_id:null,consumed_pass_type:null}); booking.consumed_pass_id=null; }
+    }catch(e){ failed.push(`${p.pass_type}（使用の取り消し）`); }
+  }
+  await loadUsedPasses();
+  return failed;
+}
+
 // ===== 会計後の修正（金額・内訳・支払方法） =====
 // 新しい会計を作らずに、確定済みの会計そのものを書き換える。変更前後は payment_corrections に記録する
 function startFix(){
   if(!state.alreadyPaid) return;
   state.fixing=state.alreadyPaid;
+  state.usePassIds=[...(state.usedPassIds||[])];
   state.done=false;
   render();
   window.scrollTo(0,0);
@@ -1746,6 +1796,7 @@ function startFix(){
 function cancelFix(){
   const pay=state.fixing;
   state.fixing=null;
+  state.usePassIds=[...(state.usedPassIds||[])];
   if(pay) restorePaidState(pay);
   render();
 }
@@ -1782,10 +1833,26 @@ async function saveFix(){
     ...(acuStaffSupported?{acu_insurance_staff_id:splitFieldsForSave().acu_insurance_staff_id??null}:{}),
   };
   const b=paySnapshot(before);
-  if(JSON.stringify(b)===JSON.stringify(after)){ alert("変更がありません"); return; }
+  const used=state.usedPassIds||[];
+  const passAdd=state.usePassIds.filter(id=>!used.includes(id)), passRemove=used.filter(id=>!state.usePassIds.includes(id));
+  const passNames=ids=>ids.map(id=>(state.passes.find(x=>x.id===id)||{}).pass_type||"回数券").join("、");
+  const passMsg=[passAdd.length?`回数券・フリーパスを使う：${passNames(passAdd)}`:"",passRemove.length?`回数券・フリーパスの使用を取り消す（残り回数を戻す）：${passNames(passRemove)}`:""].filter(Boolean).join("\n");
+  const payChanged=JSON.stringify(b)!==JSON.stringify(after);
+  if(!payChanged&&!passMsg){ alert("変更がありません"); return; }
+  if(!payChanged){
+    if(!confirm(`次の内容を保存します（金額は変わりません）。\n\n${passMsg}\n\nよろしいですか？`)) return;
+    state.saving=true;render();
+    const failed=await applyPassFix(passAdd,passRemove);
+    state.fixing=null; state.saving=false;
+    state.usePassIds=[...(state.usedPassIds||[])];
+    restorePaidState(before);
+    state.fixedMessage=failed.length?"":"回数券・フリーパスの使用を保存しました";
+    if(failed.length) alert(`次の保存に失敗しました。管理画面の回数券管理で残り回数を確認してください。\n${failed.join("\n")}`);
+    render(); return;
+  }
   const isPassItem=l=>/(\d+)回券|(?:FP|フリーパス)\s*\d+\s*ヶ月/.test(l||"");
   const passChanged=JSON.stringify((b.jifee_items||[]).filter(i=>isPassItem(i.label)).map(i=>i.label).sort())!==JSON.stringify(after.jifee_items.filter(i=>isPassItem(i.label)).map(i=>i.label).sort());
-  const reason=prompt(`会計を修正します。\n\n合計 ${fmt(b.total_amount)} → ${fmt(after.total_amount)}\n\n修正の理由を入力してください（例：金額の打ち間違い）`,"");
+  const reason=prompt(`会計を修正します。\n\n合計 ${fmt(b.total_amount)} → ${fmt(after.total_amount)}${passMsg?"\n"+passMsg:""}\n\n修正の理由を入力してください（例：金額の打ち間違い）`,"");
   if(reason===null) return;
   state.saving=true;render();
   try{
@@ -1795,6 +1862,9 @@ async function saveFix(){
       await sbPost("payment_corrections",{payment_id:before.id,booking_id:booking.id,before_data:b,after_data:after,reason:reason.trim()||null,staff_name:currentStaffName()});
     }catch(e){ console.error("修正履歴の保存に失敗しました",e); }
     const updated=res[0];
+    const passFailed=(passAdd.length||passRemove.length)?await applyPassFix(passAdd,passRemove):[];
+    if(passFailed.length) alert(`会計は修正しましたが、次の保存に失敗しました。管理画面の回数券管理で残り回数を確認してください。\n${passFailed.join("\n")}`);
+    state.usePassIds=[...(state.usedPassIds||[])];
     state.paidList=(state.paidList||[]).map(p=>p.id===updated.id?updated:p);
     state.fixing=null;
     state.saving=false;
@@ -1920,6 +1990,8 @@ async function save(){
 
     // レシート表示用に、確定時点の利用内容（消費後の残回数）を固定しておく
     state.passUsedInfo=getPassUsages();
+    // あとで「会計を修正」したときに、この会計で使った券がわかるように
+    state.usedPassIds=usedPasses.filter(p=>!passFailed.includes(p.pass_type)).map(p=>p.id);
     state.done=true;
   }catch(e){
     alert("保存エラー："+e.message+"\n\nログイン状態が切れている可能性があります。お手数ですが管理画面に戻って再ログインしてから、もう一度お試しください。");
@@ -2106,10 +2178,11 @@ function render(){
             </div>
           </div>
           `:``}
-          ${state.passes.length>0&&!state.fixing?`
+          ${state.passes.length>0?`
           <div class="card" style="border:2px solid #7c3aed;">
-            <div class="card-header" style="background:#f5f3ff;color:#6d28d9;">🎫 回数券・フリーパス（お持ちの分）</div>
+            <div class="card-header" style="background:#f5f3ff;color:#6d28d9;">🎫 回数券・フリーパス（お持ちの分）${state.fixing?"　※この会計の修正":""}</div>
             <div class="card-body">
+              ${state.fixing?`<div style="font-size:11px;color:#6d28d9;font-weight:700;margin-bottom:6px;">この会計で使う回数券・フリーパスをタップしてください。「修正を保存する」を押すと、残り回数に反映します（✅を外すと1回戻します）</div>`:""}
               ${state.passes.length>1?`<div style="font-size:11px;color:#6d28d9;font-weight:700;margin-bottom:6px;">今回使うものをすべてタップしてください（回数券とフリーパスなど、いくつでも同時に使えます）</div>`:""}
               ${state.passes.map(p=>{
                 const ticket=isTicketPass(p);
@@ -2120,7 +2193,11 @@ function render(){
                     ${ticket?`残り <b style="color:#7c3aed;font-size:13px;">${p.remaining_count}</b> / ${p.total_count}回`:`フリーパス（回数制限なし）`}
                     　期限 ${p.expiry_date?fmtMD(p.expiry_date):"-"}
                   </div>
-                  ${sel?`<div style="font-size:11px;font-weight:700;color:#6d28d9;margin-top:4px;">${ticket?`今回の会計で1回消費します（${p.remaining_count}回 → ${Math.max(0,p.remaining_count-1)}回）`:`今回はフリーパスを利用します（残数は減りません）`}</div>`:`<div style="font-size:10px;color:#94a3b8;margin-top:4px;">タップすると今回の会計で${ticket?"消費":"利用"}します</div>`}
+                  ${state.fixing?(()=>{ const was=(state.usedPassIds||[]).includes(p.id);
+                    if(was&&sel) return `<div style="font-size:11px;font-weight:700;color:#059669;margin-top:4px;">この会計で使用済み${ticket?"（残りの回数に反映済み）":""}</div>`;
+                    if(was&&!sel) return `<div style="font-size:11px;font-weight:700;color:#dc2626;margin-top:4px;">保存すると使用を取り消します${ticket?`（${p.remaining_count}回 → ${Math.min(p.total_count||Infinity,(p.remaining_count||0)+1)}回）`:""}</div>`;
+                    if(sel) return `<div style="font-size:11px;font-weight:700;color:#6d28d9;margin-top:4px;">保存すると${ticket?`1回消費します（${p.remaining_count}回 → ${Math.max(0,p.remaining_count-1)}回）`:"フリーパスを利用にします"}</div>`;
+                    return `<div style="font-size:10px;color:#94a3b8;margin-top:4px;">タップすると、この会計で${ticket?"消費":"利用"}します</div>`; })():sel?`<div style="font-size:11px;font-weight:700;color:#6d28d9;margin-top:4px;">${ticket?`今回の会計で1回消費します（${p.remaining_count}回 → ${Math.max(0,p.remaining_count-1)}回）`:`今回はフリーパスを利用します（残数は減りません）`}</div>`:`<div style="font-size:10px;color:#94a3b8;margin-top:4px;">タップすると今回の会計で${ticket?"消費":"利用"}します</div>`}
                 </button>`;
               }).join("")}
             </div>
@@ -2396,17 +2473,8 @@ async function init(){
           // 患者管理の「金額修正」から開いた場合は、そのまま修正モードにする
           if(new URLSearchParams(location.search).get("fix")==="1") state.fixing=state.alreadyPaid;
           // 回数券・フリーパスを使っていた場合は、レシートに利用内容を載せる
-          try{
-            const uses=await sbGet("pass_usages",`?booking_id=eq.${booking.id}&order=id.asc`);
-            let ids=[...new Set((Array.isArray(uses)?uses:[]).map(u=>u.pass_id).filter(Boolean))];
-            if(!ids.length&&booking.consumed_pass_id) ids=[booking.consumed_pass_id];
-            if(ids.length){
-              const pr=await sbGet("passes",`?id=in.(${ids.join(",")})`);
-              const byId={}; (Array.isArray(pr)?pr:[]).forEach(p=>{ byId[p.id]=p; });
-              const list=ids.map(id=>byId[id]).filter(Boolean).map(p=>passUsageOf(p,true));
-              if(list.length) state.passUsedInfo=list;
-            }
-          }catch(e){}
+          await loadUsedPasses();
+          state.usePassIds=[...(state.usedPassIds||[])];
         }
       }catch(e){ console.error("会計済みかどうかの確認に失敗しました",e); }
     }
