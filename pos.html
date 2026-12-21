@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>会計 - あんど整骨院</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/churn-logic.js"></script>
+<script src="/milestone-logic.js"></script>
 <script>
 //
 // StarWebPrintBuilder API
@@ -1164,10 +1166,11 @@ function explainPrintError(e,ip){
     EX_DEVICE_NOT_FOUND:"プリンターが見つかりません",
     EX_TIMEOUT:"プリンターの応答がありませんでした（ほかの端末が印刷中か、電源を確認してください）",
     EX_BUSY:"プリンターがほかの端末で使用中です。少し待ってからもう一度お試しください",
+    EX_ENPC_TIMEOUT:"プリンターまではつながりましたが、印刷する部分が応答しませんでした。\n① カバーが閉まっているか・用紙があるか・ランプが赤くないかを確認\n② プリンターの電源を切って10秒待ち、入れ直す（1分ほど待ってから印刷）\n③ ほかの端末やEPSONのアプリでプリンターを使っていないか確認",
     SchemaError:"送ったデータをプリンターが読めませんでした",
     PrintSystemError:"プリンターの内部エラーです（電源を入れ直してください）",
   };
-  if(e&&e.code) return `プリンターがエラーを返しました：${EPOS_ERROR_TEXT[e.code]||e.code}`;
+  if(e&&e.code) return `プリンターがエラーを返しました：${EPOS_ERROR_TEXT[e.code]?EPOS_ERROR_TEXT[e.code]+`（${e.code}）`:e.code}`;
   if(e&&e.name==="AbortError") return `プリンター（${ip}）から15秒たっても返事がありませんでした。プリンターの電源・LANケーブル・Wi-Fiを確認してください。`;
   // ブラウザがプリンターにつなげなかった（すぐにエラーになる）
   return `プリンター（${ip}）につなげませんでした。よくある原因：\n`+
@@ -1177,7 +1180,18 @@ function explainPrintError(e,ip){
     `　→ アドレスバー左のマーク →「ローカルネットワーク」を「許可」にしてください\n`+
     `③ プリンターのIPアドレスが変わった・電源が切れている（今の設定：${ip}）`;
 }
-function sendEposRequest(ip,innerCommands){
+// プリンターが「応答なし・使用中」（印刷はされていない）を返したときは、少し待って1回だけ送り直す
+const EPOS_RETRY_CODES=["EX_ENPC_TIMEOUT","EX_BUSY"];
+function sendEposRequest(ip,innerCommands,retried){
+  return sendEposOnce(ip,innerCommands).catch(e=>{
+    if(!retried&&e&&EPOS_RETRY_CODES.includes(e.code)){
+      showPrintToast("⏳ プリンターの応答待ちのため、3秒後にもう一度送ります…");
+      return new Promise(r=>setTimeout(r,3000)).then(()=>sendEposRequest(ip,innerCommands,true));
+    }
+    throw e;
+  });
+}
+function sendEposOnce(ip,innerCommands){
   const ctrl=typeof AbortController!=="undefined"?new AbortController():null;
   const timer=ctrl?setTimeout(()=>ctrl.abort(),15000):null;
   return fetch(eposEndpoint(ip),{
@@ -1720,11 +1734,61 @@ function renderRefundSection(){
   </div>`;
 }
 
+// この予約で使った回数券・フリーパス（pass_usages。記録が無い古い会計は予約の consumed_pass_id）を読み、
+// レシート用の内容（passUsedInfo）と「使用済み」の一覧（usedPassIds）にする。使い切った券も一覧に出す
+async function loadUsedPasses(){
+  try{
+    const uses=await sbGet("pass_usages",`?booking_id=eq.${booking.id}&order=id.asc`);
+    state.usedFromUsages=Array.isArray(uses)&&uses.length>0;
+    let ids=[...new Set((Array.isArray(uses)?uses:[]).map(u=>u.pass_id).filter(Boolean))];
+    if(!ids.length&&booking.consumed_pass_id) ids=[booking.consumed_pass_id];
+    state.usedPassIds=ids;
+    state.passUsedInfo=null;
+    if(ids.length){
+      const pr=await sbGet("passes",`?id=in.(${ids.join(",")})`);
+      const byId={}; (Array.isArray(pr)?pr:[]).forEach(p=>{ byId[p.id]=p; });
+      ids.forEach(id=>{ const p=byId[id]; if(!p) return; const i=state.passes.findIndex(x=>x.id===id); if(i>=0) state.passes[i]=p; else state.passes.push(p); });
+      const list=ids.map(id=>byId[id]).filter(Boolean).map(p=>passUsageOf(p,true));
+      if(list.length) state.passUsedInfo=list;
+    }
+  }catch(e){ console.error("使った回数券の読み込みに失敗しました",e); }
+}
+// 会計の修正で、回数券・フリーパスの使用を足す／取り消す（足す＝残り1減らして記録、取り消す＝残り1戻して記録を消す）
+async function applyPassFix(addIds,removeIds){
+  const failed=[];
+  for(const id of addIds){
+    const p=state.passes.find(x=>x.id===id); if(!p) continue;
+    try{
+      if(isTicketPass(p)){
+        const r=await sbGet("passes",`?id=eq.${id}`); const cur=Array.isArray(r)&&r[0];
+        if(cur){ const n=Math.max(0,(cur.remaining_count||0)-1); await sbPatch("passes",id,{remaining_count:n,active:n>0}); }
+      }
+      const res=await sbPost("pass_usages",{pass_id:id,booking_id:booking.id,used_date:booking.date});
+      if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"記録できませんでした");
+    }catch(e){ failed.push(`${p.pass_type}（使用の追加）`); }
+  }
+  for(const id of removeIds){
+    const p=state.passes.find(x=>x.id===id)||{pass_type:"回数券"};
+    try{
+      if(isTicketPass(p)){
+        const r=await sbGet("passes",`?id=eq.${id}`); const cur=Array.isArray(r)&&r[0];
+        if(cur){ const n=Math.min(cur.total_count||Infinity,(cur.remaining_count||0)+1); await sbPatch("passes",id,{remaining_count:n,active:true}); }
+      }
+      const uses=await sbGet("pass_usages",`?booking_id=eq.${booking.id}&pass_id=eq.${id}&select=id`);
+      for(const u of (Array.isArray(uses)?uses:[])) await sbDelete("pass_usages",u.id);
+      if(booking.consumed_pass_id===id){ await sbPatch("bookings",booking.id,{consumed_pass_id:null,consumed_pass_type:null}); booking.consumed_pass_id=null; }
+    }catch(e){ failed.push(`${p.pass_type}（使用の取り消し）`); }
+  }
+  await loadUsedPasses();
+  return failed;
+}
+
 // ===== 会計後の修正（金額・内訳・支払方法） =====
 // 新しい会計を作らずに、確定済みの会計そのものを書き換える。変更前後は payment_corrections に記録する
 function startFix(){
   if(!state.alreadyPaid) return;
   state.fixing=state.alreadyPaid;
+  state.usePassIds=[...(state.usedPassIds||[])];
   state.done=false;
   render();
   window.scrollTo(0,0);
@@ -1732,6 +1796,7 @@ function startFix(){
 function cancelFix(){
   const pay=state.fixing;
   state.fixing=null;
+  state.usePassIds=[...(state.usedPassIds||[])];
   if(pay) restorePaidState(pay);
   render();
 }
@@ -1768,10 +1833,26 @@ async function saveFix(){
     ...(acuStaffSupported?{acu_insurance_staff_id:splitFieldsForSave().acu_insurance_staff_id??null}:{}),
   };
   const b=paySnapshot(before);
-  if(JSON.stringify(b)===JSON.stringify(after)){ alert("変更がありません"); return; }
+  const used=state.usedPassIds||[];
+  const passAdd=state.usePassIds.filter(id=>!used.includes(id)), passRemove=used.filter(id=>!state.usePassIds.includes(id));
+  const passNames=ids=>ids.map(id=>(state.passes.find(x=>x.id===id)||{}).pass_type||"回数券").join("、");
+  const passMsg=[passAdd.length?`回数券・フリーパスを使う：${passNames(passAdd)}`:"",passRemove.length?`回数券・フリーパスの使用を取り消す（残り回数を戻す）：${passNames(passRemove)}`:""].filter(Boolean).join("\n");
+  const payChanged=JSON.stringify(b)!==JSON.stringify(after);
+  if(!payChanged&&!passMsg){ alert("変更がありません"); return; }
+  if(!payChanged){
+    if(!confirm(`次の内容を保存します（金額は変わりません）。\n\n${passMsg}\n\nよろしいですか？`)) return;
+    state.saving=true;render();
+    const failed=await applyPassFix(passAdd,passRemove);
+    state.fixing=null; state.saving=false;
+    state.usePassIds=[...(state.usedPassIds||[])];
+    restorePaidState(before);
+    state.fixedMessage=failed.length?"":"回数券・フリーパスの使用を保存しました";
+    if(failed.length) alert(`次の保存に失敗しました。管理画面の回数券管理で残り回数を確認してください。\n${failed.join("\n")}`);
+    render(); return;
+  }
   const isPassItem=l=>/(\d+)回券|(?:FP|フリーパス)\s*\d+\s*ヶ月/.test(l||"");
   const passChanged=JSON.stringify((b.jifee_items||[]).filter(i=>isPassItem(i.label)).map(i=>i.label).sort())!==JSON.stringify(after.jifee_items.filter(i=>isPassItem(i.label)).map(i=>i.label).sort());
-  const reason=prompt(`会計を修正します。\n\n合計 ${fmt(b.total_amount)} → ${fmt(after.total_amount)}\n\n修正の理由を入力してください（例：金額の打ち間違い）`,"");
+  const reason=prompt(`会計を修正します。\n\n合計 ${fmt(b.total_amount)} → ${fmt(after.total_amount)}${passMsg?"\n"+passMsg:""}\n\n修正の理由を入力してください（例：金額の打ち間違い）`,"");
   if(reason===null) return;
   state.saving=true;render();
   try{
@@ -1781,6 +1862,9 @@ async function saveFix(){
       await sbPost("payment_corrections",{payment_id:before.id,booking_id:booking.id,before_data:b,after_data:after,reason:reason.trim()||null,staff_name:currentStaffName()});
     }catch(e){ console.error("修正履歴の保存に失敗しました",e); }
     const updated=res[0];
+    const passFailed=(passAdd.length||passRemove.length)?await applyPassFix(passAdd,passRemove):[];
+    if(passFailed.length) alert(`会計は修正しましたが、次の保存に失敗しました。管理画面の回数券管理で残り回数を確認してください。\n${passFailed.join("\n")}`);
+    state.usePassIds=[...(state.usedPassIds||[])];
     state.paidList=(state.paidList||[]).map(p=>p.id===updated.id?updated:p);
     state.fixing=null;
     state.saving=false;
@@ -1906,6 +1990,8 @@ async function save(){
 
     // レシート表示用に、確定時点の利用内容（消費後の残回数）を固定しておく
     state.passUsedInfo=getPassUsages();
+    // あとで「会計を修正」したときに、この会計で使った券がわかるように
+    state.usedPassIds=usedPasses.filter(p=>!passFailed.includes(p.pass_type)).map(p=>p.id);
     state.done=true;
   }catch(e){
     alert("保存エラー："+e.message+"\n\nログイン状態が切れている可能性があります。お手数ですが管理画面に戻って再ログインしてから、もう一度お試しください。");
@@ -1918,6 +2004,72 @@ async function save(){
 const MARK_REVIEW={requested:{label:"依頼済み",color:"#92400e",bg:"#fef3c7"},got:{label:"獲得",color:"#065f46",bg:"#d1fae5"}};
 const MARK_ACU={guided:{label:"案内済み",color:"#1e40af",bg:"#dbeafe"},handed:{label:"同意書渡し",color:"#92400e",bg:"#fde68a"},received:{label:"同意書受取",color:"#065f46",bg:"#a7f3d0"},got:{label:"獲得",color:"#065f46",bg:"#d1fae5"},no:{label:"✖",color:"#991b1b",bg:"#fee2e2"}};
 function patientMarkKey(name){ return String(name||"").replace(/[\s　]/g,""); }
+// ===== 節目（院と関わって何日目・周年・来院何回目）。計算は milestone-logic.js、設定・記録は管理画面と同じ共有設定 =====
+// 来院＝会計のある日（返金・練習は除く）＋この予約の日（会計前でも今日の来院として数える）
+async function loadMilestone(){
+  const ML=window.MilestoneLogic;
+  if(!ML||!booking||booking.is_training) return;
+  try{
+    const [pays,st]=await Promise.all([
+      sbGet("payments",`?patient_name=eq.${encodeURIComponent(booking.patient_name)}&select=id,booking_id,payment_date,is_refund,is_training&order=payment_date.asc`),
+      sbGet("app_settings","?key=in.(milestone_rules,milestone_gifts)&select=key,value"),
+    ]);
+    const set={}; (Array.isArray(st)?st:[]).forEach(r=>{ try{ set[r.key]=JSON.parse(r.value||"null"); }catch(e){} });
+    const R=ML.normRules(set.milestone_rules);
+    const gifts=set.milestone_gifts&&typeof set.milestone_gifts==="object"?set.milestone_gifts:{};
+    const ds=new Set((Array.isArray(pays)?pays:[]).filter(p=>!p.is_refund&&!p.is_training&&p.payment_date).map(p=>p.payment_date));
+    if(booking.date) ds.add(booking.date);
+    const ref=booking.date||todayStr();
+    const visits=[...ds].sort().map(date=>({date}));
+    const info=ML.forPatient(visits,ref,R);
+    if(!info){ state.milestone=null; return; }
+    const key=patientMarkKey(booking.patient_name);
+    state.milestone={...info,key,ref,gifts:R.gifts,pending:ML.pendingFor(info,key,ref,R,gifts),given:gifts};
+  }catch(e){ console.error("節目の読み込みに失敗しました",e); }
+}
+async function recordMilestone(id,mode){
+  const ML=window.MilestoneLogic, ms=state.milestone;
+  if(!ML||!ms||state.milestoneSaving) return;
+  const m=ms.pending.find(x=>x.id===id); if(!m) return;
+  let gift="";
+  if(mode==="give"){
+    const v=prompt(`${booking.patient_name} 様「${m.label}」にお渡ししたものを入れてください（空でもOK）`,ms.gifts[id]||"");
+    if(v===null) return;
+    gift=v.trim();
+  }else if(!confirm(`${booking.patient_name} 様の「${m.label}」は、今回はお渡ししないことにしますか？\n（管理画面の「節目のプレゼント」で取り消せます）`)) return;
+  state.milestoneSaving=true; render();
+  try{
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    // 保存の直前に最新を読み直して、この1件だけ足す（ほかの端末の記録を消さない）
+    const rows=await sbGet("app_settings","?key=eq.milestone_gifts&select=value");
+    let cur={}; try{ cur=Array.isArray(rows)&&rows[0]?(JSON.parse(rows[0].value||"{}")||{}):{}; }catch(e){ cur={}; }
+    cur[ML.giftKey(ms.key,id)]={date:todayStr(),by:(u&&u.name)||STAFF[booking.staff_id]||"",gift,name:booking.patient_name,label:m.label,...(mode==="skip"?{skipped:true}:{})};
+    const res=await sbUpsert("app_settings",{key:"milestone_gifts",value:JSON.stringify(cur),updated_at:new Date().toISOString()},"key");
+    if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"保存できませんでした");
+    ms.pending=ms.pending.filter(x=>x.id!==id);
+    ms.msg=mode==="give"?`✓ ${m.label}のお渡しを記録しました`:`✓ ${m.label}は「渡さない」にしました`;
+  }catch(e){ alert("保存できませんでした："+e.message+"\n\nログインし直して、もう一度お試しください。"); }
+  state.milestoneSaving=false; render();
+}
+function renderMilestone(){
+  const ms=state.milestone; if(!ms) return "";
+  const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  const next=[ms.nextDays&&`${escH(ms.nextDays.label)}（あと${ms.nextDays.inDays}日・${md(ms.nextDays.date)}）`,ms.nextVisits&&`${escH(ms.nextVisits.label)}（あと${ms.nextVisits.left}回）`].filter(Boolean).join("・");
+  const hot=ms.pending.length>0;
+  return `<div class="card" style="border:2px solid ${hot?"#f59e0b":"#e2e8f0"};">
+    <div class="card-header" style="background:${hot?"#fffbeb":"#f8fafc"};color:${hot?"#92400e":"#334155"};">🤝 院と関わって ${ms.dayNo.toLocaleString()}日目・来院${ms.visitCount}回目<span style="font-weight:600;font-size:11px;color:#64748b;margin-left:6px;">（はじめての来院 ${ms.first.slice(0,4)}/${md(ms.first)}）</span></div>
+    <div class="card-body">
+      ${ms.pending.map(m=>`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fef3c7;border-radius:10px;padding:10px 12px;margin-bottom:6px;">
+        <div style="flex:1;min-width:180px;"><div style="font-size:14px;font-weight:800;color:#92400e;">🎁 ${m.date===ms.ref?"今日":md(m.date)+" に"}「${escH(m.label)}」の節目です</div>
+        ${ms.gifts[m.id]?`<div style="font-size:12px;color:#7c3aed;font-weight:700;margin-top:2px;">おすすめ：${escH(ms.gifts[m.id])}</div>`:""}</div>
+        <button onclick="recordMilestone('${m.id}','give')" ${state.milestoneSaving?"disabled":""} style="padding:8px 14px;border-radius:8px;border:none;background:#059669;color:white;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;">🎁 お渡しした</button>
+        <button onclick="recordMilestone('${m.id}','skip')" ${state.milestoneSaving?"disabled":""} style="padding:8px 12px;border-radius:8px;border:1.5px solid #cbd5e1;background:white;color:#64748b;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">渡さない</button>
+      </div>`).join("")}
+      ${ms.msg?`<div style="font-size:12px;font-weight:700;color:#059669;margin-bottom:4px;">${escH(ms.msg)}</div>`:""}
+      ${next?`<div style="font-size:12px;color:#64748b;">次の節目：${next}</div>`:""}
+    </div>
+  </div>`;
+}
 async function loadPatientMark(){
   try{ const rows=await sbGet("patient_marks",`?patient_key=eq.${encodeURIComponent(patientMarkKey(booking.patient_name))}&limit=1`);
     state.mark=Array.isArray(rows)&&rows[0]?rows[0]:{}; }catch(e){ state.mark={}; }
@@ -1985,6 +2137,7 @@ function render(){
             <button onclick="registerMissingPasses()" style="display:block;width:100%;margin-top:8px;padding:9px;border-radius:8px;border:none;background:#dc2626;color:white;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;">🎫 回数券・フリーパスを登録する</button></div>`:""}
         </div>
         ${state.mark?renderPatientMarks():""}
+        ${renderMilestone()}
         ${renderRefundSection()}
         ${renderReceiptSection()}
         ${renderNextBookings()}
@@ -2013,6 +2166,7 @@ function render(){
       <div class="main-grid">
         <div class="left-col">
           ${state.mark&&!state.fixing?renderPatientMarks():""}
+          ${!state.fixing?renderMilestone():""}
           ${renderPrevPayments()}
           ${isPreOpenPeriod()&&!state.fixing?`
           <div class="card" style="border:2px solid #f59e0b;">
@@ -2024,10 +2178,11 @@ function render(){
             </div>
           </div>
           `:``}
-          ${state.passes.length>0&&!state.fixing?`
+          ${state.passes.length>0?`
           <div class="card" style="border:2px solid #7c3aed;">
-            <div class="card-header" style="background:#f5f3ff;color:#6d28d9;">🎫 回数券・フリーパス（お持ちの分）</div>
+            <div class="card-header" style="background:#f5f3ff;color:#6d28d9;">🎫 回数券・フリーパス（お持ちの分）${state.fixing?"　※この会計の修正":""}</div>
             <div class="card-body">
+              ${state.fixing?`<div style="font-size:11px;color:#6d28d9;font-weight:700;margin-bottom:6px;">この会計で使う回数券・フリーパスをタップしてください。「修正を保存する」を押すと、残り回数に反映します（✅を外すと1回戻します）</div>`:""}
               ${state.passes.length>1?`<div style="font-size:11px;color:#6d28d9;font-weight:700;margin-bottom:6px;">今回使うものをすべてタップしてください（回数券とフリーパスなど、いくつでも同時に使えます）</div>`:""}
               ${state.passes.map(p=>{
                 const ticket=isTicketPass(p);
@@ -2038,7 +2193,11 @@ function render(){
                     ${ticket?`残り <b style="color:#7c3aed;font-size:13px;">${p.remaining_count}</b> / ${p.total_count}回`:`フリーパス（回数制限なし）`}
                     　期限 ${p.expiry_date?fmtMD(p.expiry_date):"-"}
                   </div>
-                  ${sel?`<div style="font-size:11px;font-weight:700;color:#6d28d9;margin-top:4px;">${ticket?`今回の会計で1回消費します（${p.remaining_count}回 → ${Math.max(0,p.remaining_count-1)}回）`:`今回はフリーパスを利用します（残数は減りません）`}</div>`:`<div style="font-size:10px;color:#94a3b8;margin-top:4px;">タップすると今回の会計で${ticket?"消費":"利用"}します</div>`}
+                  ${state.fixing?(()=>{ const was=(state.usedPassIds||[]).includes(p.id);
+                    if(was&&sel) return `<div style="font-size:11px;font-weight:700;color:#059669;margin-top:4px;">この会計で使用済み${ticket?"（残りの回数に反映済み）":""}</div>`;
+                    if(was&&!sel) return `<div style="font-size:11px;font-weight:700;color:#dc2626;margin-top:4px;">保存すると使用を取り消します${ticket?`（${p.remaining_count}回 → ${Math.min(p.total_count||Infinity,(p.remaining_count||0)+1)}回）`:""}</div>`;
+                    if(sel) return `<div style="font-size:11px;font-weight:700;color:#6d28d9;margin-top:4px;">保存すると${ticket?`1回消費します（${p.remaining_count}回 → ${Math.max(0,p.remaining_count-1)}回）`:"フリーパスを利用にします"}</div>`;
+                    return `<div style="font-size:10px;color:#94a3b8;margin-top:4px;">タップすると、この会計で${ticket?"消費":"利用"}します</div>`; })():sel?`<div style="font-size:11px;font-weight:700;color:#6d28d9;margin-top:4px;">${ticket?`今回の会計で1回消費します（${p.remaining_count}回 → ${Math.max(0,p.remaining_count-1)}回）`:`今回はフリーパスを利用します（残数は減りません）`}</div>`:`<div style="font-size:10px;color:#94a3b8;margin-top:4px;">タップすると今回の会計で${ticket?"消費":"利用"}します</div>`}
                 </button>`;
               }).join("")}
             </div>
@@ -2247,6 +2406,7 @@ async function init(){
     loadPrevPayments().then(()=>{ try{ if(!state.done&&!state.saving) render(); }catch(e){} }).catch(()=>{});
     // 口コミ・鍼灸保険の印も、画面表示を止めずに読み込む
     loadPatientMark().then(()=>{ try{ if(!state.saving) render(); }catch(e){} }).catch(()=>{});
+    loadMilestone().then(()=>{ try{ if(!state.saving) render(); }catch(e){} }).catch(()=>{});
     document.getElementById("patientBadge").textContent=booking.patient_name+" 様";
     if(booking.is_training){ document.getElementById("trainingBanner").style.display="block"; }
     // レシート発行頻度の希望（問診票または過去の会計時の設定）を読み込む
@@ -2313,17 +2473,8 @@ async function init(){
           // 患者管理の「金額修正」から開いた場合は、そのまま修正モードにする
           if(new URLSearchParams(location.search).get("fix")==="1") state.fixing=state.alreadyPaid;
           // 回数券・フリーパスを使っていた場合は、レシートに利用内容を載せる
-          try{
-            const uses=await sbGet("pass_usages",`?booking_id=eq.${booking.id}&order=id.asc`);
-            let ids=[...new Set((Array.isArray(uses)?uses:[]).map(u=>u.pass_id).filter(Boolean))];
-            if(!ids.length&&booking.consumed_pass_id) ids=[booking.consumed_pass_id];
-            if(ids.length){
-              const pr=await sbGet("passes",`?id=in.(${ids.join(",")})`);
-              const byId={}; (Array.isArray(pr)?pr:[]).forEach(p=>{ byId[p.id]=p; });
-              const list=ids.map(id=>byId[id]).filter(Boolean).map(p=>passUsageOf(p,true));
-              if(list.length) state.passUsedInfo=list;
-            }
-          }catch(e){}
+          await loadUsedPasses();
+          state.usePassIds=[...(state.usedPassIds||[])];
         }
       }catch(e){ console.error("会計済みかどうかの確認に失敗しました",e); }
     }
