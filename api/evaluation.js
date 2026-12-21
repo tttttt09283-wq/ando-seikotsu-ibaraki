@@ -24,6 +24,7 @@ import { CAREER_SHEET_ID, loadModel, invalidateModel, loadNewPatients, authentic
 import { loadProductivityInputs, employeeFor } from "../lib/productivity-data.js";
 import { loadReviewData, reviewForClinics } from "../lib/reviews-data.js";
 import { REVIEW_GRADES, policyAppliesTo } from "../lib/reviews.js";
+import { trialMonth, trialHalf, trialSummary } from "../lib/trial.js";
 import { EVENT_SHEET, EVENT_HEADER, MAX_EVENT_BONUS, eventBonusMap, groupEvents, normDate } from "../lib/events.js";
 import {
   ITEM_SHEET, RECORD_SHEET, RECORD_HEADER, DEFAULT_ITEMS, ADDED_DEFAULT_ITEMS, COMMON_GRADE,
@@ -402,6 +403,31 @@ async function resetItems() {
   await batchUpdate(CAREER_SHEET_ID, [{ range: `'${ITEM_SHEET}'!A1:K${rows.length}`, values: rows }]);
 }
 
+// ===== 上期の試算（社長・GMだけ）：自動で入る数字だけで、全員の月次評価の「数値」を試しに計算する =====
+// 評価項目・自動の値は月次評価と同じ作り方（evalItems・autoValues・口コミ）。手入力・5段階・KDIは入れない
+export function buildTrial({ model, np, sheets, monthKey }) {
+  const membership = deptMembership(model, sheets.staffSettings, sheets.items);
+  const nowKey = monthKeyOf(new Date(Date.now() + 9 * 3600 * 1000));
+  const months = halfMonthKeys(monthKey).filter((k) => k <= nowKey);
+  const people = [];
+  for (const person of model.people) {
+    if (!itemsFor(sheets.items, person.grade)) continue;
+    const track = trackOf(sheets, person.key);
+    const rows = months.map((key) => {
+      const level = evalGradeAt(person, key);
+      const pk = { ...person, clinics: clinicsAt(person, key), level, grade: trackGradeFor(level, track) };
+      const its = evalItems(sheets, np, pk, membership.get(person.key) || [], kdiFor(sheets.kdi, person.key, pk.grade).items, person, key);
+      if (!its) return null;
+      const auto = withReviewAuto(autoValues(model, pk, key, np), sheets, np, pk, key);
+      return { month: key, grade: pk.grade, ...trialMonth(its, auto) };
+    }).filter(Boolean);
+    if (!rows.length) continue;
+    const grade = rows[rows.length - 1].grade;
+    people.push({ key: person.key, name: person.name, grade, clinics: person.clinics, months: rows, halfRate: trialHalf(rows) });
+  }
+  return { month: monthKey, months, people, summary: trialSummary(people), gradeLabels: GRADE_LABELS, error: np && np.error ? np.error : null };
+}
+
 // ===== キャリアコース・個人KDI・コース別給与 =====
 function trackOf(sheets, key) {
   const t = sheets.tracks && sheets.tracks.get(key);
@@ -557,6 +583,15 @@ export default async function handler(req, res) {
   const body = req.body || {};
   let monthKey = (req.method === "POST" ? body.month : req.query && req.query.month) || monthKeyOf(new Date(Date.now() + 9 * 3600 * 1000));
   if (!parseMonthKey(monthKey)) monthKey = monthKeyOf(new Date());
+  if (req.query && req.query.__trial) {
+    if (!(isAdmin || viewer.scope === "all")) { res.status(403).json({ error: "上期の試算は社長・GMだけが見られます" }); return; }
+    try {
+      res.status(200).json(buildTrial({ model, np, sheets: await loadSheets(), monthKey }));
+    } catch (e) {
+      res.status(500).json({ error: e.message || String(e) });
+    }
+    return;
+  }
 
   try {
     if (req.method === "POST") {
