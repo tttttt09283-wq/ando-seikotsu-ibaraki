@@ -324,7 +324,7 @@ async function savePayroll(month) {
 async function logout() {
   ssSet(PIN_KEY, null);
   await supabaseClient.auth.signOut().catch(() => {});
-  data = null; halfKey = null; evalData = null; evalSelected = null; loginsData = null; reviewData = null; view = "incentive";
+  data = null; halfKey = null; evalData = null; evalSelected = null; loginsData = null; reviewData = null; trialData = null; view = "incentive";
   renderLogin();
 }
 
@@ -336,10 +336,10 @@ function render() {
   document.getElementById("topActions").innerHTML =
     `<a class="btn btn-outline" style="text-decoration:none;" href="/manual">📘 マニュアル</a>` +
     `<a class="btn btn-outline" style="text-decoration:none;" href="/mandala">🧭 マンダラ・KDI</a>` +
-    `<button class="btn btn-outline" onclick="${view === "evaluation" ? "loadEval(true)" : view === "reviews" ? "loadReviews(true)" : view === "logins" ? "loginsData=null;render()" : "load(true)"}">↻ 最新に更新</button>` +
+    `<button class="btn btn-outline" onclick="${view === "evaluation" ? "loadEval(true)" : view === "reviews" ? "loadReviews(true)" : view === "trial" ? "loadTrial(true)" : view === "logins" ? "loginsData=null;render()" : "load(true)"}">↻ 最新に更新</button>` +
     `<button class="btn btn-outline" onclick="logout()">ログアウト</button>`;
 
-  const tabs = `<div class="tabs"><button class="tab ${view === "incentive" ? "sel" : ""}" onclick="view='incentive';render()">💰 インセンティブ</button><button class="tab ${view === "evaluation" ? "sel" : ""}" onclick="view='evaluation';render()">📝 月次評価</button><button class="tab ${view === "reviews" ? "sel" : ""}" onclick="view='reviews';render()">⭐ 口コミ（院別）</button>${data.canManageLogins ? `<button class="tab ${view === "logins" ? "sel" : ""}" onclick="view='logins';render()">🔑 ログイン設定</button>` : ""}</div>`;
+  const tabs = `<div class="tabs"><button class="tab ${view === "incentive" ? "sel" : ""}" onclick="view='incentive';render()">💰 インセンティブ</button><button class="tab ${view === "evaluation" ? "sel" : ""}" onclick="view='evaluation';render()">📝 月次評価</button><button class="tab ${view === "reviews" ? "sel" : ""}" onclick="view='reviews';render()">⭐ 口コミ（院別）</button>${data.isAdmin || data.viewer.scope === "all" ? `<button class="tab ${view === "trial" ? "sel" : ""}" onclick="view='trial';render()">🧪 試算</button>` : ""}${data.canManageLogins ? `<button class="tab ${view === "logins" ? "sel" : ""}" onclick="view='logins';render()">🔑 ログイン設定</button>` : ""}</div>`;
   root.classList.toggle("wide", view === "evaluation" && !!itemEditor); // 表形式の設定画面は横に広く
   root.classList.toggle("with-side", view === "incentive");
   if (view === "evaluation") {
@@ -348,6 +348,10 @@ function render() {
   }
   if (view === "reviews") {
     root.innerHTML = tabs + renderReviews();
+    return;
+  }
+  if (view === "trial") {
+    root.innerHTML = tabs + renderTrial();
     return;
   }
   if (view === "logins") {
@@ -561,6 +565,64 @@ function rulesCard() {
 }
 
 // ===== 月次評価 =====
+// ===== 上期の試算（社長・GM）：自動で入る数字だけで、全員の月次評価の「数値」を試しに計算する =====
+let trialData = null, trialMonthKey = null, trialLoading = false, trialGrade = "";
+async function loadTrial(refresh) {
+  if (trialLoading) return;
+  trialLoading = true;
+  if (view === "trial") root.innerHTML = `<div class="center">試算しています（全員・各月）...</div>`;
+  try {
+    const auth = await authHeader();
+    if (!auth) { renderLogin(); return; }
+    const res = await fetch(`/api/evaluation?__trial=1&month=${encodeURIComponent(trialMonthKey || "")}${refresh ? "&refresh=1" : ""}`, { headers: { Authorization: auth } });
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 401) { renderLogin(json.error); return; }
+    if (!res.ok) throw new Error(json.error || `読み込みに失敗しました（HTTP ${res.status}）`);
+    trialData = json; trialMonthKey = json.month;
+    if (!trialGrade || !json.summary.some((g) => g.grade === trialGrade)) trialGrade = (json.summary[0] || {}).grade || "";
+  } catch (e) { trialData = { error: e.message }; }
+  finally { trialLoading = false; }
+  render();
+}
+const halfName = (k) => { const [y, m] = k.split("-").map(Number); return m >= 7 ? `${y}年7〜12月（上期）` : `${y}年1〜6月（下期）`; };
+const trPct = (r) => (r === null || r === undefined ? "-" : `${Math.round(r * 1000) / 10}%`);
+const trColor = (r) => (r === null || r === undefined ? "#94a3b8" : r >= 1 ? "#16a34a" : r >= 0.7 ? "#ca8a04" : "#dc2626");
+function trVal(v, unit) {
+  if (v === null || v === undefined) return "-";
+  if (unit === "円") return v >= 10000 ? `${Math.round(v / 1000) / 10}万円` : `${Math.round(v).toLocaleString("ja-JP")}円`;
+  return `${Math.round(v * 10) / 10}${unit || ""}`;
+}
+function trTarget(r) { return r.targetText || (r.target === null || r.target === undefined ? "-" : `${trVal(r.target, r.unit)}${r.direction || ""}`); }
+function renderTrial() {
+  if (!trialData && !trialLoading) { loadTrial(); return `<div class="center">試算しています（全員・各月）...</div>`; }
+  if (!trialData) return `<div class="center">試算しています（全員・各月）...</div>`;
+  if (trialData.error && !trialData.people) return `<div class="card"><div class="card-b"><div class="err">${esc(trialData.error)}</div><button class="btn btn-blue" onclick="trialData=null;render()">もう一度読み込む</button></div></div>`;
+  const d = trialData, labels = d.gradeLabels || {};
+  const g = d.summary.find((x) => x.grade === trialGrade) || d.summary[0];
+  let html = `<div class="card"><div class="card-h">🧪 試算：${esc(halfName(d.month))}<span style="display:flex;gap:6px;"><button class="chip" onclick="trialMonthKey=shiftMonth(trialMonthKey,-6);trialData=null;render()">◀ 前の半期</button><button class="chip" onclick="trialMonthKey=shiftMonth(trialMonthKey,6);trialData=null;render()">次の半期 ▶</button></span></div><div class="card-b">
+    <div class="small" style="line-height:1.8;">月次評価と同じ目標・計算で、<b>自動で入る数字だけ</b>を使って試算しています（入力・保存はしません）。手で入れる数字・上司の5段階・KDIは入っていないので、本番の点数とは違います。対象の月：${d.months.map((m) => esc(monthLabel(m))).join("・") || "なし"}</div>
+    <div class="small" style="margin-top:4px;">目安：目標に届いた人が<b>8割以上</b>なら目標が低め、<b>2割未満</b>なら高めかもしれません。目標は「📝 月次評価」の評価項目の設定（個人売上は本部システムのクラス別の個人生産性）で変えられます。</div>
+    ${d.error ? `<div class="err" style="margin-top:6px;">${esc(d.error)}</div>` : ""}
+    <div class="chip-row" style="margin-top:10px;">${d.summary.map((x) => `<button class="chip ${x.grade === (g && g.grade) ? "sel" : ""}" onclick="trialGrade='${esc(x.grade)}';render()">${esc(labels[x.grade] || x.grade)}（${x.people}人）</button>`).join("")}</div>
+  </div></div>`;
+  if (!g) return html + `<div class="card"><div class="card-b muted">試算できる人がいません。</div></div>`;
+  html += `<div class="card"><div class="card-h">📊 ${esc(labels[g.grade] || g.grade)}：項目ごとのまとめ（${g.people}人・平均 ${trPct(g.avgRate)}）</div><div class="card-b"><div class="scroll"><table>
+    <tr><th class="l">項目</th><th>目標</th><th>データ（人・月）</th><th>平均達成率</th><th>目標に届いた割合</th><th class="l">目安</th></tr>
+    ${g.items.map((r) => r.auto ? `<tr><td class="l">${esc(r.label)}</td><td>${esc(trTarget(r))}</td><td>${r.n}</td><td style="color:${trColor(r.avg)};font-weight:800;">${trPct(r.avg)}</td><td>${trPct(r.share)}</td><td class="l"><b style="color:${r.hint === "高め？" ? "#dc2626" : r.hint === "低め？" ? "#2563eb" : "#64748b"};">${esc(r.hint)}</b></td></tr>`
+      : `<tr><td class="l">${esc(r.label)}</td><td>${esc(trTarget(r))}</td><td colspan="4" class="l small">手で入れる数字のため試算に入りません</td></tr>`).join("")}
+  </table></div></div></div>`;
+  const people = d.people.filter((p) => p.grade === g.grade).sort((a, b) => (b.halfRate ?? -1) - (a.halfRate ?? -1));
+  html += `<div class="card"><div class="card-h">👥 一人ずつ（自動の数字の達成率・月別）</div><div class="card-b"><div class="scroll"><table>
+    <tr><th class="l">氏名</th><th class="l">院</th>${d.months.map((m) => `<th>${Number(m.slice(5))}月</th>`).join("")}<th>半期平均</th></tr>
+    ${people.map((p) => `<tr><td class="l"><b>${esc(p.name)}</b></td>
+      <td class="l small">${esc((p.clinics || []).join("・"))}</td>
+      ${d.months.map((k) => { const m = p.months.find((x) => x.month === k); return `<td style="color:${trColor(m && m.autoRate)};font-weight:800;">${m ? trPct(m.autoRate) : "-"}</td>`; }).join("")}
+      <td style="color:${trColor(p.halfRate)};font-weight:800;">${trPct(p.halfRate)}</td></tr>`).join("")}
+  </table></div><div class="small" style="margin-top:6px;">達成率は、自動で入った数値の項目だけを配点で重みづけして平均したものです（100%が満点）。下の名前を押すと、月ごとの項目の実績が見られます。</div>
+    ${people.map((p) => `<details style="margin-top:8px;"><summary><b>${esc(p.name)}</b> <span class="small">の月ごとの実績</span></summary>${p.months.map((m) => `<div class="small" style="margin-top:4px;"><b>${esc(monthLabel(m.month))}</b>：${m.items.filter((r) => r.auto && r.value != null).map((r) => `${esc(r.label)} ${trVal(r.value, r.unit)}／${esc(trTarget(r))}（<span style="color:${trColor(r.ach)};">${trPct(r.ach)}</span>）`).join("、") || "自動の数字はまだありません"}${m.missingAuto.length ? `<br><span class="warn">数字がまだ無い：${esc(m.missingAuto.join("・"))}</span>` : ""}</div>`).join("")}</details>`).join("")}</div></div>`;
+  return html;
+}
+
 // ===== 院別口コミ管理・全社ダッシュボード（/api/evaluation?__reviews=1） =====
 // 口コミは院全体の成果。目標 ＝ 前月の自院新患数 × 30%（切り上げ）、実績 ＝ 当月末の口コミ件数 − 前月末の件数
 let reviewData = null, reviewMonth = null, reviewLoading = false, reviewMsg = "";
