@@ -9947,6 +9947,8 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
 
   // 患者選択時に施術録を取得
   async function selectPatient(name,initialTab){
+    // 別の患者様を開いたら、前の方の編集欄は閉じる（開いたままだと、前の方の内容で新しい方を上書きしてしまう）
+    setEditMode(false);
     setSelPatient(name);
     setActiveTab(initialTab||"intake");
     setLoadingDetail(true);
@@ -9999,7 +10001,8 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
 
   function openEdit(){
     if(!firstBk) return;
-    setEditForm({name:selPatient||"",kana:patientInfo.patient_kana||"",phone:patientInfo.phone||"",address:patientInfo.address||"",karte_no:patientInfo.karte_no||""});
+    // forPatient：どの患者様の編集か（別の患者様に切り替えたあとに、前の方の内容で上書きしないため）
+    setEditForm({forPatient:selPatient,name:selPatient||"",kana:patientInfo.patient_kana||"",phone:patientInfo.phone||"",address:patientInfo.address||"",karte_no:patientInfo.karte_no||""});
     setEditMode(true);
   }
 
@@ -10011,6 +10014,8 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
   async function saveEdit(){
     const newName=editForm.name.trim();
     if(!newName||!latestBk) return;
+    // 編集を開いた患者様と、いま選んでいる患者様が違うときは保存しない（前の方の名前・電話で上書きしてしまうのを防ぐ）
+    if(editForm.forPatient!==selPatient){ alert("別の患者様に切り替わったため、編集を閉じました。もう一度「✏️ 情報編集」を押してください。"); setEditMode(false); return; }
     const targets=editableBks.length>0?editableBks:[latestBk];
     const nameChanged=newName!==selPatient;
     const kanaChanged=(editForm.kana||"").trim()!==(patientInfo.patient_kana||"");
