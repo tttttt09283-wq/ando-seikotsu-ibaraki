@@ -566,7 +566,7 @@ function rulesCard() {
 
 // ===== 月次評価 =====
 // ===== 上期の試算（社長・GM）：自動で入る数字だけで、全員の月次評価の「数値」を試しに計算する =====
-let trialData = null, trialMonthKey = null, trialLoading = false, trialGrade = "";
+let trialData = null, trialMonthKey = null, trialLoading = false, trialGrade = "", trialMetric = "rate";
 async function loadTrial(refresh) {
   if (trialLoading) return;
   trialLoading = true;
@@ -606,20 +606,43 @@ function renderTrial() {
     <div class="chip-row" style="margin-top:10px;">${d.summary.map((x) => `<button class="chip ${x.grade === (g && g.grade) ? "sel" : ""}" onclick="trialGrade='${esc(x.grade)}';render()">${esc(labels[x.grade] || x.grade)}（${x.people}人）</button>`).join("")}</div>
   </div></div>`;
   if (!g) return html + `<div class="card"><div class="card-b muted">試算できる人がいません。</div></div>`;
+  const hintColor = (h) => (h === "高め？" ? "#dc2626" : h === "低め？" ? "#2563eb" : "#64748b");
   html += `<div class="card"><div class="card-h">📊 ${esc(labels[g.grade] || g.grade)}：項目ごとのまとめ（${g.people}人・平均 ${trPct(g.avgRate)}）</div><div class="card-b"><div class="scroll"><table>
-    <tr><th class="l">項目</th><th>目標</th><th>データ（人・月）</th><th>平均達成率</th><th>目標に届いた割合</th><th class="l">目安</th></tr>
-    ${g.items.map((r) => r.auto ? `<tr><td class="l">${esc(r.label)}</td><td>${esc(trTarget(r))}</td><td>${r.n}</td><td style="color:${trColor(r.avg)};font-weight:800;">${trPct(r.avg)}</td><td>${trPct(r.share)}</td><td class="l"><b style="color:${r.hint === "高め？" ? "#dc2626" : r.hint === "低め？" ? "#2563eb" : "#64748b"};">${esc(r.hint)}</b></td></tr>`
-      : `<tr><td class="l">${esc(r.label)}</td><td>${esc(trTarget(r))}</td><td colspan="4" class="l small">手で入れる数字のため試算に入りません</td></tr>`).join("")}
+    <tr><th class="l">項目</th><th>目標</th><th>平均の実績（1人・1か月）</th><th>データ（人・月）</th><th>平均達成率</th><th>目標に届いた割合</th><th class="l">目安</th></tr>
+    ${g.items.map((r) => r.ref ? `<tr><td class="l">${esc(r.label)} <span class="small">（参考）</span></td><td>-</td><td style="font-weight:800;">${trVal(r.avgValue, r.unit)}</td><td>${r.vn}</td><td colspan="3" class="l small">評価項目に無いので点数には入りません（目標を決める参考）</td></tr>`
+      : r.auto ? `<tr><td class="l">${esc(r.label)}</td><td>${esc(trTarget(r))}</td><td style="font-weight:800;">${trVal(r.avgValue, r.unit)}</td><td>${r.n}</td><td style="color:${trColor(r.avg)};font-weight:800;">${trPct(r.avg)}</td><td>${trPct(r.share)}</td><td class="l"><b style="color:${hintColor(r.hint)};">${esc(r.hint)}</b></td></tr>`
+      : `<tr><td class="l">${esc(r.label)}</td><td>${esc(trTarget(r))}</td><td colspan="5" class="l small">手で入れる数字のため試算に入りません</td></tr>`).join("")}
   </table></div></div></div>`;
-  const people = d.people.filter((p) => p.grade === g.grade).sort((a, b) => (b.halfRate ?? -1) - (a.halfRate ?? -1));
-  html += `<div class="card"><div class="card-h">👥 一人ずつ（自動の数字の達成率・月別）</div><div class="card-b"><div class="scroll"><table>
-    <tr><th class="l">氏名</th><th class="l">院</th>${d.months.map((m) => `<th>${Number(m.slice(5))}月</th>`).join("")}<th>半期平均</th></tr>
-    ${people.map((p) => `<tr><td class="l"><b>${esc(p.name)}</b></td>
+  const people = d.people.filter((p) => p.grade === g.grade);
+  // 一人ずつの表で見るもの：達成率、または項目の実績（数字）
+  const metrics = [{ id: "rate", label: "達成率（%）" }, ...g.items.filter((r) => r.auto).map((r) => ({ id: r.id, label: r.label, unit: r.unit, ref: r.ref }))];
+  const met = metrics.find((x) => x.id === trialMetric) || metrics[0];
+  const cellOf = (p, k) => {
+    const m = p.months.find((x) => x.month === k);
+    if (!m) return null;
+    if (met.id === "rate") return { v: m.autoRate, ach: m.autoRate };
+    const r = [...m.items, ...(m.refs || [])].find((x) => x.id === met.id);
+    return r ? { v: r.value, ach: r.ref ? undefined : r.ach } : null;
+  };
+  const summable = met.id !== "rate" && ["円", "人", "名", "件", "回"].includes(met.unit);
+  const halfOf = (p) => {
+    if (met.id === "rate") return { avg: p.halfRate, sum: null };
+    const vs = d.months.map((k) => cellOf(p, k)).filter((c) => c && c.v !== null && c.v !== undefined).map((c) => c.v);
+    return { avg: vs.length ? vs.reduce((a, v) => a + v, 0) / vs.length : null, sum: vs.length ? vs.reduce((a, v) => a + v, 0) : null };
+  };
+  const show = (c) => (!c ? "-" : met.id === "rate" ? trPct(c.v) : trVal(c.v, met.unit));
+  const color = (c) => (c && c.ach !== undefined ? trColor(c.ach) : "#0f172a");
+  const sorted = [...people].sort((a, b) => (halfOf(b).avg ?? -1) - (halfOf(a).avg ?? -1));
+  html += `<div class="card"><div class="card-h">👥 一人ずつ（月別）</div><div class="card-b">
+    <div class="chip-row" style="margin-bottom:8px;">${metrics.map((x) => `<button class="chip ${x.id === met.id ? "sel" : ""}" onclick="trialMetric='${esc(x.id)}';render()">${esc(x.label)}${x.ref ? "（参考）" : ""}</button>`).join("")}</div>
+    <div class="scroll"><table>
+    <tr><th class="l">氏名</th><th class="l">院</th>${d.months.map((m) => `<th>${Number(m.slice(5))}月</th>`).join("")}<th>半期平均</th>${summable ? "<th>半期合計</th>" : ""}</tr>
+    ${sorted.map((p) => { const h = halfOf(p); return `<tr><td class="l"><b>${esc(p.name)}</b></td>
       <td class="l small">${esc((p.clinics || []).join("・"))}</td>
-      ${d.months.map((k) => { const m = p.months.find((x) => x.month === k); return `<td style="color:${trColor(m && m.autoRate)};font-weight:800;">${m ? trPct(m.autoRate) : "-"}</td>`; }).join("")}
-      <td style="color:${trColor(p.halfRate)};font-weight:800;">${trPct(p.halfRate)}</td></tr>`).join("")}
-  </table></div><div class="small" style="margin-top:6px;">達成率は、自動で入った数値の項目だけを配点で重みづけして平均したものです（100%が満点）。下の名前を押すと、月ごとの項目の実績が見られます。</div>
-    ${people.map((p) => `<details style="margin-top:8px;"><summary><b>${esc(p.name)}</b> <span class="small">の月ごとの実績</span></summary>${p.months.map((m) => `<div class="small" style="margin-top:4px;"><b>${esc(monthLabel(m.month))}</b>：${m.items.filter((r) => r.auto && r.value != null).map((r) => `${esc(r.label)} ${trVal(r.value, r.unit)}／${esc(trTarget(r))}（<span style="color:${trColor(r.ach)};">${trPct(r.ach)}</span>）`).join("、") || "自動の数字はまだありません"}${m.missingAuto.length ? `<br><span class="warn">数字がまだ無い：${esc(m.missingAuto.join("・"))}</span>` : ""}</div>`).join("")}</details>`).join("")}</div></div>`;
+      ${d.months.map((k) => { const c = cellOf(p, k); return `<td style="color:${color(c)};font-weight:800;">${show(c)}</td>`; }).join("")}
+      <td style="font-weight:800;${met.id === "rate" ? `color:${trColor(h.avg)};` : ""}">${met.id === "rate" ? trPct(h.avg) : trVal(h.avg, met.unit)}</td>${summable ? `<td>${trVal(h.sum, met.unit)}</td>` : ""}</tr>`; }).join("")}
+  </table></div><div class="small" style="margin-top:6px;">上のボタンで、達成率（%）と各項目の実績（数字）を切り替えられます。数字の色は目標に届いたか（緑：届いた・黄：7割以上・赤：7割未満）。達成率は、自動で入った数値の項目だけを配点で重みづけして平均したものです（100%が満点）。下の名前を押すと、月ごとの項目の実績が見られます。</div>
+    ${sorted.map((p) => `<details style="margin-top:8px;"><summary><b>${esc(p.name)}</b> <span class="small">の月ごとの実績</span></summary>${p.months.map((m) => `<div class="small" style="margin-top:4px;"><b>${esc(monthLabel(m.month))}</b>：${m.items.filter((r) => r.auto && r.value != null).map((r) => `${esc(r.label)} ${trVal(r.value, r.unit)}／${esc(trTarget(r))}（<span style="color:${trColor(r.ach)};">${trPct(r.ach)}</span>）`).join("、") || "自動の数字はまだありません"}${(m.refs || []).filter((r) => r.value != null).map((r) => `、${esc(r.label)} ${trVal(r.value, r.unit)}（参考）`).join("")}${m.missingAuto.length ? `<br><span class="warn">数字がまだ無い：${esc(m.missingAuto.join("・"))}</span>` : ""}</div>`).join("")}</details>`).join("")}</div></div>`;
   return html;
 }
 
