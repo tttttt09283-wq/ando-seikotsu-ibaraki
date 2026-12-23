@@ -30,16 +30,17 @@ test("人件費台帳を院ごとに合計して予算にする（院の名前�
 });
 
 const items = withAddedDefaults(DEFAULT_ITEMS);
-test("個人売上は点数から外し、その配点を自院の売上予算達成率へ移す（満点は変わらない）", () => {
+test("個人売上・自院の人件費率は点数から外し、その配点を自院の売上予算達成率へ移す（満点は変わらない）", () => {
   for (const g of ["G1", "G2", "G3", "G4", "S1"]) {
     const before = itemsFor(items, g, [], DEFAULT_DIST);
     const after = withContribution(before);
     const ps = before.find((x) => x.id === "personal_sales");
     assert.ok(ps, `${g} には元々個人売上がある`);
-    assert.ok(!after.some((x) => x.id === "personal_sales"), `${g} から個人売上が外れる`);
+    assert.ok(!after.some((x) => x.id === "personal_sales" || x.auto === "clinic_labor"), `${g} から個人売上・自院の人件費率が外れる`);
+    const moved = before.filter((x) => x.id === "personal_sales" || x.auto === "clinic_labor").reduce((a, x) => a + x.points, 0);
     const cb = after.find((x) => x.auto === "clinic_budget");
     const cbBefore = before.find((x) => x.auto === "clinic_budget");
-    assert.ok(Math.abs(cb.points - ((cbBefore ? cbBefore.points : 0) + ps.points)) < 1e-9, `${g} の配点が移る`);
+    assert.ok(Math.abs(cb.points - ((cbBefore ? cbBefore.points : 0) + moved)) < 1e-9, `${g} の配点が移る`);
     const sum = (l) => l.reduce((a, x) => a + x.points, 0);
     assert.ok(Math.abs(sum(after) - sum(before)) < 1e-9, `${g} の満点は同じ`);
     assert.match(cb.note, /人件費 ×1\.15/);
@@ -64,4 +65,40 @@ test("自院の売上予算達成率は院の予算（人件費×1.15×3）で�
   const r = scoreMonth(its, { clinic_budget: auto.clinic_budget }, {});
   assert.ok(r.lines.find((l) => l.id === "clinic_budget").points > 0);
   assert.ok(!r.lines.some((l) => l.id === "personal_sales"));
+});
+
+test("会社の人件費率の目安：10店舗まで40〜45%、11店舗から45〜50%（社保込み）。全社の人件費率の目標は目安の上限", () => {
+  assert.deepEqual([E.laborRange({ stores: 7 }).min, E.laborRange({ stores: 7 }).max], [0.40, 0.45]);
+  assert.equal(E.laborRange({ stores: 10 }).max, 0.45);
+  assert.deepEqual([E.laborRange({ stores: 11 }).min, E.laborRange({ stores: 11 }).max], [0.45, 0.50]);
+  assert.equal(E.laborRange({ stores: 7 }).label, "40〜45%");
+  assert.equal(E.laborStatus(0.46, E.laborRange({ stores: 7 })), "high");
+  assert.equal(E.laborStatus(0.42, E.laborRange({ stores: 7 })), "ok");
+  assert.equal(E.laborStatus(0.38, E.laborRange({ stores: 7 })), "low");
+  assert.equal(E.laborStatus(null, E.laborRange({ stores: 7 })), null);
+  const g6 = (stores) => withContribution(itemsFor(items, "G6", [], DEFAULT_DIST), { stores }).find((x) => x.auto === "company_labor").target;
+  assert.equal(g6(7), 45);
+  assert.equal(g6(11), 50);
+});
+
+test("会社の数字：院の予算＝人件費×1.15×3、会社の人件費率＝（院＋本部）×1.15÷売上。売上が未入力の院は率に入れない", () => {
+  const c = E.companyNumbers({
+    clinics: [{ name: "A", labor: 1000000, sales: 3450000 }, { name: "B", labor: 1000000, sales: 3000000 }, { name: "C", labor: 1000000, sales: null }],
+    hqLabor: 600000, stores: 3,
+  });
+  assert.equal(c.rows[0].budget, 3450000);
+  assert.equal(c.rows[0].rate, 1);
+  assert.equal(c.budget, 3450000 * 3);
+  assert.equal(c.sales, 6450000);
+  assert.ok(Math.abs(c.rate - 6450000 / 6900000) < 1e-12);       // 売上が入っている院の予算とくらべる
+  assert.ok(Math.abs(c.laborSoc - 3600000 * 1.15) < 1e-6);        // 院3＋本部の人件費（社保込み）
+  assert.ok(Math.abs(c.laborRatio - (3600000 * 1.15) / 6450000) < 1e-12);
+  assert.ok(Math.abs(c.ratioAtBudget - (3600000 * 1.15) / (3450000 * 3)) < 1e-12);
+  assert.equal(c.range.label, "40〜45%");
+  assert.equal(c.status, "high");
+  assert.ok(c.explain.laborRatio.formula && c.explain.budget.version);
+  // 何も無いときは算出不可（0%にしない）
+  const z = E.companyNumbers({ clinics: [{ name: "A", labor: null, sales: null }], hqLabor: null });
+  assert.equal(z.laborRatio, null);
+  assert.equal(z.status, null);
 });

@@ -13,6 +13,7 @@
 
   // 部門（サイドメニューの順）
   const SECTIONS = [
+    { id: "company", label: "会社の数字", icon: "🏢" },
     { id: "dashboard", label: "ダッシュボード", icon: "📊" },
     { id: "ehms_dash", label: "全社経営ダッシュボード", icon: "🏛" },
     { id: "ehms_store", label: "院別ダッシュボード", icon: "🏥" },
@@ -316,10 +317,16 @@
     }).sort((a, b) => a.due.localeCompare(b.due));
   }
   // 全社の人件費率（半期の中で、実績がある月）
+  // 会社の人件費率の目安の上限（店舗数で決まる：10店舗まで45%、11店舗から50%）。EHMS が無いときは従来の42%
+  function laborCapFor(model) {
+    const E = typeof globalThis !== "undefined" ? globalThis.EHMS : null;
+    const n = model && model.clinics ? model.clinics.length : null;
+    return E && E.laborRange ? E.laborRange({ stores: n || null }).max : LABOR_CAP_RATE;
+  }
   function laborSummary(model) {
     const halves = (model && model.company) || [];
     const cur = halves.filter((h) => h.monthsElapsed > 0).slice(-1)[0] || null;
-    return cur ? { label: cur.label, sales: cur.sales, labor: cur.labor, rate: cur.laborRate, cap: cur.cap, room: cur.room, over: cur.laborRate !== null && cur.laborRate > LABOR_CAP_RATE } : null;
+    return cur ? { label: cur.label, sales: cur.sales, labor: cur.labor, rate: cur.laborRate, cap: cur.cap, room: cur.room, capRate: laborCapFor(model), over: cur.laborRate !== null && cur.laborRate > laborCapFor(model) } : null;
   }
 
   // ===== ダッシュボードのアラート =====
@@ -329,11 +336,11 @@
     if (perf && perf.rows) {
       for (const r of perf.rows) {
         if (r.latest && r.latest.rate !== null && r.latest.rate < 0.8) push("ng", "performance", `${r.name}：最新月の予算達成率が ${Math.round(r.latest.rate * 100)}%（80%未満）`);
-        if (r.laborRate !== null && r.laborRate > LABOR_CAP_RATE) push("ng", "accounting", `${r.name}：人件費率 ${Math.round(r.laborRate * 1000) / 10}%（42%超）`);
+        if (r.laborRate !== null && r.laborRate > laborCapFor(model)) push("ng", "accounting", `${r.name}：人件費率 ${Math.round(r.laborRate * 1000) / 10}%（目安の上限 ${Math.round(laborCapFor(model) * 100)}%超）`);
       }
     }
     const labor = laborSummary(model);
-    if (labor && labor.over) push("ng", "accounting", `全社の人件費率が ${Math.round(labor.rate * 1000) / 10}%（42%枠を超えています・${labor.label}）`);
+    if (labor && labor.over) push("ng", "company", `全社の人件費率が ${Math.round(labor.rate * 1000) / 10}%（目安の上限 ${Math.round(labor.capRate * 100)}%を超えています・${labor.label}）`);
     const d = docs || {};
     const acc = d.accounting || {};
     const routines = routineStatus(acc.routines || DEFAULT_ROUTINES, acc.done, monthKey, todayStr);
@@ -1053,7 +1060,7 @@
   }
 
   root.HQ = {
-    COMPANY_NAME, FISCAL_MONTHS, LABOR_CAP_RATE, SECTIONS, GRADES, GRADE_ORDER, DEFAULT_DEPTS, DEFAULT_ROUTINES,
+    COMPANY_NAME, FISCAL_MONTHS, LABOR_CAP_RATE, laborCapFor, SECTIONS, GRADES, GRADE_ORDER, DEFAULT_DEPTS, DEFAULT_ROUTINES,
     EXPANSION_STATUSES, DEFAULT_MILESTONES, RECRUIT_STATUSES, ANNUAL_CATS, TRAINING_STATUSES,
     gradeRank, gradeRole, monthKeyOf, fiscalYearOf, fiscalMonthKeys, monthKeyInFiscal, shiftMonth, daysBetween, dueDateOf,
     performance, newPatients, campaignStats, gradeCounts, staffing, recruitFunnel, buildOrg, careerLadder,

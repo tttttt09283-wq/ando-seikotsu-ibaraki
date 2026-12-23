@@ -570,6 +570,67 @@
     return explain(value, "院の予算 ＝ 院の人件費 ×（1＋社保分）× 倍率", { 院の人件費: L, 社保分: soc, 倍率: k });
   }
 
+  // ===== 会社の人件費率の目安（店舗数で決める。人件費は社保込み） =====
+  // 10店舗まで：40〜45%、11店舗から：45〜50%（settings で変えられる：{ small:{min,max}, large:{min,max}, large_from }）
+  const LABOR_RANGE_DEFAULTS = { small: { min: 0.40, max: 0.45 }, large: { min: 0.45, max: 0.50 }, large_from: 11 };
+  function laborRange({ stores, settings }) {
+    const s = settings || {};
+    const from = num(s.large_from) ?? LABOR_RANGE_DEFAULTS.large_from;
+    const n = num(stores);
+    const large = n !== null && n >= from;
+    const pick = (k) => ({ min: num((s[k] || {}).min) ?? LABOR_RANGE_DEFAULTS[k].min, max: num((s[k] || {}).max) ?? LABOR_RANGE_DEFAULTS[k].max });
+    const r = pick(large ? "large" : "small");
+    return { ...r, stores: n, large, largeFrom: from, label: `${Math.round(r.min * 100)}〜${Math.round(r.max * 100)}%`,
+      ...explain(r.max, `${from - 1}店舗まで ${Math.round(pick("small").min * 100)}〜${Math.round(pick("small").max * 100)}%、${from}店舗から ${Math.round(pick("large").min * 100)}〜${Math.round(pick("large").max * 100)}%（社保込み）`, { 店舗数: n }) };
+  }
+  // 人件費率が目安のどこにあるか：low（下回る＝余裕）/ ok（目安内）/ high（超えている）/ null（算出不可）
+  function laborStatus(rate, range) {
+    const r = num(rate);
+    if (r === null || !range) return null;
+    return r > range.max ? "high" : r < range.min ? "low" : "ok";
+  }
+
+  // ===== 会社の数字（1画面）：院の予算 ＝ 院の人件費 ×1.15 ×3、会社の人件費率 ＝ 人件費（社保込み）÷ 売上 =====
+  // clinics：[{ name, labor（院の月の給与。社保抜き）, sales（その月の売上。未入力は null） }]、hqLabor：本部の月の給与（社保抜き）
+  function companyNumbers({ clinics, hqLabor, stores, socialRate, multiple, rangeSettings }) {
+    const soc = num(socialRate) ?? 0.15, k = num(multiple) ?? 3;
+    const rows = (clinics || []).map((c) => {
+      const L = num(c.labor), S = num(c.sales);
+      const laborSoc = L === null ? null : L * (1 + soc);
+      const budget = laborBudget({ labor: L, socialRate: soc, multiple: k }).value;
+      return { name: c.name, labor: L, laborSoc, budget, sales: S, rate: ratio(S, budget), laborRatio: ratio(laborSoc, S) };
+    });
+    const sum = (f) => { const v = rows.map(f).filter((x) => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+    const H = num(hqLabor);
+    const hqSoc = H === null ? null : H * (1 + soc);
+    const clinicLaborSoc = sum((r) => r.laborSoc);
+    const laborSoc = clinicLaborSoc === null && hqSoc === null ? null : (clinicLaborSoc || 0) + (hqSoc || 0);
+    const budget = sum((r) => r.budget);
+    // 売上は、売上が入っている院だけで合計（その院の予算とくらべる）
+    const withSales = rows.filter((r) => r.sales !== null);
+    const sales = withSales.length ? withSales.reduce((a, r) => a + r.sales, 0) : null;
+    const budgetOfSales = withSales.length ? withSales.reduce((a, r) => a + (r.budget || 0), 0) : null;
+    const range = laborRange({ stores: stores ?? rows.length, settings: rangeSettings });
+    const laborRatio = ratio(laborSoc, sales);
+    const ratioAtBudget = ratio(laborSoc, budget);
+    return {
+      rows, range, socialRate: soc, multiple: k,
+      hqLabor: H, hqLaborSoc: hqSoc, clinicLaborSoc, laborSoc, budget, sales, rate: ratio(sales, budgetOfSales),
+      laborRatio, status: laborStatus(laborRatio, range),
+      // 全院が予算どおりのときの会社の人件費率（本部の人件費も含む）
+      ratioAtBudget, statusAtBudget: laborStatus(ratioAtBudget, range),
+      // 目安の上限で組むときの、人件費（社保込み）の上限と、目安の下限〜上限に必要な売上
+      laborCap: sales === null ? null : sales * range.max,
+      salesForMax: laborSoc === null ? null : laborSoc / range.max, salesForMin: laborSoc === null ? null : laborSoc / range.min,
+      explain: {
+        budget: explain(budget, "院の予算 ＝ 院の人件費 ×（1＋社保分）× 3 の合計", { 社保分: soc, 倍率: k }),
+        laborRatio: explain(laborRatio, "会社の人件費率 ＝（院＋本部の人件費）×（1＋社保分）÷ 売上", { 人件費_社保込み: laborSoc, 売上: sales }),
+        ratioAtBudget: explain(ratioAtBudget, "全院が予算どおりのときの人件費率 ＝ 人件費（社保込み）÷ 院の予算の合計", { 人件費_社保込み: laborSoc, 院の予算の合計: budget }),
+        salesForMax: explain(laborSoc === null ? null : laborSoc / range.max, `人件費率を目安の上限（${Math.round(range.max * 100)}%）にするのに必要な売上 ＝ 人件費（社保込み）÷ 上限`, { 人件費_社保込み: laborSoc, 上限: range.max }),
+      },
+    };
+  }
+
   // スペシャリストの売上連動給与：給与 ＝ max（保障給、個人売上 × 給与率）。人件費率は 社保込みの給与 ÷ 個人売上
   function specialistPay({ sales, rate, guarantee, socialRate }) {
     const S = num(sales), r = num(rate), g = num(guarantee) ?? 0, soc = num(socialRate) ?? 0;
@@ -591,6 +652,6 @@
     requiredSales, raiseImpact, breakEven, staffing, alerts,
     dailyTotalToRecords, employmentCost, productivity, requiredSalesText, requiredSalesBreakdown, feasibility, staffingByDemand, weekdayNeeds,
     laborPolicy, bonusTarget, dailyProfit,
-    PRODUCTIVITY_DEFAULTS, PRODUCTIVITY_CLASS_LABELS, productivitySettings, serviceMonths, productivityClass, productivityTarget, specialistPay, laborBudget,
+    PRODUCTIVITY_DEFAULTS, PRODUCTIVITY_CLASS_LABELS, productivitySettings, serviceMonths, productivityClass, productivityTarget, specialistPay, laborBudget, LABOR_RANGE_DEFAULTS, laborRange, laborStatus, companyNumbers,
   };
 })(typeof window !== "undefined" ? window : globalThis);

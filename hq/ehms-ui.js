@@ -14,7 +14,9 @@ function eh() {
   return S.ehms;
 }
 const ehFiscalStart = () => Number((eh().settings.company || {}).fiscal_start_month) || 7;
-const ehTargets = () => eh().settings.targets || {};
+// 会社の人件費率の目安は店舗数で決まる（10店舗まで40〜45%、11店舗から45〜50%・社保込み）。目標人件費率（labor_ratio）は目安の上限で、設定を二重に持たない
+const ehLaborRange = () => EHMS.laborRange({ stores: (eh().stores || []).filter((s) => s.active).length || null, settings: eh().settings.labor_range });
+const ehTargets = () => ({ ...(eh().settings.targets || {}), labor_ratio: ehLaborRange().max });
 function ehUi() {
   const e = eh();
   if (!e.ui.fy) e.ui.fy = EHMS.fiscalYearOf(thisMonth, ehFiscalStart());
@@ -437,7 +439,7 @@ function secEhmsMaster() {
     <div><label>会社名</label><input ${ehCan.settings() ? "" : "disabled"} value="${esc(c.name || "")}" onchange="ehSaveSetting('company','name',this.value)"/></div>
     <div><label>会計年度の開始月</label><select ${ehCan.settings() ? "" : "disabled"} onchange="ehSaveSetting('company','fiscal_start_month',Number(this.value))">${Array.from({ length: 12 }, (_, i) => i + 1).map((m) => `<option value="${m}" ${m === ehFiscalStart() ? "selected" : ""}>${m}月</option>`).join("")}</select></div>
     <div><label>目標営業利益率（%）</label><input ${ehCan.settings() ? "" : "disabled"} class="num" value="${t.operating_margin !== undefined ? t.operating_margin * 100 : ""}" onchange="ehSaveSetting('targets','operating_margin',this.value===''?null:Number(this.value)/100)"/></div>
-    <div><label>目標人件費率（%）</label><input ${ehCan.settings() ? "" : "disabled"} class="num" value="${t.labor_ratio !== undefined ? t.labor_ratio * 100 : ""}" onchange="ehSaveSetting('targets','labor_ratio',this.value===''?null:Number(this.value)/100)"/></div>
+    <div><label>会社の人件費率の目安（社保込み）</label><div style="padding:6px 0;"><b>${ehLaborRange().label}</b> <span class="small">（${ehLaborRange().stores ?? "-"}店舗。10店舗まで40〜45%・11店舗から45〜50%。上限を目標人件費率として使います）</span></div></div>
     <div><label>目標稼働率（%）</label><input ${ehCan.settings() ? "" : "disabled"} class="num" value="${t.utilization !== undefined ? t.utilization * 100 : ""}" onchange="ehSaveSetting('targets','utilization',this.value===''?null:Number(this.value)/100)"/></div>
     <div><label>最低資金確保月数</label><input ${ehCan.settings() ? "" : "disabled"} class="num" value="${t.cash_months ?? ""}" onchange="ehSaveSetting('targets','cash_months',this.value===''?null:Number(this.value))"/></div>
     <div><label>本部経費の配賦方式</label><select ${ehCan.settings() ? "" : "disabled"} onchange="ehSaveSetting('allocation','method',this.value)">${[["sales", "売上比率"], ["headcount", "人員比率"], ["fte", "常勤換算人数比率"], ["equal", "店舗均等"], ["manual", "個別設定"]].map(([k, l]) => `<option value="${k}" ${k === ((s.allocation || {}).method || "sales") ? "selected" : ""}>${l}</option>`).join("")}</select></div>
