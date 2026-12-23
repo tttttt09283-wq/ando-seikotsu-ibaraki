@@ -17361,14 +17361,14 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
       .sort((a,b)=>b.churn.length-a.churn.length||(a.staffId||999)-(b.staffId||999));
   },[churnByKey,bookings,todayStr,from,to,storeId,firstSid,churnRulesKey]);
   const sum=k=>rows.reduce((a,r)=>a+(r[k]||0),0);
-  const totalRow={total:sum("total"),visits:sum("visits"),tech:sum("tech"),techVisits:sum("techVisits"),goods:sum("goods"),goodsVisits:sum("goodsVisits"),newVisits:sum("newVisits"),repeatVisits:sum("repeatVisits")};
+  const totalRow={total:sum("total"),visits:sum("visits"),tech:sum("tech"),techVisits:sum("techVisits"),goods:sum("goods"),goodsVisits:sum("goodsVisits"),newVisits:sum("newVisits"),repeatVisits:sum("repeatVisits"),judoVisits:sum("judoVisits"),shinkyuVisits:sum("shinkyuVisits")};
   const avgOf=(s,v)=>v?Math.round(s/v):0;
 
   function exportCsv(){
-    const head=["順位","スタッフ名","総合売上","総合客数","総合客単価","技術売上","技術客数","技術客単価","商品売上","商品客数","商品客単価","売上比率(%)","新規客数","再来客数"];
+    const head=["順位","スタッフ名","総合売上","総合客数","総合客単価","技術売上","技術客数","技術客単価","商品売上","商品客数","商品客単価","売上比率(%)","新規客数","再来客数","柔整保険","鍼灸保険"];
     const ch=Object.fromEntries(churnRows.map(c=>[String(c.staffId),c]));
     head.push("離反数","離反率(%)","離反のうち戻った",`いま来ていない${churnRules.band1}日以上`,`${churnRules.band2}日以上`,`${churnRules.band3}日以上`);
-    const lines=[head,...rows.map(r=>{ const c=ch[String(r.staffId)]; return [r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits,
+    const lines=[head,...rows.map(r=>{ const c=ch[String(r.staffId)]; return [r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits,r.judoVisits,r.shinkyuVisits,
       c?c.churn.length:0,c&&c.rate!=null?(c.rate*100).toFixed(1):"",c?c.back:0,c?c.bands.d20:0,c?c.bands.d60:0,c?c.bands.d90:0]; })]
       .map(cols=>cols.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(","));
     const blob=new Blob(["﻿"+lines.join("\n")],{type:"text/csv;charset=utf-8;"});
@@ -17382,7 +17382,7 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
   return(
     <div style={{padding:16,maxWidth:1300,margin:"0 auto"}}>
       <div style={{fontSize:22,fontWeight:900,color:"#0f172a",marginBottom:4}}>個人サマリー</div>
-      <div style={{fontSize:12,color:"#64748b",marginBottom:14}}>スタッフごとの売上・客数・客単価（税込・会計の担当で集計）。返金は返金日の売上から引きます。</div>
+      <div style={{fontSize:12,color:"#64748b",marginBottom:14}}>スタッフごとの売上・客数・客単価（税込・会計の担当で集計）。返金は返金日の売上から引きます。客数＝会計した来院の数（統計の「対応人数」は予約の担当で数えるので、担当を会計で変えた分だけ1〜2人ずれることがあります）。「客数のうち保険」は、柔整（手技療法）・鍼灸の保険で会計した来院の数で、併用は両方に入ります。</div>
       <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",background:"white",padding:12,borderRadius:12,marginBottom:12,border:"1px solid #e2e8f0"}}>
         <span style={{fontSize:12,fontWeight:800,color:"#475569"}}>期間</span>
         <input type="date" value={from} onChange={e=>setFrom(e.target.value)} aria-label="開始日" style={{padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontFamily:"inherit"}}/>
@@ -17409,11 +17409,12 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
               <th style={th} rowSpan={2}>順位</th><th style={th} rowSpan={2}>スタッフ名</th>
               <th style={th} colSpan={3}>総合</th><th style={th} colSpan={3}>技術</th><th style={th} colSpan={3}>商品</th>
               <th style={th} rowSpan={2}>売上<br/>比率</th><th style={th} rowSpan={2}>新規</th><th style={th} rowSpan={2}>再来</th>
+              <th style={th} colSpan={2}>客数のうち保険</th>
             </tr>
-            <tr>{["売上","客数","客単価","売上","客数","客単価","売上","客数","客単価"].map((h,i)=><th key={i} style={th}>{h}</th>)}</tr>
+            <tr>{["売上","客数","客単価","売上","客数","客単価","売上","客数","客単価","柔整","鍼灸"].map((h,i)=><th key={i} style={th}>{h}</th>)}</tr>
           </thead>
           <tbody>
-            {rows.length===0&&<tr><td colSpan={14} style={{...td,textAlign:"center",color:"#94a3b8"}}>この期間の会計はありません</td></tr>}
+            {rows.length===0&&<tr><td colSpan={16} style={{...td,textAlign:"center",color:"#94a3b8"}}>この期間の会計はありません</td></tr>}
             {rows.map(r=>(
               <tr key={r.staffId}>
                 <td style={{...td,textAlign:"center",fontWeight:800,background:"#fdf2f4"}}>{r.rank}位</td>
@@ -17422,6 +17423,7 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
                 <td style={{...td,...hl("tech")}}>{summaryYen(r.tech)}</td><td style={{...td,...hl("techVisits")}}>{r.techVisits}</td><td style={{...td,...hl("techAvg")}}>{summaryYen(r.techAvg)}</td>
                 <td style={{...td,...hl("goods")}}>{summaryYen(r.goods)}</td><td style={{...td,...hl("goodsVisits")}}>{r.goodsVisits}</td><td style={{...td,...hl("goodsAvg")}}>{summaryYen(r.goodsAvg)}</td>
                 <td style={td}>{r.share}%</td><td style={{...td,...hl("newVisits")}}>{r.newVisits}</td><td style={{...td,...hl("repeatVisits")}}>{r.repeatVisits}</td>
+                <td style={td}>{r.judoVisits}</td><td style={td}>{r.shinkyuVisits}</td>
               </tr>
             ))}
             {rows.length>0&&(
@@ -17431,6 +17433,7 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
                 <td style={td}>{summaryYen(totalRow.tech)}</td><td style={td}>{totalRow.techVisits}</td><td style={td}>{summaryYen(avgOf(totalRow.tech,totalRow.techVisits))}</td>
                 <td style={td}>{summaryYen(totalRow.goods)}</td><td style={td}>{totalRow.goodsVisits}</td><td style={td}>{summaryYen(avgOf(totalRow.goods,totalRow.goodsVisits))}</td>
                 <td style={td}>100%</td><td style={td}>{totalRow.newVisits}</td><td style={td}>{totalRow.repeatVisits}</td>
+                <td style={td}>{totalRow.judoVisits}</td><td style={td}>{totalRow.shinkyuVisits}</td>
               </tr>
             )}
           </tbody>
