@@ -43,6 +43,23 @@ test("半期の平均はデータのある月だけ。クラスのまとめは�
   assert.equal(g.items.find((i) => i.id === "m").n, 0);
 });
 
+test("対応人数・平均単価は評価項目に無くても参考の値として出す（点数には入れない）。まとめに平均の実績", () => {
+  const m = trialMonth(g4, { personal_sales: 1200000, personal_visits: 300, personal_avg: 4000, clinic_budget: 100 });
+  const ref = (id) => m.refs.find((x) => x.id === id);
+  assert.equal(ref("ref_personal_visits").value, 300);
+  assert.equal(ref("ref_personal_avg").value, 4000);
+  assert.equal(ref("ref_personal_sales"), undefined); // 個人売上は評価項目にあるので参考には出さない
+  const before = trialMonth(g4, { personal_sales: 1200000, clinic_budget: 100 });
+  assert.equal(m.autoRate, before.autoRate);          // 参考の値は達成率を変えない
+  const m2 = trialMonth(g4, { personal_sales: 600000, personal_visits: 200 });
+  const [g] = trialSummary([{ grade: "G4", halfRate: null, months: [m, m2] }]);
+  const visits = g.items.find((x) => x.id === "ref_personal_visits");
+  assert.equal(visits.ref, true);
+  assert.equal(visits.avgValue, 250);
+  assert.equal(g.items.find((x) => x.id === "personal_sales").avgValue, 900000);
+  assert.equal(g.items[g.items.length - 1].ref, true); // 参考は最後
+});
+
 test("buildTrial：架空の院・個人データで、上期の月ごとの自動の達成率が出る", async () => {
   const { buildTrial } = await import("../api/evaluation.js");
   const { buildModel } = await import("../lib/incentive-calc.js");

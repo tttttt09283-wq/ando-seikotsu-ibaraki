@@ -84,3 +84,15 @@ test("スペシャリストの給与：売上×給与率、保障給を下回ら
   assert.equal(E.specialistPay({ sales: 1000000, rate: null }).pay, null);
   assert.equal(E.specialistPay({ sales: null, rate: 0.3 }).pay, null);
 });
+
+test("上乗せ（例：巻き爪 +30万）：目標 ＝ クラスの目標 × 常勤換算 ＋ 上乗せ", () => {
+  assert.equal(tgt({ cls: "manager", add: 300000 }).target, 1500000);
+  assert.equal(tgt({ cls: "staff", joinedOn: "2023-04-01", add: 300000 }).target, 1300000);
+  // 常勤換算は上乗せにはかけない
+  assert.equal(tgt({ cls: "staff", joinedOn: "2023-04-01", fte: 0.5, add: 300000 }).target, 800000);
+  // 空・0 は上乗せなし。入社日が無いスタッフは目標を決めないまま
+  assert.equal(tgt({ cls: "manager", add: null }).target, 1200000);
+  assert.equal(tgt({ cls: "staff", add: 300000 }).target, null);
+  assert.equal(tgt({ cls: null, add: 300000 }).target, null);
+  assert.equal(tgt({ cls: "manager", add: 300000 }).explain.inputs["上乗せ"], 300000);
+});

@@ -534,7 +534,7 @@
 
   // その月の目標。staff は勤続の段階（1年目は上限まで）。
   // 入社日が未入力のスタッフは目標を決めない（target: null・needsJoinedOn）。入社日は後から入れられ、入れた月から段階の目標になる
-  function productivityTarget({ cls, settings, joinedOn, monthKey, fte }) {
+  function productivityTarget({ cls, settings, joinedOn, monthKey, fte, add }) {
     const s = productivitySettings(settings);
     if (!cls) return { target: null, reason: "対象外（直接売上の目標なし）" };
     let base, months = null, step = "";
@@ -552,10 +552,13 @@
     }
     const f = num(fte);
     const scale = f !== null && f > 0 && f < 1 ? f : 1;
-    const target = base * scale;
+    // add：その人だけの上乗せ（円。例：巻き爪をしている人は +30万円）。常勤換算はかけない
+    const a = num(add) || 0;
+    const target = base * scale + a;
+    const formula = (scale < 1 ? "目標 ＝ クラスの目標 × 常勤換算" : "目標 ＝ クラスの目標") + (a ? " ＋ 上乗せ" : "");
     return {
-      cls, label: PRODUCTIVITY_CLASS_LABELS[cls], base, target, months, step, fte: scale,
-      explain: explain(target, scale < 1 ? "目標 ＝ クラスの目標 × 常勤換算" : "目標 ＝ クラスの目標", { クラスの目標: base, 常勤換算: scale, 勤続: step || null }),
+      cls, label: PRODUCTIVITY_CLASS_LABELS[cls], base, target, months, step, fte: scale, add: a,
+      explain: explain(target, formula, { クラスの目標: base, 常勤換算: scale, 勤続: step || null, 上乗せ: a || null }),
     };
   }
 
