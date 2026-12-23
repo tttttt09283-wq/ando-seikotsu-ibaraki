@@ -461,10 +461,10 @@ function secEhmsStaffing() {
 }
 
 // ===== 5. 人件費枠・賞与原資（目安＝人件費×3／枠＝売上×42%／余り＝賞与原資・新店舗の担保） =====
-// 人件費枠の率は「目標人件費率」（targets.labor_ratio）と同じ値を使う（設定を二重に持たない）
+// 人件費枠の率は「目標人件費率」＝会社の人件費率の目安の上限（店舗数で自動。ehLaborRange）
 const ehPolicy = () => {
   const p = eh().settings.labor_policy || {};
-  return { cap: ehNum(ehTargets().labor_ratio, 0.42), multiple: ehNum(p.multiple, 3), bonusShare: ehNum(p.bonus_share, 0.5) };
+  return { cap: ehTargets().labor_ratio, multiple: ehNum(p.multiple, 3), bonusShare: ehNum(p.bonus_share, 0.5) };
 };
 // 月ごとの売上・人件費（全社）。EHMS の月次PLに売上と人件費の両方があればそれを、無ければ台帳（月次推移の支給合計）を使う
 function ehLaborMonths() {
@@ -509,7 +509,7 @@ function secEhmsPool() {
   const year = n ? EHMS.laborPolicy({ sales: ytd.sales / n * 12, labor: ytd.labor / n * 12, ...pol }) : EHMS.laborPolicy({ sales: null, labor: null, ...pol });
   const ed = ehCan.settings();
   const policyBar = `<div class="card" style="border-top:3px solid #C5A46D;"><div class="card-b"><div class="ctl">
-    <div><label>人件費枠（売上に対する%）</label><input class="num" style="width:80px;" ${ed ? "" : "disabled"} value="${Math.round(pol.cap * 1000) / 10}" onchange="ehSaveSetting('targets','labor_ratio',this.value===''?null:Number(this.value)/100)"/></div>
+    <div><label>人件費枠（売上に対する%）</label><div style="padding:6px 0;"><b>${Math.round(pol.cap * 1000) / 10}%</b> <span class="small">（会社の人件費率の目安 ${ehLaborRange().label} の上限。店舗数で自動）</span></div></div>
     <div><label>売上の目安（人件費の◯倍）</label><input class="num" style="width:70px;" ${ed ? "" : "disabled"} value="${pol.multiple}" onchange="ehSaveSetting('labor_policy','multiple',this.value===''?null:Number(this.value))"/></div>
     <div><label>余りのうち賞与原資に回す割合（%）</label><input class="num" style="width:80px;" ${ed ? "" : "disabled"} value="${Math.round(pol.bonusShare * 100)}" onchange="ehSaveSetting('labor_policy','bonus_share',this.value===''?null:Math.max(0,Math.min(100,Number(this.value)))/100)"/></div>
     <div class="small" style="max-width:420px;">残り ${Math.round((1 - pol.bonusShare) * 100)}% が新店舗の担保（内部留保）。目安どおり（人件費×${pol.multiple}）なら人件費率は ${(100 / pol.multiple).toFixed(1)}% で、枠の ${Math.round(pol.cap * 1000) / 10}% との差 ${(pol.cap * 100 - 100 / pol.multiple).toFixed(1)}pt が売上に対する余りになります。${ed ? "" : "（変更は社長のアカウントだけ）"}</div>

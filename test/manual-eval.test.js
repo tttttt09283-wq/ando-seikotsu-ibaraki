@@ -39,7 +39,8 @@ test("説明文の「目標：…」は評価項目の目標にそろえる（�
   const its = at("2027-01");
   const g4 = (id) => its.G4.find((x) => x.id === id);
   assert.equal(syncBodyTarget("目標：20万円以上。", { ...g4("new_sales"), target: 250000, targetText: "" }, "初回売上"), "目標：月25万円以上。");
-  assert.equal(syncBodyTarget("院の人件費。目標：45%以下（基準）。", g4("clinic_labor"), "自院 人件費率"), "院の人件費。目標：42%以下（基準）。");
+  assert.equal(syncBodyTarget("院の売上。目標：90%以上（基準）。", g4("clinic_budget"), "売上"), "院の売上。目標：100%以上（院の予算 ＝ 院の人件費 ×1.15（社保分）× 3）（基準）。");
+  assert.ok(!g4("clinic_labor"), "自院の人件費率は予算達成率にまとめた");
   assert.equal(syncBodyTarget("目標：成約率70%以上・新規売上20万円以上。", g4("new_close"), "新規の初回成約"), "目標：初回成約率 70%以上。");
   assert.equal(syncBodyTarget("目標の説明なし", g4("new_close"), "x"), "目標の説明なし");
 });

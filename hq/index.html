@@ -193,7 +193,7 @@ const S = {
   shift: null, shiftErr: null,
   ui: {},
 };
-if (!HQ.SECTIONS.some((s) => s.id === S.sec)) S.sec = "dashboard";
+if (!HQ.SECTIONS.some((s) => s.id === S.sec)) S.sec = "company";
 
 // ===== 通信 =====
 async function token() {
@@ -412,7 +412,7 @@ function render() {
   const al = alertsNow();
   const badge = (id) => { const n = al.filter((a) => a.section === id && a.level !== "info").length; return n ? `<span class="badge">${n}</span>` : ""; };
   const side = HQ.SECTIONS.map((s) => `${s.id === "ehms_dash" ? '<div class="sep" style="color:#C5A46D;">EHMS 経営管理</div>' : ""}${s.id === "performance" ? '<div class="sep">部門</div>' : ""}${s.id === "org" ? '<div class="sep">組織・計画</div>' : ""}<button class="${S.sec === s.id ? "sel" : ""}" onclick="go('${s.id}')"><span>${s.icon}</span>${esc(s.label)}${s.id === "dashboard" ? (al.filter((a) => a.level === "ng").length ? `<span class="badge">${al.filter((a) => a.level === "ng").length}</span>` : "") : badge(s.id)}</button>`).join("");
-  const fn = { ehms_staff: secEhmsStaff, ehms_required: secEhmsRequired, ehms_pool: secEhmsPool, ehms_dash: secEhmsDash, ehms_store: secEhmsStore, ehms_pl: secEhmsPl, ehms_year: secEhmsYear, ehms_io: secEhmsIo, ehms_master: secEhmsMaster, ehms_admin: secEhmsAdmin, dashboard: secDashboard, performance: secPerformance, marketing: secMarketing, people: secPeople, daily: secDaily, fit: secEhmsStaffing, intake: secIntake, accounting: secAccounting, education: secEducation, org: secOrg, career: secCareer, expansion: secExpansion, annual: secAnnual, mandala: secMandala }[S.sec];
+  const fn = { ehms_staff: secEhmsStaff, ehms_required: secEhmsRequired, ehms_pool: secEhmsPool, ehms_dash: secEhmsDash, ehms_store: secEhmsStore, ehms_pl: secEhmsPl, ehms_year: secEhmsYear, ehms_io: secEhmsIo, ehms_master: secEhmsMaster, ehms_admin: secEhmsAdmin, company: secCompany, dashboard: secDashboard, performance: secPerformance, marketing: secMarketing, people: secPeople, daily: secDaily, fit: secEhmsStaffing, intake: secIntake, accounting: secAccounting, education: secEducation, org: secOrg, career: secCareer, expansion: secExpansion, annual: secAnnual, mandala: secMandala }[S.sec];
   let body;
   try { body = fn(); } catch (e) { console.error(e); body = `<div class="err">表示できませんでした：${esc(e.message)}</div>`; }
   if (["performance", "marketing", "people", "accounting"].includes(S.sec)) {
@@ -435,6 +435,69 @@ function topbar() {
     </div></div>`;
 }
 
+// ---------- 会社の数字（1画面）：店舗数で決まる人件費率の目安・院の予算（人件費×1.15×3）・達成率 ----------
+// 院の人件費は給与台帳（hq_private_docs の labor：給与を見る権限のある人だけ読める）を院ごとに合計。計算は EHMS.companyNumbers
+function hqClinicKey(s) {
+  const v = String(s ?? "").replace(/[\s　]/g, "");
+  if (!v) return "";
+  if (v.includes("7店舗目") || v.includes("新店") || v.includes("香里園")) return "香里園";
+  if (v === "本院" || v.startsWith("枚方")) return "枚方";
+  return v.replace(/本院$/, "").replace(/分院$/, "").replace(/院$/, "");
+}
+function secCompany() {
+  const head = `<div class="h2">🏢 会社の数字</div><div class="lead">会社の方針（人件費率の目安）と、院の予算・売上・人件費だけを1画面で見ます。院の予算 ＝ 院の人件費 ×1.15（社保分）× 3。月次評価の「自院 売上予算達成率」と同じ予算です。</div>`;
+  const nm = needModel();
+  if (nm) return head + nm;
+  const M = S.model;
+  const stores = (M.clinics || []).length;
+  const range = EHMS.laborRange({ stores });
+  const fm = HQ.FISCAL_MONTHS;
+  const elapsed = fm.slice(0, Math.max(0, fm.indexOf(M.latestMonth) + 1));
+  const sel = elapsed.includes(S.ui.coMonth) ? S.ui.coMonth : M.latestMonth;
+  const policy = `<div class="card" style="border-top:3px solid #C5A46D;"><div class="card-b">
+    <div style="font-size:15px;">今は <b>${stores}店舗</b> → 会社の人件費率の目安は <b style="font-size:18px;">${range.label}</b>（社保込み）</div>
+    <div class="small" style="margin-top:4px;line-height:1.8;">10店舗まで 40〜45%、11店舗から 45〜50%。院の売上は <b>人件費の3倍</b>（社保込みで 人件費×1.15×3）を基本にします。院が予算どおりなら院の人件費率は 33.3%（社保込み）で、本部の人件費を足して会社全体が目安に入るように組みます。</div>
+  </div></div>`;
+  const labor = S.docs.labor;
+  const sales = (c, months) => { const v = months.map((m) => (c.months.find((x) => x.month === m) || {}).actual).filter((x) => x !== null && x !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+  if (!labor || !Array.isArray(labor.people)) {
+    const rows = M.clinics.map((c) => `<tr><td class="l"><b>${esc(c.name)}</b></td><td>${man(sales(c, [sel]))}</td></tr>`).join("");
+    return head + policy + `<div class="card"><div class="card-b"><div class="muted">${S.salaryViewer === false ? "院の人件費・予算は、給与を見る権限のある人だけに表示します。" : S.privateErr ? esc(S.privateErr) : "給与台帳（本部の人件費）がまだ入っていないため、院の予算を計算できません。"}</div>
+      <div class="scroll" style="margin-top:8px;"><table><tr><th class="l">院</th><th>${esc(monthLabel(HQ.monthKeyInFiscal(M.fiscalYear, sel)))}の売上</th></tr>${rows}</table></div></div></div>`;
+  }
+  const byClinic = {}; let hq = 0, hqN = 0;
+  for (const p of labor.people) {
+    const v = Number(p && p.avg);
+    if (!(v > 0)) continue;
+    const k = hqClinicKey(p.clinic);
+    if (!k) { hq += v; hqN++; } else byClinic[k] = (byClinic[k] || 0) + v;
+  }
+  const calc = (months) => EHMS.companyNumbers({
+    clinics: M.clinics.map((c) => ({ name: c.name, labor: byClinic[c.name] === undefined ? null : byClinic[c.name] * months.length, sales: sales(c, months) })),
+    hqLabor: hqN ? hq * months.length : null, stores,
+  });
+  const mon = calc([sel]), ytd = calc(elapsed);
+  const stCls = (st) => (st === "high" ? "ng" : st === "ok" ? "ok" : "");
+  const stText = (st) => (st === "high" ? "目安を超えています" : st === "ok" ? "目安の中" : st === "low" ? "目安より低い（余裕あり）" : "算出不可");
+  const tiles = (c, title) => `<div class="card"><div class="card-h">${title}</div><div class="card-b"><div class="grid g4">
+    <div class="tile"><div class="k">売上</div><div class="v">${man(c.sales)}</div><div class="s">院の予算 ${man(c.budget)}・達成率 <b class="${rateCls(c.rate)}">${pct(c.rate)}</b></div></div>
+    <div class="tile"><div class="k">人件費（社保込み・院＋本部）</div><div class="v">${man(c.laborSoc)}</div><div class="s">院 ${man(c.clinicLaborSoc)}・本部 ${man(c.hqLaborSoc)}</div></div>
+    <div class="tile"><div class="k">会社の人件費率</div><div class="v"><span class="${stCls(c.status)}">${pct(c.laborRatio)}</span></div><div class="s">目安 ${c.range.label}：<b class="${stCls(c.status)}">${stText(c.status)}</b></div></div>
+    <div class="tile"><div class="k">目安の上限（${Math.round(c.range.max * 100)}%）に必要な売上</div><div class="v">${man(c.salesForMax)}</div><div class="s">全院が予算どおりなら人件費率 <b class="${stCls(c.statusAtBudget)}">${pct(c.ratioAtBudget)}</b></div></div>
+  </div></div></div>`;
+  const chips = `<div class="noprint" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">${elapsed.map((m) => `<button class="chip ${m === sel ? "sel" : ""}" onclick="ui('coMonth',${m})">${m}月</button>`).join("")}</div>`;
+  const rowHtml = (r) => `<tr><td class="l"><b>${esc(r.name)}</b></td><td>${man(r.laborSoc)}</td><td><b>${man(r.budget)}</b></td><td>${man(r.sales)}</td><td class="${rateCls(r.rate)}"><b>${pct(r.rate)}</b></td><td style="width:110px;">${bar(r.rate)}</td><td class="${r.laborRatio !== null && r.laborRatio > 1 / 3 + 1e-9 ? "warn" : ""}">${pct(r.laborRatio)}</td></tr>`;
+  const missing = Object.keys(byClinic).filter((k) => !M.clinics.some((c) => c.name === k));
+  const table = `<div class="card"><div class="card-h">院ごと（${esc(monthLabel(HQ.monthKeyInFiscal(M.fiscalYear, sel)))}）</div><div class="card-b">${chips}<div class="scroll"><table>
+    <tr><th class="l">院</th><th>人件費（社保込み）</th><th>院の予算（×3）</th><th>売上</th><th>達成率</th><th></th><th>院の人件費率</th></tr>
+    ${mon.rows.map(rowHtml).join("")}
+    <tr><td class="l">本部（${hqN}人）</td><td>${man(mon.hqLaborSoc)}</td><td colspan="5" class="l small">本部の人件費は院の予算に入れず、会社全体の人件費率に入れます</td></tr>
+    <tr style="font-weight:800;"><td class="l">会社全体</td><td>${man(mon.laborSoc)}</td><td>${man(mon.budget)}</td><td>${man(mon.sales)}</td><td class="${rateCls(mon.rate)}">${pct(mon.rate)}</td><td></td><td class="${stCls(mon.status)}">${pct(mon.laborRatio)}</td></tr>
+  </table></div>
+  <div class="small" style="margin-top:6px;line-height:1.8;">院の人件費率は、予算どおりなら 33.3%（＝1÷3）。人件費は給与台帳の1か月分（${esc(labor.source || "給与台帳")}）× 社保分1.15。売上は台帳の実績。${missing.length ? `<br><span class="warn">給与台帳にあって台帳の院に無い所属：${esc(missing.join("・"))}</span>` : ""}</div></div></div>`;
+  return head + policy + tiles(mon, `📅 ${esc(monthLabel(HQ.monthKeyInFiscal(M.fiscalYear, sel)))}`) + tiles(ytd, `📈 年度累計（${M.fiscalYear}年度・${elapsed.length}か月）`) + table;
+}
+
 // ---------- ダッシュボード ----------
 function secDashboard() {
   const head = `<div class="h2">📊 ダッシュボード</div><div class="lead">${esc(HQ.COMPANY_NAME)}の全院・全部門を1画面で俯瞰します。数字は台帳（最新月：${esc(latestLabel())}）と予約システムから自動で集計しています。</div>`;
@@ -453,7 +516,7 @@ function secDashboard() {
   const tiles = [
     ["performance", "全社売上（" + latestLabel() + "）", man(p.latest && p.latest.actual), `予算 ${man(p.latest && p.latest.budget)}・達成率 <b class="${rateCls(p.latest && p.latest.rate)}">${pct(p.latest && p.latest.rate)}</b>`],
     ["performance", `年度累計（${S.model.fiscalYear}年度）`, man(p.total.actual), `年間予算の <b>${pct(p.total.yearProgress)}</b>・累計達成率 <b class="${rateCls(p.total.rate)}">${pct(p.total.rate)}</b>`],
-    ["accounting", "人件費率" + (labor ? `（${labor.label}）` : ""), labor ? `<span class="${labor.over ? "ng" : "ok"}">${pct(labor.rate)}</span>` : "-", `上限 42%・残り枠 ${labor ? yen(labor.room) : "-"}`],
+    ["accounting", "人件費率" + (labor ? `（${labor.label}）` : ""), labor ? `<span class="${labor.over ? "ng" : "ok"}">${pct(labor.rate)}</span>` : "-", `目安の上限 ${labor ? pct(labor.capRate, 0) : "-"}（店舗数で自動・社保込み）`],
     ["marketing", "新患数（今月・予約システム）", npNow === null ? "…" : `${npNow}名`, `先月 ${npPrev === null ? "-" : npPrev + "名"}`],
     ["people", "在籍スタッフ", `${people().length}名`, `${clinicNames().length}院・採用選考中 ${activeCand}名`],
     ["expansion", "出店計画", `${exp.length}件`, nextOpen ? `次の開業：${esc(nextOpen.name || "")}（${esc(nextOpen.openDate)}）` : "開業予定日の入った計画はありません"],
@@ -464,7 +527,7 @@ function secDashboard() {
   const alertsHtml = al.length ? al.map((a) => `<div class="alert ${a.level}" onclick="go('${a.section}')"><span>${a.level === "ng" ? "🚨" : a.level === "warn" ? "⚠️" : "📌"}</span><span>${esc(a.text)}</span></div>`).join("") : `<div class="muted">いま注意が必要な項目はありません 👍</div>`;
   const clin = p.rows.map((r) => `<tr><td class="l"><b>${esc(r.name)}</b><div class="small">${esc(r.manager || "院長未設定")}${r.bm ? "・BM " + esc(r.bm) : ""}</div></td>
     <td>${man(r.latest && r.latest.actual)}</td><td class="${rateCls(r.latest && r.latest.rate)}"><b>${pct(r.latest && r.latest.rate)}</b></td><td style="width:120px;">${bar(r.latest && r.latest.rate)}</td>
-    <td class="${rateCls(r.rate)}">${pct(r.rate)}</td><td class="${r.laborRate > HQ.LABOR_CAP_RATE ? "ng" : ""}">${S.model.canSeeLabor ? pct(r.laborRate) : "-"}</td></tr>`).join("");
+    <td class="${rateCls(r.rate)}">${pct(r.rate)}</td><td class="${r.laborRate > HQ.laborCapFor(S.model) ? "ng" : ""}">${S.model.canSeeLabor ? pct(r.laborRate) : "-"}</td></tr>`).join("");
   const routines = HQ.routineStatus(accDoc().routines, accDoc().done, thisMonth, todayStr).filter((r) => !r.done).slice(0, 6);
   const events = (doc("annual").events || []).filter((e) => e.month === thisMonth);
   return head + `<div class="grid g4" style="margin-bottom:14px;">${tiles}</div>

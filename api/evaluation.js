@@ -132,7 +132,7 @@ function evalItems(sheets, np, pk, depts, kdiItems, person, monthKey) {
   const src = applyReviewPolicy(sheets.items, monthKey, policy);
   const kdi = applyReviewKdi(kdiItems, pk.grade, monthKey, policy);
   // 個人売上は点数から外して貢献度（参考）に。その配点は自院の売上予算達成率（予算＝院の人件費×1.15×3）へ
-  const items = withContribution(itemsFor(src, pk.grade, depts, sheets.dist, kdi));
+  const items = withContribution(itemsFor(src, pk.grade, depts, sheets.dist, kdi), { stores: (sheets.laborBudget || {}).stores ?? null });
   return withClinicReview(items, clinicReviewOf(sheets, np, pk, monthKey));
 }
 // 副院長・院長のその月の自院の口コミの状況（それ以外のクラス・開始月より前は null）
