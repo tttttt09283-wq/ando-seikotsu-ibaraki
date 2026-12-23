@@ -9947,6 +9947,8 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
 
   // 患者選択時に施術録を取得
   async function selectPatient(name,initialTab){
+    // 別の患者様を開いたら、前の方の編集欄は閉じる（開いたままだと、前の方の内容で新しい方を上書きしてしまう）
+    setEditMode(false);
     setSelPatient(name);
     setActiveTab(initialTab||"intake");
     setLoadingDetail(true);
@@ -9999,7 +10001,8 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
 
   function openEdit(){
     if(!firstBk) return;
-    setEditForm({name:selPatient||"",kana:patientInfo.patient_kana||"",phone:patientInfo.phone||"",address:patientInfo.address||"",karte_no:patientInfo.karte_no||""});
+    // forPatient：どの患者様の編集か（別の患者様に切り替えたあとに、前の方の内容で上書きしないため）
+    setEditForm({forPatient:selPatient,name:selPatient||"",kana:patientInfo.patient_kana||"",phone:patientInfo.phone||"",address:patientInfo.address||"",karte_no:patientInfo.karte_no||""});
     setEditMode(true);
   }
 
@@ -10011,6 +10014,8 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
   async function saveEdit(){
     const newName=editForm.name.trim();
     if(!newName||!latestBk) return;
+    // 編集を開いた患者様と、いま選んでいる患者様が違うときは保存しない（前の方の名前・電話で上書きしてしまうのを防ぐ）
+    if(editForm.forPatient!==selPatient){ alert("別の患者様に切り替わったため、編集を閉じました。もう一度「✏️ 情報編集」を押してください。"); setEditMode(false); return; }
     const targets=editableBks.length>0?editableBks:[latestBk];
     const nameChanged=newName!==selPatient;
     const kanaChanged=(editForm.kana||"").trim()!==(patientInfo.patient_kana||"");
@@ -14752,9 +14757,23 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   }
   // 押したボタンがいま付いている記録と同じなら消す。会計から自動で「体験」と出ているだけの方は、押すと記録として残す
   const clickStatus=(r,id)=>{ const mk=(marks[r.key]||{}).status; setStatus(r,mk===id?null:id); };
-  const counts={total:list.length,pitched:0,trial:0,buy:0,consider:0,no:0,none:0};
-  list.forEach(r=>{ const s=statusOf(r); if(!s) counts.none++; else { counts.pitched++; if(s==="体験") counts.trial++; if(s==="購入") counts.buy++; if(s==="検討中") counts.consider++; if(s==="見送り") counts.no++; } });
-  const shown=list.filter(r=>{ const s=statusOf(r); return filter==="all"||(filter==="none"?!s:s===filter); });
+  // 体験した方：会計に「SIXPAD 体験」がある、または「体験」を押した方（そのあと購入した方も数える）
+  const didTrial=r=>!!(trialed[r.key]||(marks[r.key]||{}).status==="体験");
+  const counts={total:list.length,pitched:0,trial:0,trialNow:0,trialBuy:0,buy:0,consider:0,no:0,none:0};
+  list.forEach(r=>{ const s=statusOf(r); if(didTrial(r)){ counts.trial++; if(owned[r.key]) counts.trialBuy++; }
+    if(!s) counts.none++; else { counts.pitched++; if(s==="体験") counts.trialNow++; if(s==="購入") counts.buy++; if(s==="検討中") counts.consider++; if(s==="見送り") counts.no++; } });
+  // この月に「SIXPAD 体験」を会計した方（純カルテに入らない自費だけの方も含む）
+  const monthTrial=React.useMemo(()=>{
+    const bk={}; (bookings||[]).forEach(b=>{ bk[b.id]=b; });
+    const set=new Set();
+    (payments||[]).forEach(p=>{
+      if(!p||p.is_refund||p.is_training||!p.payment_date||p.payment_date<start||p.payment_date>end) return;
+      const b=bk[p.booking_id]; if(((b&&b.store_id)||firstStoreId)!==storeId) return;
+      if((Array.isArray(p.jifee_items)?p.jifee_items:[]).some(it=>/SIXPAD.*体験|体験.*SIXPAD/i.test(String(it&&it.label||"")))) set.add(nk((b&&b.patient_name)||p.patient_name));
+    });
+    set.delete(""); return set.size;
+  },[payments,bookings,start,end,storeId,firstStoreId]);
+  const shown=list.filter(r=>{ const s=statusOf(r); return filter==="all"||(filter==="none"?!s:filter==="体験"?didTrial(r):s===filter); });
   const pct=(a,b)=>b?Math.round(a/b*100)+"%":"—";
   const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
   const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
@@ -14772,7 +14791,7 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
       <div style={{...card,display:"flex",gap:8,flexWrap:"wrap"}}>
         {[["純カルテ数",`${counts.total}人`,"#1e3a5f",`${md(start)}〜${md(end)} に保険（柔整・鍼灸）の会計があった実人数`],
           ["声掛け済み",`${counts.pitched}人`,"#2563eb",`声掛け率 ${pct(counts.pitched,counts.total)}`],
-          ["体験",`${counts.trial}人`,"#7c3aed",`体験率 ${pct(counts.trial,counts.total)}（いま体験の段階の方）`],
+          ["体験した",`${counts.trial}人`,"#7c3aed",`体験率 ${pct(counts.trial,counts.total)}・そのうち購入 ${counts.trialBuy}人（${pct(counts.trialBuy,counts.trial)}）／この月の体験 全体 ${monthTrial}人（自費だけの方も含む）`],
           ["購入",`${counts.buy}人`,"#047857",`購入率 ${pct(counts.buy,counts.total)}（声掛けした方の ${pct(counts.buy,counts.pitched)}）`],
           ["まだ声掛けしていない",`${counts.none}人`,"#dc2626",`検討中 ${counts.consider}人・見送り ${counts.no}人`]].map(([l,v,c,sub])=>
           <div key={l} style={{flex:"1 1 170px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
@@ -14780,7 +14799,7 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
       </div>
       <div style={{...card,overflowX:"auto"}}>
         <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:8}}>
-          {[["all",`すべて ${counts.total}`],["none",`まだ ${counts.none}`],["声掛け済み",`声掛け済み ${counts.pitched-counts.trial-counts.buy-counts.consider-counts.no}`],["体験",`体験 ${counts.trial}`],["検討中",`検討中 ${counts.consider}`],["購入",`購入 ${counts.buy}`],["見送り",`見送り ${counts.no}`]].map(([k,l])=>
+          {[["all",`すべて ${counts.total}`],["none",`まだ ${counts.none}`],["声掛け済み",`声掛け済み ${counts.pitched-counts.trialNow-counts.buy-counts.consider-counts.no}`],["体験",`体験した ${counts.trial}`],["検討中",`検討中 ${counts.consider}`],["購入",`購入 ${counts.buy}`],["見送り",`見送り ${counts.no}`]].map(([k,l])=>
             <button key={k} type="button" onClick={()=>setFilter(k)} style={{padding:"6px 12px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(filter===k?"#1e3a5f":"#e2e8f0"),background:filter===k?"#1e3a5f":"white",color:filter===k?"white":"#475569"}}>{l}</button>)}
         </div>
         <table style={{borderCollapse:"collapse",width:"100%",minWidth:820}}>
@@ -14795,14 +14814,14 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
                 <td style={td}>{r.visits}回</td><td style={td}>{md(r.last)}</td><td style={td}>{staffName(r.staffId)}</td>
                 <td style={td}>{own?<span style={{background:"#047857",color:"white",borderRadius:6,padding:"2px 8px",fontSize:12,fontWeight:800}}>✅ 購入済み（{own.pass_type}・{md(own.purchased_date)}）</span>
                   :<span style={{display:"inline-flex",gap:4,flexWrap:"wrap"}}>{SIXPAD_STATUS.map(x=><React.Fragment key={x.id}>{chip(st===x.id,x,()=>clickStatus(r,x.id))}</React.Fragment>)}</span>}</td>
-                <td style={{...td,fontSize:11.5,color:"#64748b"}}>{!own&&mk?`${md(mk.date)}${mk.by?` ${mk.by}`:""}`:(!own&&trialed[r.key]?`会計で体験 ${md(trialed[r.key])}`:"")}</td>
+                <td style={{...td,fontSize:11.5,color:"#64748b"}}>{own&&trialed[r.key]?`会計で体験 ${md(trialed[r.key])}`:!own&&mk?`${md(mk.date)}${mk.by?` ${mk.by}`:""}`:(!own&&trialed[r.key]?`会計で体験 ${md(trialed[r.key])}`:"")}</td>
               </tr>); })}
           </tbody>
         </table>
         <div style={{fontSize:11.5,color:"#64748b",marginTop:8,lineHeight:1.7}}>
           ・純カルテ数＝この月に保険（柔整・鍼灸）の会計があった実人数です（柔整と鍼灸の両方の方は1人）。自費だけの方は入りません。<br/>
           ・声掛けしたら「声掛け済み」、反応に合わせて「体験」「検討中」「購入」「見送り」を押してください（スタッフで共有。もう一度押すと消えます）。<br/>
-          ・会計で「SIXPAD 体験」を付けた方は、自動で「体験」になります。<br/>
+          ・会計で「SIXPAD 体験」を付けた方は、自動で「体験」になります。「体験した」の人数は、そのあと購入した方も含めて数えます（「体験した」で絞ると、その方々が出ます）。<br/>
           ・SIXPAD の回数券を買った方は、回数券の記録から自動で「購入済み」になります。
         </div>
       </div>
@@ -17342,14 +17361,14 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
       .sort((a,b)=>b.churn.length-a.churn.length||(a.staffId||999)-(b.staffId||999));
   },[churnByKey,bookings,todayStr,from,to,storeId,firstSid,churnRulesKey]);
   const sum=k=>rows.reduce((a,r)=>a+(r[k]||0),0);
-  const totalRow={total:sum("total"),visits:sum("visits"),tech:sum("tech"),techVisits:sum("techVisits"),goods:sum("goods"),goodsVisits:sum("goodsVisits"),newVisits:sum("newVisits"),repeatVisits:sum("repeatVisits")};
+  const totalRow={total:sum("total"),visits:sum("visits"),tech:sum("tech"),techVisits:sum("techVisits"),goods:sum("goods"),goodsVisits:sum("goodsVisits"),newVisits:sum("newVisits"),repeatVisits:sum("repeatVisits"),judoVisits:sum("judoVisits"),shinkyuVisits:sum("shinkyuVisits")};
   const avgOf=(s,v)=>v?Math.round(s/v):0;
 
   function exportCsv(){
-    const head=["順位","スタッフ名","総合売上","総合客数","総合客単価","技術売上","技術客数","技術客単価","商品売上","商品客数","商品客単価","売上比率(%)","新規客数","再来客数"];
+    const head=["順位","スタッフ名","総合売上","総合客数","総合客単価","技術売上","技術客数","技術客単価","商品売上","商品客数","商品客単価","売上比率(%)","新規客数","再来客数","柔整保険","鍼灸保険"];
     const ch=Object.fromEntries(churnRows.map(c=>[String(c.staffId),c]));
     head.push("離反数","離反率(%)","離反のうち戻った",`いま来ていない${churnRules.band1}日以上`,`${churnRules.band2}日以上`,`${churnRules.band3}日以上`);
-    const lines=[head,...rows.map(r=>{ const c=ch[String(r.staffId)]; return [r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits,
+    const lines=[head,...rows.map(r=>{ const c=ch[String(r.staffId)]; return [r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits,r.judoVisits,r.shinkyuVisits,
       c?c.churn.length:0,c&&c.rate!=null?(c.rate*100).toFixed(1):"",c?c.back:0,c?c.bands.d20:0,c?c.bands.d60:0,c?c.bands.d90:0]; })]
       .map(cols=>cols.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(","));
     const blob=new Blob(["﻿"+lines.join("\n")],{type:"text/csv;charset=utf-8;"});
@@ -17363,7 +17382,7 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
   return(
     <div style={{padding:16,maxWidth:1300,margin:"0 auto"}}>
       <div style={{fontSize:22,fontWeight:900,color:"#0f172a",marginBottom:4}}>個人サマリー</div>
-      <div style={{fontSize:12,color:"#64748b",marginBottom:14}}>スタッフごとの売上・客数・客単価（税込・会計の担当で集計）。返金は返金日の売上から引きます。</div>
+      <div style={{fontSize:12,color:"#64748b",marginBottom:14}}>スタッフごとの売上・客数・客単価（税込・会計の担当で集計）。返金は返金日の売上から引きます。客数＝会計した来院の数（統計の「対応人数」は予約の担当で数えるので、担当を会計で変えた分だけ1〜2人ずれることがあります）。「客数のうち保険」は、柔整（手技療法）・鍼灸の保険で会計した来院の数で、併用は両方に入ります。</div>
       <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",background:"white",padding:12,borderRadius:12,marginBottom:12,border:"1px solid #e2e8f0"}}>
         <span style={{fontSize:12,fontWeight:800,color:"#475569"}}>期間</span>
         <input type="date" value={from} onChange={e=>setFrom(e.target.value)} aria-label="開始日" style={{padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontFamily:"inherit"}}/>
@@ -17390,11 +17409,12 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
               <th style={th} rowSpan={2}>順位</th><th style={th} rowSpan={2}>スタッフ名</th>
               <th style={th} colSpan={3}>総合</th><th style={th} colSpan={3}>技術</th><th style={th} colSpan={3}>商品</th>
               <th style={th} rowSpan={2}>売上<br/>比率</th><th style={th} rowSpan={2}>新規</th><th style={th} rowSpan={2}>再来</th>
+              <th style={th} colSpan={2}>客数のうち保険</th>
             </tr>
-            <tr>{["売上","客数","客単価","売上","客数","客単価","売上","客数","客単価"].map((h,i)=><th key={i} style={th}>{h}</th>)}</tr>
+            <tr>{["売上","客数","客単価","売上","客数","客単価","売上","客数","客単価","柔整","鍼灸"].map((h,i)=><th key={i} style={th}>{h}</th>)}</tr>
           </thead>
           <tbody>
-            {rows.length===0&&<tr><td colSpan={14} style={{...td,textAlign:"center",color:"#94a3b8"}}>この期間の会計はありません</td></tr>}
+            {rows.length===0&&<tr><td colSpan={16} style={{...td,textAlign:"center",color:"#94a3b8"}}>この期間の会計はありません</td></tr>}
             {rows.map(r=>(
               <tr key={r.staffId}>
                 <td style={{...td,textAlign:"center",fontWeight:800,background:"#fdf2f4"}}>{r.rank}位</td>
@@ -17403,6 +17423,7 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
                 <td style={{...td,...hl("tech")}}>{summaryYen(r.tech)}</td><td style={{...td,...hl("techVisits")}}>{r.techVisits}</td><td style={{...td,...hl("techAvg")}}>{summaryYen(r.techAvg)}</td>
                 <td style={{...td,...hl("goods")}}>{summaryYen(r.goods)}</td><td style={{...td,...hl("goodsVisits")}}>{r.goodsVisits}</td><td style={{...td,...hl("goodsAvg")}}>{summaryYen(r.goodsAvg)}</td>
                 <td style={td}>{r.share}%</td><td style={{...td,...hl("newVisits")}}>{r.newVisits}</td><td style={{...td,...hl("repeatVisits")}}>{r.repeatVisits}</td>
+                <td style={td}>{r.judoVisits}</td><td style={td}>{r.shinkyuVisits}</td>
               </tr>
             ))}
             {rows.length>0&&(
@@ -17412,6 +17433,7 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
                 <td style={td}>{summaryYen(totalRow.tech)}</td><td style={td}>{totalRow.techVisits}</td><td style={td}>{summaryYen(avgOf(totalRow.tech,totalRow.techVisits))}</td>
                 <td style={td}>{summaryYen(totalRow.goods)}</td><td style={td}>{totalRow.goodsVisits}</td><td style={td}>{summaryYen(avgOf(totalRow.goods,totalRow.goodsVisits))}</td>
                 <td style={td}>100%</td><td style={td}>{totalRow.newVisits}</td><td style={td}>{totalRow.repeatVisits}</td>
+                <td style={td}>{totalRow.judoVisits}</td><td style={td}>{totalRow.shinkyuVisits}</td>
               </tr>
             )}
           </tbody>
