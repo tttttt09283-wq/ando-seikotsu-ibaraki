@@ -77,7 +77,7 @@ test("集計：院ごと・特典ごと・日ごと、分母ゼロは null", () 
     { clinic: "ibaraki", offered: ["ems", "stretch", "skeletal"], chosen: "stretch", line_at: "x", booking_at: "x", created_at: "2026-12-15T02:00:00Z" },
   ];
   const s = L.summarize(rows, "xmas2026");
-  assert.deepEqual({ ...s.total }, { visited: null, opened: 3, chosen: 2, line: 2, booking: 1, redeemed: 1, shared: 0, fromShare: 0, bonus: 0, bonusRedeemed: 0, openRate: null, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
+  assert.deepEqual({ ...s.total }, { visited: null, opened: 3, chosen: 2, line: 2, booking: 1, booked: null, redeemed: 1, shared: 0, fromShare: 0, bonus: 0, bonusRedeemed: 0, openRate: null, chooseRate: 2 / 3, lineRate: 1, redeemRate: 0.5 });
   const hr = s.clinics.find((c) => c.code === "hirakata");
   assert.equal(hr.opened, 2); assert.equal(hr.chosen, 1); assert.equal(hr.redeemRate, 1);
   const tsuda = s.clinics.find((c) => c.code === "tsuda");
@@ -257,4 +257,36 @@ test("特典で予約：香里園院は予約ページに特典を渡し、足�
   assert.equal(L.bookingRefOf("?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=x,y"), null);
   assert.equal(L.bookingRefOf("?src=survey"), null);
   assert.equal(L.bookingRefOf("?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=ems1,ems1,skeletal,biyoshin").gifts.length, 2); // 2つまで・重なりなし
+});
+
+test("SNSごとの予約：Instagram・Threads から来た人は予約にも経路が残り、実際に予約できた数を経路ごとに数える", () => {
+  const kr = L.clinicByCode("kourien");
+  const url = L.bookingLink(kr, "xmas2026", "KRAA-BBBB", ["ems1"], "instagram");
+  assert.equal(url, "/booking.html?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=ems1&via=instagram");
+  assert.ok(!L.bookingLink(kr, "xmas2026", "KRAA-BBBB", ["ems1"], "direct").includes("via="));
+  assert.ok(!L.bookingLink(kr, "xmas2026", "KRAA-BBBB", ["ems1"], "bad value!").includes("via="));
+  const ref = L.bookingRefOf(url.slice(url.indexOf("?")));
+  assert.equal(ref.via, "instagram");
+  assert.equal(L.bookingNote(ref), "🎁 クリスマスプレゼント（KRAA-BBBB・Instagramから）：EMS 1回無料（＋20分）");
+  assert.equal(L.howKnowOf(ref), "Instagram");
+  assert.equal(L.howKnowOf(L.bookingRefOf("?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=ems1&via=threads")), "Threads");
+  assert.equal(L.howKnowOf(L.bookingRefOf("?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=ems1&via=line")), "");
+  assert.equal(L.bookingRefOf("?src=campaign&cp=xmas2026&cc=KRAA-BBBB&g=ems1").via, null);
+  // 予約の一覧から確認コード（キャンセル・練習は除く）
+  const codes = L.bookedCodesOf([
+    { campaign_note: "🎁 クリスマスプレゼント（KRAA-BBBB・Instagramから）：EMS 1回無料（＋20分）" },
+    { campaign_note: "🎁 クリスマスプレゼント（KRCC-DDDD）：EMS 1回無料（＋20分）" },
+    { campaign_note: "🎁 クリスマスプレゼント（KREE-FFFF）：x", cancelled: true },
+    { campaign_note: "🎁 クリスマスプレゼント（KRGG-HHHH）：x", is_training: true },
+    { campaign_note: null }, null]);
+  assert.equal(JSON.stringify(codes), JSON.stringify(["KRAA-BBBB", "KRCC-DDDD"]));
+  const rows = [
+    { code: "KRAA-BBBB", clinic: "kourien", via: "instagram", chosen: "ems1", booking_at: "x" },
+    { code: "KRCC-DDDD", clinic: "kourien", via: "threads", chosen: "ems1", booking_at: "x" },
+    { code: "KRXX-YYYY", clinic: "kourien", via: "threads", chosen: "ems1", booking_at: "x" }];
+  const s = L.summarize(rows, "xmas2026", null, codes);
+  const v = Object.fromEntries(s.vias.map((x) => [x.via, x]));
+  assert.equal(v.instagram.booked, 1); assert.equal(v.threads.booked, 1); assert.equal(v.threads.booking, 2);
+  assert.equal(s.total.booked, 2);
+  assert.equal(L.summarize(rows, "xmas2026", null).total.booked, null); // 予約を渡さないときは「—」
 });
