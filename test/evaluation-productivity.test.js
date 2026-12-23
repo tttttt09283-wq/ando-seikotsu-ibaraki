@@ -78,3 +78,10 @@ test("マニュアル：院長の個人売上を足し、前の初期値のま�
   const reads = new Map([["k|G4", { at: "2026-12-01 10:00" }]]);
   assert.equal(readStatus(reads, out, "k", "G4").state, "更新あり");
 });
+
+test("巻き爪などの上乗せ（本部システムの productivity_add）：月次評価の個人売上の目標にも足す", () => {
+  assert.equal(target("G4", { employee: { productivity_add: 300000 } }), 1500000);
+  assert.equal(target("G2", { employee: { joined_on: "2023-04-01", productivity_add: 300000 } }), 1300000);
+  const its = withProductivityTarget(itemsFor(items, "G4", [], DEFAULT_DIST), { grade: "G4", monthKey: "2026-12", employee: { productivity_add: 300000 } });
+  assert.match(its.find((x) => x.id === "personal_sales").note, /上乗せ\+30万円/);
+});
