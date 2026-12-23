@@ -111,10 +111,12 @@
 
   // 集計。rows は campaign_draws の行（clinic, offered[], chosen, line_at, booking_at, redeemed_at, shared_at, via, ref_code, code, created_at）
   //       visits は campaign_visits の行（clinic, via, visits, first_at）。無ければページを開いた数は null（未取得）
-  function summarize(rows,campaign,visits){
+  // booked：予約に残った確認コード（bookedCodesOf で作る）。渡したときだけ「予約できた」を数える
+  function summarize(rows,campaign,visits,booked){
     const gifts=((CAMPAIGNS[campaign]||{}).gifts)||[];
     const hasVisits=Array.isArray(visits);
-    const empty=()=>({visited:hasVisits?0:null,opened:0,chosen:0,line:0,booking:0,redeemed:0,shared:0,fromShare:0,bonus:0,bonusRedeemed:0});
+    const bookedSet=Array.isArray(booked)?new Set(booked):null;
+    const empty=()=>({visited:hasVisits?0:null,opened:0,chosen:0,line:0,booking:0,booked:bookedSet?0:null,redeemed:0,shared:0,fromShare:0,bonus:0,bonusRedeemed:0});
     const byClinic={}; CLINICS.forEach(c=>byClinic[c.code]=empty());
     const byGift={}; gifts.forEach(g=>byGift[g.key]={offered:0,chosen:0,redeemed:0,bonus:0});
     const byDay={}; const byVia={}; const total=empty();
@@ -133,6 +135,7 @@
       if(r.chosen) add("chosen");
       if(r.line_at) add("line");
       if(r.booking_at) add("booking");
+      if(bookedSet&&r.code&&bookedSet.has(r.code)) add("booked");
       if(r.redeemed_at) add("redeemed");
       if(r.shared_at) add("shared");
       if(r.via==="share") add("fromShare");
@@ -212,11 +215,13 @@
   // ---- 特典を使って予約する（予約ページ /booking.html が ?src=campaign&cp=&cc=&g= を読む） ----
   function giftExtra(campaign,key){ const g=giftOf(campaign,key); return g&&g.extra>0?g.extra:0; }
   // 予約ページへのリンク。特典つきの予約に対応した院（campaignBooking）だけ、企画・確認コード・特典を付ける
-  function bookingLink(clinic,campaign,code,keys){
+  // via：その人がどこから来たか（instagram・threads など）。予約にも残して、SNSごとに予約数を分けられるようにする
+  function bookingLink(clinic,campaign,code,keys,via){
     if(!clinic||!clinic.bookingUrl) return null;
     if(!clinic.campaignBooking) return clinic.bookingUrl;
     const ks=(keys||[]).filter(k=>giftOf(campaign,k));
-    return clinic.bookingUrl+"?src=campaign&cp="+encodeURIComponent(campaign)+"&cc="+encodeURIComponent(code||"")+"&g="+ks.map(encodeURIComponent).join(",");
+    const v=via?viaOf("?via="+via):null;
+    return clinic.bookingUrl+"?src=campaign&cp="+encodeURIComponent(campaign)+"&cc="+encodeURIComponent(code||"")+"&g="+ks.map(encodeURIComponent).join(",")+(v&&v!=="direct"?"&via="+v:"");
   }
   // 予約ページ側：URLの値を確かめて、特典の一覧（名前・足す分）にする。おかしい値は捨てる
   function bookingRefOf(search){
@@ -226,16 +231,25 @@
     const code=get("cc").toUpperCase(); if(!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return null;
     const keys=[]; get("g").split(",").forEach(k=>{ if(giftOf(cp,k)&&!keys.includes(k)&&keys.length<2) keys.push(k); });
     if(!keys.length) return null;
-    return {campaign:cp,label:c.label,code,gifts:keys.map(k=>({key:k,name:giftOf(cp,k).name,extra:giftExtra(cp,k)}))};
+    const via=viaOf(search);
+    return {campaign:cp,label:c.label,code,via:via&&via!=="direct"?via:null,gifts:keys.map(k=>({key:k,name:giftOf(cp,k).name,extra:giftExtra(cp,k)}))};
   }
   // 今回の予約で使う特典（keys）の、足す分の合計
+  // 予約の「何で知った」に先に入れておく答え（Instagram・Threads から来た新しい方だけ。変えられる）
+  function howKnowOf(ref){ return ref&&ref.via==="instagram"?"Instagram":ref&&ref.via==="threads"?"Threads":""; }
+  // 予約の一覧から、特典で予約した確認コードを取り出す（キャンセル・練習は除く）
+  function bookedCodesOf(bookings){
+    const out=[];
+    for(const b of bookings||[]){ if(!b||b.cancelled||b.is_training) continue; const m=/（([A-Z0-9]{4}-[A-Z0-9]{4})[）・]/.exec(String(b.campaign_note||"")); if(m&&!out.includes(m[1])) out.push(m[1]); }
+    return out;
+  }
   function extraFor(ref,keys){ if(!ref) return 0; return ref.gifts.filter(g=>!keys||keys.includes(g.key)).reduce((n,g)=>n+g.extra,0); }
   // 予約に残す一文（スタッフが予約表で見る）
   function bookingNote(ref,keys){
     if(!ref) return null;
     const gs=ref.gifts.filter(g=>!keys||keys.includes(g.key)); if(!gs.length) return null;
     const ex=gs.reduce((n,g)=>n+g.extra,0);
-    return `🎁 ${ref.label}（${ref.code}）：${gs.map(g=>g.name).join("＋")}${ex?`（＋${ex}分）`:""}`;
+    return `🎁 ${ref.label}（${ref.code}${ref.via?"・"+viaLabel(ref.via)+"から":""}）：${gs.map(g=>g.name).join("＋")}${ex?`（＋${ex}分）`:""}`;
   }
 
   // お友達に送る文章（特典の中身は書かない）
@@ -261,6 +275,6 @@
     return /^[a-z0-9_-]{1,20}$/.test(v)?v:null;
   }
 
-  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,giftExtra,bookingLink,bookingRefOf,extraFor,bookingNote,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
+  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,giftExtra,bookingLink,bookingRefOf,extraFor,bookingNote,howKnowOf,bookedCodesOf,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);

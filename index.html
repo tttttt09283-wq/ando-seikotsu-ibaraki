@@ -14204,6 +14204,7 @@ function EventStatsPanel(){
   const [cid,setCid]=React.useState(null);
   const [rows,setRows]=React.useState(null);
   const [visits,setVisits]=React.useState(null);
+  const [booked,setBooked]=React.useState(null); // 特典で実際に予約できた確認コード（予約の campaign_note から）
   const [err,setErr]=React.useState("");
   const [code,setCode]=React.useState(""); const [msg,setMsg]=React.useState(null);
   const [form,setForm]=React.useState({id:"",name:"",start_date:"",end_date:"",notes:""});
@@ -14213,7 +14214,9 @@ function EventStatsPanel(){
     setCampaigns(cs); setCid(c=>c&&cs.some(x=>x.id===c)?c:(cs[0]&&cs[0].id)||null);
     const all=asList(await sb.select("campaign_draws","?select=id,campaign_id")); const n={}; all.forEach(r=>n[r.campaign_id]=(n[r.campaign_id]||0)+1); setCounts(n);
   }catch(e){ setCampaigns([]); setErr(e.message); } };
-  const loadRows=async()=>{ if(!cid) return; setRows(null); setVisits(null); try{
+  const loadRows=async()=>{ if(!cid) return; setRows(null); setVisits(null); setBooked(null); try{
+    sb.select("bookings","?campaign_note=not.is.null&select=campaign_note,cancelled,is_training&limit=5000")
+      .then(b=>setBooked(Array.isArray(b)?CL.bookedCodesOf(b):null)).catch(()=>setBooked(null)); // 読めないときは「—」
     const [r,v]=await Promise.all([
       sb.select("campaign_draws",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,code,clinic,offered,chosen,chosen_at,created_at,line_at,booking_at,redeemed_at,shared_at,via,ref_code,bonus_chosen,bonus_redeemed_at&order=id.asc`),
       sb.select("campaign_visits",`?campaign_id=eq.${encodeURIComponent(cid)}&select=id,clinic,via,visits,first_at&order=id.asc`)]);
@@ -14225,7 +14228,7 @@ function EventStatsPanel(){
     a.href=URL.createObjectURL(blob); a.download=`イベント集計_${cid}_${new Date().toISOString().slice(0,10)}.csv`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); };
   React.useEffect(()=>{ loadCampaigns(); },[]);
   React.useEffect(()=>{ loadRows(); },[cid]);
-  const sum=React.useMemo(()=>rows?CL.summarize(rows,cid,visits):null,[rows,cid,visits]);
+  const sum=React.useMemo(()=>rows?CL.summarize(rows,cid,visits,booked||undefined):null,[rows,cid,visits,booked]);
   const fmtPct=v=>v==null?"—":Math.round(v*100)+"%";
   const fmtD=s=>{ if(!s) return ""; const [y,m,d]=String(s).slice(0,10).split("-"); return `${y}年${Number(m)}月${Number(d)}日`; };
   // 受付：確認コードで使用済みにする。特典が2つあるコードは、特典ごとに押せるボタンを出す（CampaignLogic.redeemView）
@@ -14280,7 +14283,7 @@ function EventStatsPanel(){
       {sum&&<>
         <div style={card}>
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            {big("ページを開いた",T.visited==null?"—":T.visited,"開いた人の "+fmtPct(T.openRate)+" が参加")}{big("参加した",T.opened)}{big("特典を決めた",T.chosen,"参加した人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}{big("友達に教えた",T.shared)}{big("友達から来た",T.fromShare)}{T.bonus>0&&big("SNSで2つ目",T.bonus,"うち来院で使った "+T.bonusRedeemed)}
+            {big("ページを開いた",T.visited==null?"—":T.visited,"開いた人の "+fmtPct(T.openRate)+" が参加")}{big("参加した",T.opened)}{big("特典を決めた",T.chosen,"参加した人の "+fmtPct(T.chooseRate))}{big("LINEを押した",T.line,"決めた人の "+fmtPct(T.lineRate))}{big("予約ページへ",T.booking)}{big("予約できた",T.booked==null?"—":T.booked,"予約ページで実際に予約した人")}{big("来院で使った",T.redeemed,"決めた人の "+fmtPct(T.redeemRate))}{big("友達に教えた",T.shared)}{big("友達から来た",T.fromShare)}{T.bonus>0&&big("SNSで2つ目",T.bonus,"うち来院で使った "+T.bonusRedeemed)}
           </div>
           <div style={{fontSize:11,color:"#94a3b8",marginTop:6}}>「参加した」＝袋をあけた（ルーレットを回した）人。同じスマホは1人として数えます。分母が0のときは「—」と表示します。</div>
           <button type="button" onClick={downloadCsv} style={{...btn("#1e3a5f"),marginTop:10}}>⬇ CSVダウンロード（1人1行）</button>
@@ -14289,19 +14292,19 @@ function EventStatsPanel(){
         <div style={card}>
           <div style={h}>🏥 院ごと</div>
           <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
-            <thead><tr><th style={{...th,textAlign:"left"}}>院</th><th style={th}>開いた</th><th style={th}>参加</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>予約ページ</th><th style={th}>来院で使った</th><th style={th}>使用率</th><th style={th}>友達に教えた</th><th style={th}>友達から</th></tr></thead>
-            <tbody>{sum.clinics.map(c=><tr key={c.code}><td style={{...td,textAlign:"left",fontWeight:700}}>{c.name}</td><td style={td}>{c.visited==null?"—":c.visited}</td><td style={td}>{c.opened}</td><td style={td}>{c.chosen}</td><td style={td}>{c.line}</td><td style={td}>{c.booking}</td><td style={td}>{c.redeemed}</td><td style={td}>{fmtPct(c.redeemRate)}</td><td style={td}>{c.shared}</td><td style={td}>{c.fromShare}</td></tr>)}
-              <tr><td style={{...td,textAlign:"left",fontWeight:900}}>合計</td><td style={{...td,fontWeight:900}}>{T.visited==null?"—":T.visited}</td><td style={{...td,fontWeight:900}}>{T.opened}</td><td style={{...td,fontWeight:900}}>{T.chosen}</td><td style={{...td,fontWeight:900}}>{T.line}</td><td style={{...td,fontWeight:900}}>{T.booking}</td><td style={{...td,fontWeight:900}}>{T.redeemed}</td><td style={{...td,fontWeight:900}}>{fmtPct(T.redeemRate)}</td><td style={{...td,fontWeight:900}}>{T.shared}</td><td style={{...td,fontWeight:900}}>{T.fromShare}</td></tr></tbody>
+            <thead><tr><th style={{...th,textAlign:"left"}}>院</th><th style={th}>開いた</th><th style={th}>参加</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>予約ページ</th><th style={th}>予約できた</th><th style={th}>来院で使った</th><th style={th}>使用率</th><th style={th}>友達に教えた</th><th style={th}>友達から</th></tr></thead>
+            <tbody>{sum.clinics.map(c=><tr key={c.code}><td style={{...td,textAlign:"left",fontWeight:700}}>{c.name}</td><td style={td}>{c.visited==null?"—":c.visited}</td><td style={td}>{c.opened}</td><td style={td}>{c.chosen}</td><td style={td}>{c.line}</td><td style={td}>{c.booking}</td><td style={td}>{c.booked==null?"—":c.booked}</td><td style={td}>{c.redeemed}</td><td style={td}>{fmtPct(c.redeemRate)}</td><td style={td}>{c.shared}</td><td style={td}>{c.fromShare}</td></tr>)}
+              <tr><td style={{...td,textAlign:"left",fontWeight:900}}>合計</td><td style={{...td,fontWeight:900}}>{T.visited==null?"—":T.visited}</td><td style={{...td,fontWeight:900}}>{T.opened}</td><td style={{...td,fontWeight:900}}>{T.chosen}</td><td style={{...td,fontWeight:900}}>{T.line}</td><td style={{...td,fontWeight:900}}>{T.booking}</td><td style={{...td,fontWeight:900}}>{T.booked==null?"—":T.booked}</td><td style={{...td,fontWeight:900}}>{T.redeemed}</td><td style={{...td,fontWeight:900}}>{fmtPct(T.redeemRate)}</td><td style={{...td,fontWeight:900}}>{T.shared}</td><td style={{...td,fontWeight:900}}>{T.fromShare}</td></tr></tbody>
           </table></div>
         </div>
 
         <div style={card}>
           <div style={h}>📣 どこから来たか（経路ごとの流れ）</div>
-          <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>ページのURLの「?via=」で分けています（Threads に載せるときは ?via=threads を付けてください）。付いていないURLから来た人は「直接」です。</div>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>ページのURLの「?via=」で分けています（Instagram は ?via=instagram、Threads は ?via=threads を付けてください）。付いていないURLから来た人は「直接」です。「予約できた」は、予約ページで実際に予約が入った人（キャンセルは除く）です。</div>
           <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
-            <thead><tr><th style={{...th,textAlign:"left"}}>経路</th><th style={th}>開いた</th><th style={th}>参加</th><th style={th}>参加率</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>来院で使った</th><th style={th}>使用率</th></tr></thead>
-            <tbody>{sum.vias.length?sum.vias.map(v=><tr key={v.via}><td style={{...td,textAlign:"left",fontWeight:700}}>{CL.viaLabel(v.via)}</td><td style={td}>{v.visited==null?"—":v.visited}</td><td style={td}>{v.opened}</td><td style={td}>{fmtPct(v.openRate)}</td><td style={td}>{v.chosen}</td><td style={td}>{v.line}</td><td style={td}>{v.redeemed}</td><td style={td}>{fmtPct(v.redeemRate)}</td></tr>)
-              :<tr><td colSpan={8} style={{...td,textAlign:"center",color:"#94a3b8"}}>まだ参加がありません</td></tr>}</tbody>
+            <thead><tr><th style={{...th,textAlign:"left"}}>経路</th><th style={th}>開いた</th><th style={th}>参加</th><th style={th}>参加率</th><th style={th}>決めた</th><th style={th}>LINE</th><th style={th}>予約ページへ</th><th style={th}>予約できた</th><th style={th}>来院で使った</th><th style={th}>使用率</th></tr></thead>
+            <tbody>{sum.vias.length?sum.vias.map(v=><tr key={v.via}><td style={{...td,textAlign:"left",fontWeight:700}}>{CL.viaLabel(v.via)}</td><td style={td}>{v.visited==null?"—":v.visited}</td><td style={td}>{v.opened}</td><td style={td}>{fmtPct(v.openRate)}</td><td style={td}>{v.chosen}</td><td style={td}>{v.line}</td><td style={td}>{v.booking}</td><td style={{...td,fontWeight:800}}>{v.booked==null?"—":v.booked}</td><td style={td}>{v.redeemed}</td><td style={td}>{fmtPct(v.redeemRate)}</td></tr>)
+              :<tr><td colSpan={10} style={{...td,textAlign:"center",color:"#94a3b8"}}>まだ参加がありません</td></tr>}</tbody>
           </table></div>
         </div>
 
