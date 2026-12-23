@@ -601,7 +601,7 @@ function renderTrial() {
   const g = d.summary.find((x) => x.grade === trialGrade) || d.summary[0];
   let html = `<div class="card"><div class="card-h">🧪 試算：${esc(halfName(d.month))}<span style="display:flex;gap:6px;"><button class="chip" onclick="trialMonthKey=shiftMonth(trialMonthKey,-6);trialData=null;render()">◀ 前の半期</button><button class="chip" onclick="trialMonthKey=shiftMonth(trialMonthKey,6);trialData=null;render()">次の半期 ▶</button></span></div><div class="card-b">
     <div class="small" style="line-height:1.8;">月次評価と同じ目標・計算で、<b>自動で入る数字だけ</b>を使って試算しています（入力・保存はしません）。手で入れる数字・上司の5段階・KDIは入っていないので、本番の点数とは違います。対象の月：${d.months.map((m) => esc(monthLabel(m))).join("・") || "なし"}</div>
-    <div class="small" style="margin-top:4px;">目安：目標に届いた人が<b>8割以上</b>なら目標が低め、<b>2割未満</b>なら高めかもしれません。目標は「📝 月次評価」の評価項目の設定（個人売上は本部システムのクラス別の個人生産性）で変えられます。</div>
+    <div class="small" style="margin-top:4px;">目安：目標に届いた人が<b>8割以上</b>なら目標が低め、<b>2割未満</b>なら高めかもしれません。目標は「📝 月次評価」の評価項目の設定で変えられます。自院の売上予算は 院の人件費×1.15（社保分）×3、個人売上は点数に入らない貢献度（参考）です。</div>
     ${d.error ? `<div class="err" style="margin-top:6px;">${esc(d.error)}</div>` : ""}
     <div class="chip-row" style="margin-top:10px;">${d.summary.map((x) => `<button class="chip ${x.grade === (g && g.grade) ? "sel" : ""}" onclick="trialGrade='${esc(x.grade)}';render()">${esc(labels[x.grade] || x.grade)}（${x.people}人）</button>`).join("")}</div>
   </div></div>`;
@@ -905,8 +905,8 @@ function renderEvaluation() {
   if (evalData.isAdmin && evalData.legacyItems && !evalData.setupNeeded) {
     html += `<div class="banner ng" style="margin:0 0 14px;">⚠️ 評価項目シートが古い版です（「社会人としての基本」や新患の自動取得が入っていません）。<br><button class="btn btn-save" style="margin-top:8px;" onclick="resetItems()">評価項目を初期値に戻す</button>${evalData.hasRecords ? '<div class="small">保存済みの評価の点数は変わりません。</div>' : ""}</div>`;
   }
-  if (evalData.productivityError && (evalData.isAdmin || evalData.canEditItems)) {
-    html += `<div class="banner ng" style="margin:0 0 14px;">⚠️ ${esc(evalData.productivityError)}<div class="small">個人売上の目標は、本部システム（EHMS）の「クラス別の個人生産性」とスタッフの入社日・常勤換算から決めています。</div></div>`;
+  if (evalData.laborBudgetError && (evalData.isAdmin || evalData.canEditItems)) {
+    html += `<div class="banner ng" style="margin:0 0 14px;">⚠️ ${esc(evalData.laborBudgetError)}<div class="small">自院の売上予算は、本部システムの人件費台帳（院ごとの合計）×1.15（社保分）×3 で決めています。</div></div>`;
   }
   if (evalData.patientCareError && (evalData.isAdmin || evalData.canEditItems)) {
     html += `<div class="banner ng" style="margin:0 0 14px;">⚠️ ${esc(evalData.patientCareError)}<div class="small">共有されるまでは、患者対応チェック実施率は自動で入りません。</div></div>`;
@@ -997,6 +997,7 @@ function renderEvalDetail() {
   <div class="card"><div class="card-h"><span>社会人としての基本（全員共通・5段階）</span><span class="small">${sc.bas}点／${secMax("基本")}点</span></div><div class="card-b">${basicItems || '<div class="muted">項目なし</div>'}
     ${basicIssues.length ? `<div class="banner ng">⚠️ 社会人としての基本（${basicIssues.map((it) => esc(it.label)).join("・")}）が2以下です。等級に関係なく、まず改善が必要な項目です。</div>` : ""}</div></div>
   <div class="card"><div class="card-h"><span>数値の評価</span><span class="small" id="numSum">${sc.num}点／${secMax("数値")}点</span></div><div class="card-b">${numItems || '<div class="muted">項目なし</div>'}
+    ${p.auto && p.auto.personal_sales !== undefined ? `<div class="item"><div class="lbl"><b>📈 貢献度（参考）</b><span class="autotag">自動</span><div class="d">個人売上と、自院の売上に占める割合。点数には入りません（判断材料）</div></div><div class="ctrl"><div style="text-align:right;"><b>${fmtVal(p.auto.personal_sales, "円")}</b>${p.auto.personal_share !== undefined ? `<div class="small">自院売上の ${p.auto.personal_share}%</div>` : ""}</div></div></div>` : ""}
     <div class="small" style="margin-top:8px;">「自動」は進捗売上実績・台帳から自動で入ります。目標「以上」は達成率に応じて、「以下」は目標以下で満点（目標を10ポイント超えると0点）。</div></div></div>
   ${kdiCard(p, kdiItems, sc.kdi, kdiMax)}
   ${depts.length ? `<div class="card"><div class="card-h"><span>部門の評価（${depts.map(esc).join("・")}）</span><span class="small">${raw(deptPts)}点／${raw(items.filter((it) => it.dept).reduce((a, it) => a + it.points, 0))}点</span></div><div class="card-b">${deptHtml}
@@ -1496,7 +1497,7 @@ function renderItemEditor() {
       <td>${kindCell}</td>
       <td><input class="ie-label" value="${esc(it.label)}" oninput="itemField(${i},'label',this.value)" placeholder="項目名"/></td>
       <td><textarea rows="2" oninput="itemField(${i},'note',this.value)" placeholder="評価のポイント・採点基準">${esc(it.note)}</textarea></td>
-      <td>${isNum ? `<input inputmode="decimal" value="${esc(it.target ?? "")}" oninput="itemField(${i},'target',this.value)" style="width:90px;"/>${it.id === "personal_sales" && PRODUCTIVITY_GRADES.includes(itemEditor.grade) ? `<div class="small" style="max-width:150px;">評価では、本部システム（EHMS）の「クラス別の個人生産性」の目標を人・月ごとに使います（ここの値は使いません）</div>` : ""}` : na}</td>
+      <td>${isNum ? `<input inputmode="decimal" value="${esc(it.target ?? "")}" oninput="itemField(${i},'target',this.value)" style="width:90px;"/>${it.id === "personal_sales" && PRODUCTIVITY_GRADES.includes(itemEditor.grade) ? `<div class="small" style="max-width:150px;">個人売上は点数に入りません（貢献度として参考表示）。配点は自院の売上予算達成率（予算＝院の人件費×1.15×3）に移ります</div>` : ""}` : na}</td>
       <td>${isNum ? `<input value="${esc(it.unit)}" oninput="itemField(${i},'unit',this.value)" style="width:56px;" placeholder="%"/>` : na}</td>
       <td>${isNum ? `<select onchange="itemField(${i},'direction',this.value)"><option value="以上" ${it.direction !== "以下" ? "selected" : ""}>以上</option><option value="以下" ${it.direction === "以下" ? "selected" : ""}>以下</option></select>` : na}</td>
       <td>${isNum ? `<select onchange="itemField(${i},'auto',this.value)" style="max-width:190px;">${autoOpts(it.auto)}</select>` : na}</td>

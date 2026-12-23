@@ -411,16 +411,15 @@ const monthName = (k) => { const [y, m] = String(k).split("-"); return `${y}年$
 const manYen = (v) => (v === null || v === undefined ? "-" : v >= 10000 && v % 1000 === 0 ? `${(v / 10000).toLocaleString("ja-JP")}万円` : `${Math.round(v).toLocaleString("ja-JP")}円`);
 function payView() {
   const p = data.pay;
-  const pr = p.productivity;
-  const step = (x) => (x.from <= 12 ? `${x.from}か月目〜` : `${Math.ceil(x.from / 12)}年目〜`);
   let html = `<div class="note">評価・インセンティブ（📝 評価）と同じ基準・数字です。${p.canSeeAmounts ? "金額は社長・GMにだけ表示しています。" : "給与・昇給の金額は社長・GMに確認してください。"}</div>`;
-  html += `<div class="card"><div class="card-h">🎯 クラス別の個人生産性（月の個人売上の目標）</div><div class="card-b"><table class="tbl">
-    <tr><th>クラス</th><th>目標</th></tr>
-    <tr><td>院長</td><td>${manYen(pr.manager)}</td></tr>
-    <tr><td>副院長</td><td>${manYen(pr.sub_manager)}</td></tr>
-    <tr><td>スタッフ（勤続で段階）</td><td>${pr.staff_steps.map((x) => `${step(x)} ${manYen(x.from <= 12 ? Math.min(x.target, pr.first_year_cap) : x.target)}`).join("<br>")}<div class="small">1年目は${manYen(pr.first_year_cap)}が上限。入社した月を1か月目として数えます</div></td></tr>
-    ${Object.entries(pr.special).map(([k, v]) => `<tr><td>スペシャリスト ${esc(k)}</td><td>${manYen(v.target)}</td></tr>`).join("")}
-  </table><div class="small" style="margin-top:6px;">個人売上 ＝ 窓口実績＋保険請求。時短勤務の人は 目標 × 常勤換算。月給30万円以上のスタッフは副院長のクラスの目標になることがあります。</div></div></div>`;
+  html += `<div class="card"><div class="card-h">🎯 院の売上予算と個人売上（月次評価）</div><div class="card-b">
+    <div>院の売上予算 ＝ <b>院の人件費 × 1.15（社保分） × 3</b></div>
+    <ul class="small" style="margin-top:6px;line-height:1.8;">
+      <li>月次評価の「自院 売上予算達成率」は、この予算で計算します（院の人件費は本部の人件費台帳の院ごとの合計）。</li>
+      <li><b>個人売上は点数に入れません。</b>「貢献度」として、個人売上と自院の売上に占める割合を評価の画面に出し、判断材料にします。</li>
+      <li>個人売上の配点だった分は、自院の売上予算達成率に足しています（院のみんなで予算を達成する考え方）。</li>
+      <li>個人売上 ＝ 窓口実績＋保険請求。</li>
+    </ul></div></div>`;
   html += `<div class="card"><div class="card-h">💴 給与のしくみ</div><div class="card-b">
     <div>月給 ＝ <b>基本給 ＋ 資格手当 ＋ 固定残業代 ＋ 役職手当（マネジメント）／技術手当（スペシャリスト）</b></div>
     <div class="small" style="margin-top:4px;">同じ段（G3〜G6）なら、基本給・資格手当・固定残業代はコースが違っても同じ。スペシャリストの技術手当は、マネジメントの役職手当より少なくなります。スペシャリストは、売上に応じた給与（個人売上 × 給与率。保障給を下回らない）も検討中です。</div>
