@@ -36,7 +36,7 @@ test("担当ごとに技術・商品へ分け、同じ予約は1人と数える"
   assert.equal(a.repeatVisits, 1);
   assert.equal(a.avg, 1500);
   // B は Aの患者さんの鍼を担当しただけ：売上と技術の客数には入るが、総合の客数（担当した人数）には入らない
-  assert.deepEqual(plain(b), { staffId: 2, total: 3000, tech: 3000, goods: 0, visits: 0, techVisits: 1, goodsVisits: 0, newVisits: 0, repeatVisits: 0, avg: 0, techAvg: 3000, goodsAvg: 0 });
+  assert.deepEqual(plain(b), { staffId: 2, total: 3000, tech: 3000, goods: 0, visits: 0, techVisits: 1, goodsVisits: 0, newVisits: 0, repeatVisits: 0, judoVisits: 0, shinkyuVisits: 0, avg: 0, techAvg: 3000, goodsAvg: 0 });
 });
 
 test("回数券・フリーパスの消化など ¥0 の会計も、担当した1人として数える", () => {
@@ -94,4 +94,22 @@ test("保険の担当：鍼灸保険の担当があれば、柔整の分と鍼�
   // 保険の担当が無ければ会計の担当
   assert.deepEqual(plain(SG.insuranceShares({ insurance_amount: 800 }, 4)), [{ staffId: 4, amount: 800 }]);
   assert.deepEqual(plain(SG.insuranceShares({ insurance_amount: 0 }, 4)), []);
+});
+
+test("客数のうち保険：柔整・鍼灸を来院ごとに会計の担当で数える（併用は両方）", () => {
+  const ps = [
+    { id: 1, booking_id: 1, patient_name: "架空 一", payment_date: "2026-12-01", staff_id: 1, insurance_type: "手技療法", insurance_amount: 500, total_amount: 500 },
+    { id: 2, booking_id: 1, patient_name: "架空 一", payment_date: "2026-12-01", staff_id: 1, insurance_type: "手技療法", insurance_amount: 500, total_amount: 500 }, // 同じ来院は1回
+    { id: 3, booking_id: 2, patient_name: "架空 二", payment_date: "2026-12-01", staff_id: 1, insurance_type: "手技療法＋鍼灸併用", insurance_amount: 900, total_amount: 900 },
+    { id: 4, booking_id: 3, patient_name: "架空 三", payment_date: "2026-12-01", staff_id: 1, insurance_type: "鍼灸のみ", insurance_amount: 600, total_amount: 600 },
+    { id: 5, booking_id: 4, patient_name: "架空 四", payment_date: "2026-12-01", staff_id: 1, insurance_amount: 0, total_amount: 3000 }, // 自費だけ
+    { id: 6, booking_id: 5, patient_name: "架空 五", payment_date: "2026-12-01", staff_id: 2, insurance_amount: 400, total_amount: 400 }, // 区分なし＋保険あり→柔整
+  ];
+  const rows = SG.summarize(ps, { from: "2026-12-01", to: "2026-12-31" });
+  const a = rows.find((r) => r.staffId === 1), b = rows.find((r) => r.staffId === 2);
+  assert.equal(a.visits, 4);
+  assert.equal(a.judoVisits, 2);
+  assert.equal(a.shinkyuVisits, 2);
+  assert.equal(b.judoVisits, 1);
+  assert.equal(b.shinkyuVisits, 0);
 });

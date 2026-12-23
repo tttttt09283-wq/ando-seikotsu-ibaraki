@@ -58,7 +58,7 @@
     return first;
   }
 
-  const emptyRow=staffId=>({staffId,total:0,tech:0,goods:0,visits:0,techVisits:0,goodsVisits:0,newVisits:0,repeatVisits:0});
+  const emptyRow=staffId=>({staffId,total:0,tech:0,goods:0,visits:0,techVisits:0,goodsVisits:0,newVisits:0,repeatVisits:0,judoVisits:0,shinkyuVisits:0});
 
   // 期間・店舗で絞った、スタッフごとの集計。客数は「1回の来院（予約）」を1人と数える（同じ予約の会計が複数あってもまとめて1人）。
   // 総合の客数・新規・再来＝会計の担当（予約の担当）として対応した人数。回数券・フリーパスの消化や無料体験などの ¥0 の会計も数える。
@@ -87,6 +87,13 @@
         const k=part.staffId+"|"+visitKey;
         const seen=visitSeen[k]=visitSeen[k]||{any:false,tech:false,goods:false};
         if(!seen.any&&isMain){ seen.any=true; r.visits++; if(isNew) r.newVisits++; else r.repeatVisits++; }
+        // 客数のうち保険の来院（会計の担当で数える）：柔整＝保険区分に「手技」（区分なしで保険の負担金あり も含む）／鍼灸＝保険区分に「鍼灸」。
+        // 「手技療法＋鍼灸併用」は両方に数える（統計の 保険対応・鍼保対応 と同じ数え方）
+        if(isMain){
+          const t=String(p.insurance_type||""), ins=Number(p.insurance_amount)||0;
+          if(!seen.judo&&(/手技/.test(t)||(!t&&ins>0))){ seen.judo=true; r.judoVisits++; }
+          if(!seen.shinkyu&&/鍼灸/.test(t)){ seen.shinkyu=true; r.shinkyuVisits++; }
+        }
         if(!seen.tech&&(part.tech>0||(isMain&&paymentTotal===0))){ seen.tech=true; r.techVisits++; }
         if(!seen.goods&&part.goods>0){ seen.goods=true; r.goodsVisits++; }
       });
