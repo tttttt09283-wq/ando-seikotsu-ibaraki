@@ -13,12 +13,14 @@ const items = withAddedDefaults(DEFAULT_ITEMS);
 const policy = { start_month: "2027-01", rate_pct: 30 };
 const at = (monthKey, productivity = null) => itemsForManual(items, { monthKey, reviewPolicy: policy, productivity });
 
-test("個人売上の目標は、月次評価と同じクラス別の個人生産性（設定を変えればそれに合わせる）", () => {
+test("個人売上は点数に入らない貢献度。自院の売上予算達成率（予算＝院の人件費×1.15×3）を月次評価と同じに出す", () => {
   const its = at("2027-01");
-  assert.match(targetTextOf(its.G4.find((x) => x.id === "personal_sales")), /月120万円/);
-  assert.match(targetTextOf(its.G3.find((x) => x.id === "personal_sales")), /月130万円/);
-  assert.match(targetTextOf(its.G1.find((x) => x.id === "personal_sales")), /1年目は80万円が上限/);
-  assert.match(productivityText("G4", { manager: 1250000 }), /月125万円/);
+  for (const g of ["G1", "G2", "G3", "G4"]) {
+    assert.ok(!its[g].some((x) => x.id === "personal_sales"), `${g} に個人売上の点数が無い`);
+    assert.match(targetTextOf(its[g].find((x) => x.auto === "clinic_budget")), /人件費 ×1\.15.*× 3/);
+  }
+  const man = manualForMonth(DEFAULT_MANUAL, { monthKey: "2026-12", reviewPolicy: policy });
+  assert.ok(!man.some((m) => m.evalId === "personal_sales"));
 });
 
 test("口コミ：適用開始の月からは、副院長・院長だけ自院口コミ獲得目標達成率。マニュアルのつながりも変わる", () => {

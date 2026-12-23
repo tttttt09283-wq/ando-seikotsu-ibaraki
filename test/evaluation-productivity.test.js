@@ -68,14 +68,14 @@ test("EHMS のスタッフとの名前の照合（空白・﨑・前方一致。
   assert.equal(employeeFor(emps, "佐藤 花子").name, "佐藤 花子");
 });
 
-test("マニュアル：院長の個人売上を足し、前の初期値のままの目標の説明は新しくする（読んだ人には更新あり）", () => {
+test("マニュアル：前の初期値のままの個人売上の説明は、貢献度・院の予算の説明に新しくする（読んだ人には更新あり）", () => {
   const old = DEFAULT_MANUAL.filter((m) => m.id !== "g4_sales").map((m) =>
     m.id === "g2_sales" ? { ...m, body: "窓口実績＋保険請求。目標：70万円以上。" } : m.id === "g3_sales" ? { ...m, body: "目標：100万円以上を3ヶ月連続。" } : m);
   const out = withAddedManual(parseManual(manualRows(old)));
-  assert.ok(out.some((m) => m.id === "g4_sales" && m.evalId === "personal_sales"));
-  assert.match(out.find((m) => m.id === "g2_sales").body, /3年目から100万円/);
-  assert.match(out.find((m) => m.id === "g3_sales").body, /130万円/);
-  const reads = new Map([["k|G4", { at: "2026-12-01 10:00" }]]);
+  assert.ok(out.some((m) => m.id === "g4_sales"));
+  assert.match(out.find((m) => m.id === "g2_sales").body, /貢献度/);
+  assert.match(out.find((m) => m.id === "g3_sales").body, /人件費×1\.15/);
+  const reads = new Map([["k|G4", { at: "2026-12-20 10:00" }]]);
   assert.equal(readStatus(reads, out, "k", "G4").state, "更新あり");
 });
 
@@ -84,4 +84,11 @@ test("巻き爪などの上乗せ（本部システムの productivity_add）：
   assert.equal(target("G2", { employee: { joined_on: "2023-04-01", productivity_add: 300000 } }), 1300000);
   const its = withProductivityTarget(itemsFor(items, "G4", [], DEFAULT_DIST), { grade: "G4", monthKey: "2026-12", employee: { productivity_add: 300000 } });
   assert.match(its.find((x) => x.id === "personal_sales").note, /上乗せ\+30万円/);
+});
+
+test("前の版（クラス別の個人生産性の説明）のままのマニュアルも、貢献度の説明に新しくする", () => {
+  const v1 = DEFAULT_MANUAL.map((m) => (m.id === "g1_sales" ? { ...m, body: "窓口実績＋保険請求。目標は評価項目のとおり。" } : m));
+  assert.match(withAddedManual(parseManual(manualRows(v1))).find((m) => m.id === "g1_sales").body, /貢献度/);
+  const edited = DEFAULT_MANUAL.map((m) => (m.id === "g1_sales" ? { ...m, body: "院で決めた説明" } : m));
+  assert.equal(withAddedManual(parseManual(manualRows(edited))).find((m) => m.id === "g1_sales").body, "院で決めた説明");
 });

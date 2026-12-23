@@ -562,6 +562,14 @@
     };
   }
 
+  // 院の売上予算（月次評価で使う）：院の人件費 ×（1＋社保分）× 倍率。既定は 社保15%・3倍
+  // labor：その院の月の人件費（円）。未入力は null（予算も「算出不可」）
+  function laborBudget({ labor, socialRate, multiple }) {
+    const L = num(labor), soc = num(socialRate) ?? 0.15, k = num(multiple) ?? 3;
+    const value = L === null || L <= 0 ? null : Math.round(L * (1 + soc) * k);
+    return explain(value, "院の予算 ＝ 院の人件費 ×（1＋社保分）× 倍率", { 院の人件費: L, 社保分: soc, 倍率: k });
+  }
+
   // スペシャリストの売上連動給与：給与 ＝ max（保障給、個人売上 × 給与率）。人件費率は 社保込みの給与 ÷ 個人売上
   function specialistPay({ sales, rate, guarantee, socialRate }) {
     const S = num(sales), r = num(rate), g = num(guarantee) ?? 0, soc = num(socialRate) ?? 0;
@@ -583,6 +591,6 @@
     requiredSales, raiseImpact, breakEven, staffing, alerts,
     dailyTotalToRecords, employmentCost, productivity, requiredSalesText, requiredSalesBreakdown, feasibility, staffingByDemand, weekdayNeeds,
     laborPolicy, bonusTarget, dailyProfit,
-    PRODUCTIVITY_DEFAULTS, PRODUCTIVITY_CLASS_LABELS, productivitySettings, serviceMonths, productivityClass, productivityTarget, specialistPay,
+    PRODUCTIVITY_DEFAULTS, PRODUCTIVITY_CLASS_LABELS, productivitySettings, serviceMonths, productivityClass, productivityTarget, specialistPay, laborBudget,
   };
 })(typeof window !== "undefined" ? window : globalThis);
