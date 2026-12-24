@@ -7,6 +7,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="/churn-logic.js"></script>
 <script src="/milestone-logic.js"></script>
+<script src="/rese-logic.js"></script>
 <script>
 //
 // StarWebPrintBuilder API
@@ -2073,6 +2074,50 @@ function renderMilestone(){
 async function loadPatientMark(){
   try{ const rows=await sbGet("patient_marks",`?patient_key=eq.${encodeURIComponent(patientMarkKey(booking.patient_name))}&limit=1`);
     state.mark=Array.isArray(rows)&&rows[0]?rows[0]:{}; }catch(e){ state.mark={}; }
+  // レセの種類を決めるための、この方の会計（保険区分）
+  try{ const pays=await sbGet("payments",`?patient_name=eq.${encodeURIComponent(booking.patient_name)}&select=id,booking_id,payment_date,insurance_type,insurance_amount,is_refund,is_training`);
+    state.resePays=Array.isArray(pays)?pays:[]; }catch(e){ state.resePays=[]; }
+}
+// ===== レセ（今月の申請書をもらったか）。柔整・鍼灸の2枚いる方は2つ。計算は rese-logic.js（管理画面のカレンダーと同じ記録 patient_marks.rese_months） =====
+function reseInfo(){
+  const RL=window.ReseLogic; if(!RL||!booking||booking.is_training||!state.mark) return null;
+  const month=String(booking.date||todayStr()).slice(0,7);
+  const pays=(state.resePays||[]).filter(p=>p.booking_id!==booking.id);
+  // この予約の会計（保存済み）があればそれ、まだなら画面で選んでいる保険を入れる
+  const saved=(state.resePays||[]).filter(p=>p.booking_id===booking.id);
+  const cur=saved.length?saved:[{payment_date:booking.date||todayStr(),insurance_type:state.insuranceType,insurance_amount:state.insuranceAmount}];
+  const need=RL.needFor([...pays,...cur],month);
+  if(!need.ju&&!need.acu) return null;
+  return {month,need,st:RL.status(state.mark,month,need)};
+}
+async function setRese(kind,on){
+  const RL=window.ReseLogic, info=reseInfo(); if(!RL||!info||state.reseSaving) return;
+  state.reseSaving=true; render();
+  try{
+    const key=patientMarkKey(booking.patient_name);
+    // 保存の直前に最新を読み直す（ほかの端末で付けた月を消さない）
+    const rows=await sbGet("patient_marks",`?patient_key=eq.${encodeURIComponent(key)}&select=rese_months&limit=1`);
+    const cur=Array.isArray(rows)&&rows[0]&&Array.isArray(rows[0].rese_months)?rows[0].rese_months:[];
+    const res=await sbUpsert("patient_marks",{patient_key:key,patient_name:booking.patient_name,updated_at:new Date().toISOString(),updated_by:booking.staff_id||null,rese_months:RL.toggle(cur,info.month,kind,on,info.need)},"patient_key");
+    if(!Array.isArray(res)||!res[0]) throw new Error((res&&res.message)||"保存できませんでした");
+    state.mark=res[0];
+  }catch(e){ alert("レセの記録を保存できませんでした："+e.message+"\n\nログインし直して、もう一度お試しください。"); }
+  state.reseSaving=false; render();
+}
+function renderRese(){
+  const r=reseInfo(); if(!r) return "";
+  const {need,st,month}=r, mo=Number(month.slice(5));
+  const rows=[need.ju&&["ju","柔整レセ",st.juDone],need.acu&&["acu","鍼灸レセ",st.acuDone]].filter(Boolean);
+  const todo=st.missing.length>0;
+  const b=(on,kind,val,label,c)=>`<button type="button" onclick="setRese('${kind}',${val})" ${state.reseSaving?"disabled":""} aria-pressed="${on}" style="padding:7px 14px;border-radius:8px;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;border:1.5px solid ${on?c:"#e2e8f0"};background:${on?c:"white"};color:${on?"white":"#64748b"};">${label}</button>`;
+  return `<div class="card" style="border:2px solid ${todo?"#e11d48":"#c4b5fd"};">
+    <div class="card-header" style="background:${todo?"#fff1f2":"#f5f3ff"};color:${todo?"#be123c":"#6d28d9"};">🧾 ${mo}月のレセ：${todo?`まだもらっていません（${st.missing.map(k=>k==="ju"?"柔整":"鍼灸").join("・")}）`:need.both?"2枚とももらいました":"もらいました"}${need.both?`<span style="margin-left:6px;background:#e11d48;color:white;border-radius:6px;padding:1px 6px;font-size:11px;">柔整と鍼灸の2枚</span>`:""}</div>
+    <div class="card-body">
+      ${rows.map(([k,l,on])=>`<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;"><span style="font-size:13px;font-weight:800;width:80px;color:${on?"#6d28d9":"#e11d48"};">${l}</span>${b(!on,k,false,"まだ","#e11d48")}${b(on,k,true,"✓ もらった","#6d28d9")}</div>`).join("")}
+      ${need.src==="prev"?`<div style="font-size:11px;color:#94a3b8;">今月はまだ保険の会計が無いので、前回の保険（${need.both?"柔整＋鍼灸":need.acu?"鍼灸":"柔整"}）から見込んでいます。</div>`:""}
+      <div style="font-size:11px;color:#94a3b8;margin-top:2px;">管理画面のカレンダーの予約枠にも「レ未」「柔レ未」「鍼レ未」と出ます。</div>
+    </div>
+  </div>`;
 }
 async function setPatientMark(field,val){
   if(state.markSaving) return;
@@ -2136,6 +2181,7 @@ function render(){
             <b>⚠ 購入した回数券・フリーパスが登録されていません</b><br>${state.missingPasses.map(r=>escH(r.pass_type)).join("、")}（このままだと次回以降の会計で使えません）
             <button onclick="registerMissingPasses()" style="display:block;width:100%;margin-top:8px;padding:9px;border-radius:8px;border:none;background:#dc2626;color:white;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;">🎫 回数券・フリーパスを登録する</button></div>`:""}
         </div>
+        ${renderRese()}
         ${state.mark?renderPatientMarks():""}
         ${renderMilestone()}
         ${renderRefundSection()}
@@ -2165,6 +2211,7 @@ function render(){
       </div>
       <div class="main-grid">
         <div class="left-col">
+          ${!state.fixing?renderRese():""}
           ${state.mark&&!state.fixing?renderPatientMarks():""}
           ${!state.fixing?renderMilestone():""}
           ${renderPrevPayments()}
