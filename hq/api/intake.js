@@ -19,9 +19,10 @@ import { requireHq } from "./_hq-auth.js";
 
 const DAILY_FOLDER_ID = process.env.DAILY_FOLDER_ID || "1QMZIVjuQNNA6UMC9D_YFx1S8LmQO0ReB";
 // 賃金管理表：Googleスプレッドシートでも、ドライブに置いた Excel（.xlsx）でもよい（種類は自動で見分ける）
-const WAGE_SHEET_ID = process.env.WAGE_SHEET_ID || "1fe0GypQIWsfvA1AzBnCS0Q77Q7NNozxC";
+// 2026-12-24 から Googleスプレッドシート版（毎月の更新がそのまま読める）。以前の Excel 版（1fe0…）は 2026-11-20 時点の写し
+const WAGE_SHEET_ID = process.env.WAGE_SHEET_ID || "1LZptkRtBHEb9GwHGvIukPK2mlqd9zqlfFccnGy1DR3w";
 // 給与の入ったファイル（日計表の ?file= では読ませない）
-const SALARY_FILE_IDS = [WAGE_SHEET_ID, "1fe0GypQIWsfvA1AzBnCS0Q77Q7NNozxC", "1QHrZ68ulP8h9Y2nAZWaq8Q1VgMybjnbFK_eBh9n2wDo"];
+const SALARY_FILE_IDS = [WAGE_SHEET_ID, "1LZptkRtBHEb9GwHGvIukPK2mlqd9zqlfFccnGy1DR3w", "1fe0GypQIWsfvA1AzBnCS0Q77Q7NNozxC", "1QHrZ68ulP8h9Y2nAZWaq8Q1VgMybjnbFK_eBh9n2wDo"];
 // シフト管理表：月ごとのファイル（「シフト管理表（R8/12)」など）を入れたフォルダ。月はファイル名から判断（「原本」は読まない）
 const SHIFT_FOLDER_ID = process.env.SHIFT_FOLDER_ID || "1CCFgGZl5wvVUEpgdKOxhto91WIPVWZiq";
 // フォルダが読めないときに使う1つのシフト表
