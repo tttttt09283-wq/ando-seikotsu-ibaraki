@@ -583,6 +583,80 @@
     return { ...r, stores: n, large, largeFrom: from, label: `${Math.round(r.min * 100)}〜${Math.round(r.max * 100)}%`,
       ...explain(r.max, `${from - 1}店舗まで ${Math.round(pick("small").min * 100)}〜${Math.round(pick("small").max * 100)}%、${from}店舗から ${Math.round(pick("large").min * 100)}〜${Math.round(pick("large").max * 100)}%（社保込み）`, { 店舗数: n }) };
   }
+  // ===== 部門別推移（会計事務所の院ごとの月次損益と同じ形） =====
+  // 科目コード → 部門別推移の行。売上・原価の比率は売上に対して、経費・利益の比率は粗利益に対して（粗利対）出す。
+  // 給与合計 ＝ 給与手当＋役員報酬＋通勤費＋法定福利＋福利厚生＋採用費＋外注費（部門別推移の「給与合計」と同じ）
+  const BUMON_LABOR_PARTS = [
+    ["salary", "給与手当", (a) => a.is_labor && !["S08", "S25"].includes(a.code)],
+    ["officer", "役員報酬", (a) => a.code === "S25"],
+    ["commute", "通勤費", (a) => a.code === "S09"],
+    ["legal", "法定福利", (a) => a.code === "S08"],
+    ["welfare", "福利厚生費", (a) => a.code === "S10"],
+    ["recruit", "採用費", (a) => a.code === "S19"],
+    ["outsource", "外注費", (a) => a.code === "S26"],
+  ];
+  const BUMON_COST_PARTS = [
+    ["supplies", "消耗品費", (a) => a.code === "S27"],
+    ["utility", "水道光熱", (a) => a.code === "S12"],
+    ["rent", "地代家賃", (a) => a.code === "S11"],
+    ["lease", "リース料", (a) => a.code === "S16"],
+    ["depreciation", "減価償却", (a) => a.code === "S17"],
+  ];
+  // 会計の目安（粗利対・％）：あるべき形・許容範囲・限界（部門別推移の左の欄）
+  const BUMON_BENCHMARKS = {
+    laborTotal: { ideal: 38, min: 35, max: 40, limitHigh: 42, limitLow: 33 },
+    supplies: { ideal: 1 }, utility: { min: 0.8, max: 1.3 }, rent: { ideal: 10 }, lease: { ideal: 5 }, depreciation: { ideal: 5 },
+    operating: { ideal: 20, min: 15, max: 25, limitLow: 10 },
+  };
+  // records：その院（または全社・本部）・その期間の実績の記録、budget：同じ期間の予算の記録、accounts：科目一覧
+  function bumonPl({ records, budget, accounts }) {
+    const byId = new Map((accounts || []).map((a) => [a.id, a]));
+    const pick = (list, f) => sumOrNull((list || []).filter((r) => { const a = byId.get(r.account_id); return a && f(a); }).map((r) => r.amount));
+    const sec = (k) => (a) => a.section === k;
+    const sales = pick(records, (a) => a.section === "revenue" && a.code !== "R90");
+    const budgetSales = pick(budget, sec("revenue"));
+    const cogs = pick(records, sec("cogs"));
+    const gross = sales === null && cogs === null ? null : (sales || 0) - (cogs || 0);
+    const laborParts = BUMON_LABOR_PARTS.map(([key, label, f]) => ({ key, label, value: pick(records, (a) => a.section === "sga" && f(a)) }));
+    const laborTotal = sumOrNull(laborParts.map((x) => x.value));
+    const costParts = BUMON_COST_PARTS.map(([key, label, f]) => ({ key, label, value: pick(records, (a) => a.section === "sga" && f(a)) }));
+    const known = (a) => BUMON_LABOR_PARTS.some(([, , f]) => f(a)) || BUMON_COST_PARTS.some(([, , f]) => f(a));
+    const other = pick(records, (a) => a.section === "sga" && !known(a));
+    const sga = pick(records, sec("sga"));
+    const operating = gross === null && sga === null ? null : (gross || 0) - (sga || 0);
+    const nonOpIn = pick(records, sec("non_op_income")), nonOpOut = pick(records, sec("non_op_expense"));
+    const ordinary = operating === null ? null : operating + (nonOpIn || 0) - (nonOpOut || 0);
+    const r = (v, base) => ratio(v, base);
+    const rows = [
+      { key: "sales", label: "売上", value: sales, rate: r(sales, sales), base: "売上", strong: true },
+      { key: "budget", label: "予算／達成率", value: budgetSales, rate: r(sales, budgetSales), base: "予算", strong: true },
+      { key: "cogs", label: "売上原価（仕入）", value: cogs, rate: r(cogs, sales), base: "売上" },
+      { key: "gross", label: "粗利益", value: gross, rate: r(gross, sales), base: "売上", strong: true },
+      ...laborParts.map((x) => ({ ...x, rate: r(x.value, gross), base: "粗利" })),
+      { key: "laborTotal", label: "給与合計（人件費）", value: laborTotal, rate: r(laborTotal, gross), base: "粗利", strong: true },
+      ...costParts.map((x) => ({ ...x, rate: r(x.value, gross), base: "粗利" })),
+      { key: "other", label: "他経費", value: other, rate: r(other, gross), base: "粗利" },
+      { key: "sga", label: "販（給含）計", value: sga, rate: r(sga, gross), base: "粗利", strong: true },
+      { key: "operating", label: "営業利益", value: operating, rate: r(operating, gross), base: "粗利", strong: true },
+      { key: "nonOpIn", label: "営業外収入", value: nonOpIn, rate: r(nonOpIn, gross), base: "粗利" },
+      { key: "nonOpOut", label: "営業外費用", value: nonOpOut, rate: r(nonOpOut, gross), base: "粗利" },
+      { key: "ordinary", label: "経常利益", value: ordinary, rate: r(ordinary, gross), base: "粗利", strong: true },
+    ].map((x) => ({ ...x, bench: BUMON_BENCHMARKS[x.key] || null }));
+    return { rows, sales, gross, laborTotal, operating, ordinary, hasData: (records || []).length > 0,
+      explain: explain(operating, "営業利益 ＝ 売上 − 売上原価 − 販管費（給与合計を含む）。比率は粗利益に対して", { 売上: sales, 粗利益: gross, 販管費: sga }) };
+  }
+  // 目安との比べ方：限界を超えたら ng、許容範囲の外なら warn、それ以外 ok。目安が無い・算出不可は null
+  function bumonJudge(key, rate) {
+    const b = BUMON_BENCHMARKS[key], v = num(rate);
+    if (!b || v === null) return null;
+    const pctV = v * 100;
+    if (key === "operating") return pctV <= (b.limitLow ?? -Infinity) ? "ng" : pctV < (b.min ?? -Infinity) ? "warn" : "ok";
+    if (b.limitHigh !== undefined && pctV >= b.limitHigh) return "ng";
+    if (b.limitLow !== undefined && pctV <= b.limitLow) return "warn";
+    const hi = b.max ?? b.ideal;
+    return hi !== undefined && pctV > hi ? "warn" : "ok";
+  }
+
   // 人件費率が目安のどこにあるか：low（下回る＝余裕）/ ok（目安内）/ high（超えている）/ null（算出不可）
   function laborStatus(rate, range) {
     const r = num(rate);
@@ -652,6 +726,6 @@
     requiredSales, raiseImpact, breakEven, staffing, alerts,
     dailyTotalToRecords, employmentCost, productivity, requiredSalesText, requiredSalesBreakdown, feasibility, staffingByDemand, weekdayNeeds,
     laborPolicy, bonusTarget, dailyProfit,
-    PRODUCTIVITY_DEFAULTS, PRODUCTIVITY_CLASS_LABELS, productivitySettings, serviceMonths, productivityClass, productivityTarget, specialistPay, laborBudget, LABOR_RANGE_DEFAULTS, laborRange, laborStatus, companyNumbers,
+    PRODUCTIVITY_DEFAULTS, PRODUCTIVITY_CLASS_LABELS, productivitySettings, serviceMonths, productivityClass, productivityTarget, specialistPay, laborBudget, LABOR_RANGE_DEFAULTS, laborRange, laborStatus, companyNumbers, bumonPl, bumonJudge, BUMON_BENCHMARKS,
   };
 })(typeof window !== "undefined" ? window : globalThis);

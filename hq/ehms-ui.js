@@ -179,7 +179,7 @@ function ehBar(opts = {}) {
   const scopes = [[EH_ALL, "全社"], ...ehActiveStores().map((s) => [s.id, s.name]), ...(opts.hq ? [[EH_HQ, "本部（共通費）"]] : [])];
   return `<div class="card" style="border-top:3px solid #142D3C;"><div class="card-b"><div class="ctl">
     <div><label>年度</label><select onchange="ehSetFy(this.value)">${fys.map((y) => `<option value="${y}" ${y === u.fy ? "selected" : ""}>${y}年度（${y}年${ehFiscalStart()}月〜）</option>`).join("")}</select></div>
-    <div><label>月</label><select onchange="eh().ui.month=this.value;render()">${ehMonths().map((mk) => `<option value="${mk}" ${mk === u.month ? "selected" : ""}>${monthLabel(mk)}${ehClosed(null, mk) ? "（締め済）" : ""}</option>`).join("")}</select></div>
+    ${opts.month === false ? "" : `<div><label>月</label><select onchange="eh().ui.month=this.value;render()">${ehMonths().map((mk) => `<option value="${mk}" ${mk === u.month ? "selected" : ""}>${monthLabel(mk)}${ehClosed(null, mk) ? "（締め済）" : ""}</option>`).join("")}</select></div>`}
     ${opts.scope === false ? "" : `<div><label>店舗</label><select onchange="eh().ui.scope=this.value;render()">${scopes.map(([v, l]) => `<option value="${v}" ${v === u.scope ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`}
     ${opts.kind ? `<div><label>表示</label><span class="chips" style="margin:0;">${["actual", "budget", "forecast"].map((k) => `<button class="chip ${u.kind === k ? "sel" : ""}" onclick="eh().ui.kind='${k}';render()">${EH_KIND_LABELS[k]}</button>`).join("")}</span></div>` : ""}
     <div style="margin-left:auto;display:flex;gap:6px;align-items:center;">
