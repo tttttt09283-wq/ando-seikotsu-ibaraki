@@ -19,6 +19,7 @@
     { id: "ehms_store", label: "院別ダッシュボード", icon: "🏥" },
     { id: "ehms_pl", label: "月次PL", icon: "📒" },
     { id: "ehms_year", label: "年間PL・推移・着地", icon: "📊" },
+    { id: "ehms_bumon", label: "部門別推移（会計＋速報）", icon: "🧾" },
     { id: "ehms_staff", label: "スタッフ・生産性", icon: "👤" },
     { id: "ehms_required", label: "必要売上シミュレーター", icon: "🎯" },
     { id: "ehms_pool", label: "人件費枠・賞与原資", icon: "💰" },
