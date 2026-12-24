@@ -22,7 +22,8 @@ import { batchGet, batchUpdate, getSheetTitles, addSheets, appendRows } from "..
 import { resolveViewer, filterModelForViewer, canSeeLabor, canSeeCompany, clinicsAt, evalGradeAt, evalAsAt } from "../lib/incentive-calc.js";
 import { CAREER_SHEET_ID, loadModel, invalidateModel, loadNewPatients, authenticate, viewerNotFound } from "../lib/incentive-data.js";
 import { loadProductivityInputs, employeeFor } from "../lib/productivity-data.js";
-import { loadReviewData, reviewForClinics } from "../lib/reviews-data.js";
+import { loadReviewData, reviewForClinics, karteOf } from "../lib/reviews-data.js";
+import { clinicVisitsStatus } from "../lib/clinic-visits.js";
 import { loadLaborBudgets } from "../lib/labor-budget.js";
 import { REVIEW_GRADES, policyAppliesTo } from "../lib/reviews.js";
 import { trialMonth, trialHalf, trialSummary } from "../lib/trial.js";
@@ -30,7 +31,7 @@ import { EVENT_SHEET, EVENT_HEADER, MAX_EVENT_BONUS, eventBonusMap, groupEvents,
 import {
   ITEM_SHEET, RECORD_SHEET, RECORD_HEADER, DEFAULT_ITEMS, ADDED_DEFAULT_ITEMS, COMMON_GRADE,
   STAFF_SHEET, STAFF_HEADER, parseStaffSettings, DIST_SHEET, parseDist, distRows, validateDist, distFor, deptPointsFor, DEPT_PREFIX, DEFAULT_DEPARTMENTS, departmentNames, deptMembership, canSetCandidate, gradeRank, itemSheetRows, parseItemSheet, parseRecords,
-  withAddedDefaults, withContribution, applyReviewPolicy, withClinicReview, clinicReviewValue, scoreMonth, isNumericKind, rankOf, itemsFor, validateItems, GRADE_LABELS, AUTO_OPTIONS, parseMonthKey, monthKeyOf, halfMonthKeys, autoValues, superiorOf, canEvaluate, buildRecordRows,
+  withAddedDefaults, withContribution, withClinicVisitsItems, withClinicVisits, applyReviewPolicy, withClinicReview, clinicReviewValue, scoreMonth, isNumericKind, rankOf, itemsFor, validateItems, GRADE_LABELS, AUTO_OPTIONS, parseMonthKey, monthKeyOf, halfMonthKeys, autoValues, superiorOf, canEvaluate, buildRecordRows,
 } from "../lib/evaluation.js";
 import { normName } from "../lib/incentive-calc.js";
 import { LADDER_SHEET, parseLadder, judgeCareer, maskSensitive } from "../lib/career-judgement.js";
@@ -127,13 +128,15 @@ const storedOr = (d) => (d.rec && d.rec.storedTotal !== null && d.rec.storedTota
 // その人・その月の評価項目
 // 口コミ：2027年1月（適用開始年月）からは個人の口コミ項目・口コミのKDIを外し、副院長・院長に自院口コミ獲得目標達成率を入れる
 const laborBudgetsOf = (sheets) => (sheets.laborBudget && sheets.laborBudget.budgets) || null;
-function evalItems(sheets, np, pk, depts, kdiItems, person, monthKey) {
+function evalItems(sheets, np, pk, depts, kdiItems, person, monthKey, model) {
   const policy = (sheets.reviews || {}).policy;
-  const src = applyReviewPolicy(sheets.items, monthKey, policy);
+  // 院の対応人数（目標＝院のカルテ枚数×6回）を G1〜G4 に入れる
+  const src = withClinicVisitsItems(applyReviewPolicy(sheets.items, monthKey, policy), monthKey);
   const kdi = applyReviewKdi(kdiItems, pk.grade, monthKey, policy);
   // 個人売上は点数から外して貢献度（参考）に。その配点は自院の売上予算達成率（予算＝院の人件費×1.15×3）へ
   const items = withContribution(itemsFor(src, pk.grade, depts, sheets.dist, kdi), { stores: (sheets.laborBudget || {}).stores ?? null });
-  return withClinicReview(items, clinicReviewOf(sheets, np, pk, monthKey));
+  const visits = clinicVisitsStatus({ model, clinics: pk.clinics, monthKey, karteOf: (c) => karteOf(sheets.reviews, c, monthKey) });
+  return withClinicVisits(withClinicReview(items, clinicReviewOf(sheets, np, pk, monthKey)), visits);
 }
 // 副院長・院長のその月の自院の口コミの状況（それ以外のクラス・開始月より前は null）
 function clinicReviewOf(sheets, np, pk, monthKey) {
@@ -176,11 +179,11 @@ function buildPayload({ model, np, viewer, isAdmin, sheets, monthKey }) {
     const at = (key) => { const level = evalGradeAt(person, key); return { ...person, clinics: clinicsAt(person, key), level, grade: trackGradeFor(level, track) }; };
     const pm = at(monthKey);
     const kdi = kdiFor(sheets.kdi, person.key, pm.grade);
-    const items = evalItems(sheets, np, pm, deptsOf(person.key), kdi.items, person, monthKey);
+    const items = evalItems(sheets, np, pm, deptsOf(person.key), kdi.items, person, monthKey, model);
     const monthData = (key) => {
       const rec = records.get(`${key}|${person.key}`) || null;
       const pk = at(key);
-      const its = key === monthKey ? items : evalItems(sheets, np, pk, deptsOf(person.key), kdiFor(sheets.kdi, person.key, pk.grade).items, person, key) || items;
+      const its = key === monthKey ? items : evalItems(sheets, np, pk, deptsOf(person.key), kdiFor(sheets.kdi, person.key, pk.grade).items, person, key, model) || items;
       const auto = withReviewAuto(autoValues(model, pk, key, np, laborBudgetsOf(sheets)), sheets, np, pk, key);
       const values = mergedValues(its, rec, auto);
       const scores = rec ? rec.scores : {};
@@ -420,7 +423,7 @@ export function buildTrial({ model, np, sheets, monthKey }) {
     const rows = months.map((key) => {
       const level = evalGradeAt(person, key);
       const pk = { ...person, clinics: clinicsAt(person, key), level, grade: trackGradeFor(level, track) };
-      const its = evalItems(sheets, np, pk, membership.get(person.key) || [], kdiFor(sheets.kdi, person.key, pk.grade).items, person, key);
+      const its = evalItems(sheets, np, pk, membership.get(person.key) || [], kdiFor(sheets.kdi, person.key, pk.grade).items, person, key, model);
       if (!its) return null;
       const auto = withReviewAuto(autoValues(model, pk, key, np, laborBudgetsOf(sheets)), sheets, np, pk, key);
       return { month: key, grade: pk.grade, ...trialMonth(its, auto) };
@@ -528,7 +531,7 @@ async function save({ model, np, viewer, isAdmin, staff, body }) {
   const sheets = await loadSheets();
   if (sheets.setupNeeded) throw new Error("先に管理者が「評価シートを準備」を押してください");
   const pm = { ...person, clinics: clinicsAt(person, monthKey), grade: trackGradeFor(evalGradeAt(person, monthKey), trackOf(sheets, person.key)) };
-  const items = evalItems(sheets, np, pm, deptMembership(model, sheets.staffSettings, sheets.items).get(person.key) || [], kdiFor(sheets.kdi, person.key, pm.grade).items, person, monthKey);
+  const items = evalItems(sheets, np, pm, deptMembership(model, sheets.staffSettings, sheets.items).get(person.key) || [], kdiFor(sheets.kdi, person.key, pm.grade).items, person, monthKey, model);
   if (!items) throw new Error(`${pm.grade || "等級なし"} の評価項目がありません`);
   if (!canEvaluate(model, viewer, isAdmin, pm)) throw new Error("この人を評価できるのは直属の上司です");
 

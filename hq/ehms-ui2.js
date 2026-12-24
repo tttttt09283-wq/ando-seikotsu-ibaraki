@@ -160,10 +160,11 @@ function ehProdOf(x) {
   const cls = x.productivity_class || EHMS.productivityClass({ grade: p && p.grade, track: p && S.model && S.model.tracks ? S.model.tracks[p.key] : null, position: x.position });
   return EHMS.productivityTarget({ cls, settings: eh().settings.productivity, joinedOn: x.joined_on, monthKey: thisMonth, fte: x.fte, add: x.productivity_add });
 }
-// その人だけの目標の上乗せ（例：巻き爪をしている人 +30万円）。空なら上乗せなし
+// 巻き爪をしている人の上乗せ（30〜50万円）。所属院の「院の予算」（月次評価）に足す。空なら上乗せなし
 function ehPatchAdd(id, raw) {
   const v = ehYenIn(raw);
-  if (Number.isNaN(v)) { flash("上乗せは「30万」や「300000」のように入れてください", true); return; }
+  if (Number.isNaN(v)) { flash("上乗せは「30万」や「500000」のように入れてください", true); return; }
+  if (v && (v < 300000 || v > 500000)) { flash("巻き爪の上乗せは30万〜50万円で入れてください", true); return; }
   ehPatchEmp(id, { productivity_add: v || null });
 }
 // 「120万」「1,200,000」→ 円
@@ -283,7 +284,7 @@ function secEhmsStaff() {
       <td><input type="checkbox" ${x.direct_sales ? "checked" : ""} ${ed ? `onchange="ehPatchEmp('${x.id}',{direct_sales:this.checked})"` : "disabled"}/></td>
       ${e.canSeePay ? `<td>${ed ? `<input class="num" style="width:96px;" value="${r.pay && r.pay.total_pay !== null ? r.pay.total_pay : ""}" placeholder="未入力" onchange="ehSavePay('${x.id}',this.value)"/>` : ehYen(r.pay && r.pay.total_pay)}${r.pay ? `<div class="small">${esc(r.pay.effective_from)}〜</div>` : ""}</td><td>${r.cost ? man(r.cost.total) : "-"}${r.cost && r.cost.socialEstimated ? `<div class="small">社保は${Math.round(ehNum(set.social_rate, 0.155) * 1000) / 10}%で見込み</div>` : ""}</td>` : ""}
       <td>${ehMan(r.ps.sales)}${r.ps.months ? `<div class="small">${r.ps.months}か月</div>` : ""}</td>
-      <td class="l">${ed && x.direct_sales ? `<select style="margin-bottom:2px;" onchange="ehPatchEmp('${x.id}',{productivity_class:this.value||null})"><option value="">クラス：自動</option>${Object.entries(EHMS.PRODUCTIVITY_CLASS_LABELS).map(([k, l]) => `<option value="${k}" ${x.productivity_class === k ? "selected" : ""}>${esc(l)}（指定）</option>`).join("")}</select><br/><input style="width:120px;margin-bottom:2px;" placeholder="目標の上乗せ（例 30万）" title="巻き爪など、その人だけ目標に足す金額" value="${x.productivity_add ? x.productivity_add / 10000 + "万" : ""}" onchange="ehPatchAdd('${x.id}',this.value)"><br/>` : ""}${r.pt.target === null ? `${r.pt.label ? `<b>${esc(r.pt.label)}</b> ` : ""}<span class="small${r.pt.needsJoinedOn ? " ng" : ""}">${esc(r.pt.reason || "対象外")}</span>` : `<b>${esc(r.pt.label)}</b> ${man(r.pt.target)}${r.pt.step ? `<div class="small">${esc(r.pt.step)}</div>` : ""}${r.pt.fte < 1 ? `<div class="small">常勤換算 ${r.pt.fte}</div>` : ""}${r.pt.add ? `<div class="small">上乗せ +${man(r.pt.add)}</div>` : ""}${r.sp ? `<div class="small">${r.sp.pay === null ? `売上連動の給与：${esc(r.sp.reason)}` : `売上連動の給与（試算）${man(r.sp.pay)}${r.sp.guaranteed ? "（保障給）" : `（売上×${pct(r.sp.rate, 0)}）`}`}</div>` : ""}`}</td>
+      <td class="l">${ed && x.direct_sales ? `<select style="margin-bottom:2px;" onchange="ehPatchEmp('${x.id}',{productivity_class:this.value||null})"><option value="">クラス：自動</option>${Object.entries(EHMS.PRODUCTIVITY_CLASS_LABELS).map(([k, l]) => `<option value="${k}" ${x.productivity_class === k ? "selected" : ""}>${esc(l)}（指定）</option>`).join("")}</select><br/><input style="width:120px;margin-bottom:2px;" placeholder="巻き爪 30〜50万" title="巻き爪をしている人の上乗せ（30〜50万円）。所属院の売上予算（月次評価）に足します" value="${x.productivity_add ? x.productivity_add / 10000 + "万" : ""}" onchange="ehPatchAdd('${x.id}',this.value)"><br/>` : ""}${r.pt.target === null ? `${r.pt.label ? `<b>${esc(r.pt.label)}</b> ` : ""}<span class="small${r.pt.needsJoinedOn ? " ng" : ""}">${esc(r.pt.reason || "対象外")}</span>` : `<b>${esc(r.pt.label)}</b> ${man(r.pt.target)}${r.pt.step ? `<div class="small">${esc(r.pt.step)}</div>` : ""}${r.pt.fte < 1 ? `<div class="small">常勤換算 ${r.pt.fte}</div>` : ""}${r.pt.add ? `<div class="small">上乗せ +${man(r.pt.add)}</div>` : ""}${r.sp ? `<div class="small">${r.sp.pay === null ? `売上連動の給与：${esc(r.sp.reason)}` : `売上連動の給与（試算）${man(r.sp.pay)}${r.sp.guaranteed ? "（保障給）" : `（売上×${pct(r.sp.rate, 0)}）`}`}</div>` : ""}`}</td>
       <td>${r.pt.target && r.ps.sales ? `<span class="${r.ps.sales >= r.pt.target ? "ok" : "ng"}">${pct(r.ps.sales / r.pt.target, 0)}</span>` : "-"}</td><td>${r.work && r.work.days !== null ? `${r.work.days}日` : x.monthly_work_days ? `${x.monthly_work_days}日` : "-"}</td>
       <td>${r.prod.perDay !== null ? yen(r.prod.perDay) : "-"}</td><td>${r.prod.perHour !== null ? yen(r.prod.perHour) : "-"}</td>
       ${e.canSeePay ? `<td>${r.prod.costMultiple !== null ? `${(Math.round(r.prod.costMultiple * 10) / 10).toFixed(1)}倍` : "-"}</td><td>${r.cost ? `${man(r.cost.total * mult)}${r.ps.sales ? `<div class="small ${r.ps.sales >= r.cost.total * mult ? "ok" : "ng"}">達成率 ${pct(r.ps.sales / (r.cost.total * mult), 0)}</div>` : ""}` : "-"}</td><td>${r.req && !r.req.error ? `<a href="javascript:void(0)" onclick="eh().ui.reqEmp='${x.id}';go('ehms_required')">${man(r.req.required)}</a>` : "-"}</td>` : ""}
@@ -460,7 +461,7 @@ function secEhmsStaffing() {
   return head + ehBar({ scope: false }) + ctl + table + heat + (typeof secFit === "function" ? secFit() : "");
 }
 
-// ===== 5. 人件費枠・賞与原資（目安＝人件費×3／枠＝売上×42%／余り＝賞与原資・新店舗の担保） =====
+// ===== 5. 人件費枠・賞与原資（目安＝人件費×3／枠＝売上×目安の上限（7店舗なら45%）／余り＝賞与原資・新店舗の担保） =====
 // 人件費枠の率は「目標人件費率」＝会社の人件費率の目安の上限（店舗数で自動。ehLaborRange）
 const ehPolicy = () => {
   const p = eh().settings.labor_policy || {};
@@ -494,7 +495,7 @@ function ehLaborStores(pol) {
   });
 }
 function secEhmsPool() {
-  const head = ehHead("💰", "人件費枠・賞与原資", "会社の方針は「売上の目安は人件費の3倍」「売上が上がっても人件費は売上の42%で組む」。実際の人件費が42%の枠を下回った分が<b>枠の余り</b>で、<b>賞与原資</b>と<b>新店舗の担保</b>になります。欲しい賞与原資から、必要な売上も逆算できます。");
+  const head = ehHead("💰", "人件費枠・賞与原資", "会社の方針は「売上の目安は人件費の3倍」「業績賞与を出しても人件費は売上の${Math.round(ehPolicy().cap * 100)}%（店舗数の目安の上限・社保込み）以内で組む」。実際の人件費が枠を下回った分が<b>枠の余り</b>で、<b>賞与原資</b>と<b>新店舗の担保</b>になります。欲しい賞与原資から、必要な売上も逆算できます。");
   const g = ehGuard(); if (g) return head + g;
   const e = eh(), u = ehUi(), pol = ehPolicy(), set = ehStaffSet();
   if (!["owner", "gm", "accounting"].includes(e.role)) return head + `<div class="err">全社の人件費と賞与原資は、社長・GM・経理のアカウントだけで表示します。</div>`;
@@ -526,7 +527,7 @@ function secEhmsPool() {
     ${ehTile("lp_year", "今のペースで年間の余り", `<span class="${cls(year.pool)}">${year.pool === null ? "未入力" : `${year.pool < 0 ? "−" : ""}${man(Math.abs(year.pool))}`}</span>`, year.pool === null ? "" : `賞与原資 ${man(year.bonusPool)}・担保 ${man(year.reservePool)}`, n ? EHMS.explain(year.pool, "年間の余り ＝（実績月の平均売上 × 12）× 枠 −（実績月の平均人件費 × 12）", { 実績月数: n, 平均売上: ytd.sales / n, 平均人件費: ytd.labor / n, 枠: pol.cap }) : null)}
   </div>`;
   const mrows = rows.map((r) => ({ r, p: EHMS.laborPolicy({ sales: r.sales, labor: r.labor, ...pol }) }));
-  const monthly = `<div class="card"><div class="card-h">月別：売上・人件費・42%枠・余り（全社）</div><div class="card-b scroll"><table>
+  const monthly = `<div class="card"><div class="card-h">月別：売上・人件費・${Math.round(ehPolicy().cap * 100)}%枠・余り（全社）</div><div class="card-b scroll"><table>
     <tr><th class="l">月</th><th>売上</th><th>人件費（社保込）</th><th>人件費率</th><th>枠（${Math.round(pol.cap * 1000) / 10}%）</th><th>枠の余り</th><th>賞与原資</th><th>新店舗の担保</th><th>目安（×${pol.multiple}）</th><th>目安の達成率</th><th class="l">元データ</th></tr>
     ${mrows.map(({ r, p }) => `<tr><td class="l">${monthLabel(r.mk)}</td><td>${p.sales === null ? '<span class="muted">-</span>' : man(p.sales)}</td><td>${p.labor === null ? "-" : man(p.labor)}</td><td class="${p.ratio !== null && p.ratio > pol.cap ? "ng" : ""}">${p.ratio === null ? "-" : pct(p.ratio, 1)}</td><td>${p.capAmount === null ? "-" : man(p.capAmount)}</td>
       <td class="${cls(p.pool)}"><b>${p.pool === null ? "-" : `${p.pool < 0 ? "−" : ""}${man(Math.abs(p.pool))}`}</b></td><td>${p.bonusPool === null ? "-" : man(p.bonusPool)}</td><td>${p.reservePool === null ? "-" : man(p.reservePool)}</td><td>${p.guideSales === null ? "-" : man(p.guideSales)}</td><td>${p.guideRate === null ? "-" : pct(p.guideRate, 1)}</td><td class="l small">${esc(r.src || "")}</td></tr>`).join("")}

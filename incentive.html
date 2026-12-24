@@ -166,7 +166,7 @@ ul.notes{padding-left:18px;font-size:12px;color:#64748b;line-height:1.7;}
 <body>
 <div class="topbar">
   <div>
-    <h1>💰 インセンティブ・人件費42%管理</h1>
+    <h1>💰 インセンティブ・人件費率の管理</h1>
     <div class="sub" id="subLabel">読み込み中...</div>
   </div>
   <div class="topbar-actions" id="topActions"></div>
@@ -339,7 +339,7 @@ function render() {
     `<button class="btn btn-outline" onclick="${view === "evaluation" ? "loadEval(true)" : view === "reviews" ? "loadReviews(true)" : view === "trial" ? "loadTrial(true)" : view === "logins" ? "loginsData=null;render()" : "load(true)"}">↻ 最新に更新</button>` +
     `<button class="btn btn-outline" onclick="logout()">ログアウト</button>`;
 
-  const tabs = `<div class="tabs"><button class="tab ${view === "incentive" ? "sel" : ""}" onclick="view='incentive';render()">💰 インセンティブ</button><button class="tab ${view === "evaluation" ? "sel" : ""}" onclick="view='evaluation';render()">📝 月次評価</button><button class="tab ${view === "reviews" ? "sel" : ""}" onclick="view='reviews';render()">⭐ 口コミ（院別）</button>${data.isAdmin || data.viewer.scope === "all" ? `<button class="tab ${view === "trial" ? "sel" : ""}" onclick="view='trial';render()">🧪 試算</button>` : ""}${data.canManageLogins ? `<button class="tab ${view === "logins" ? "sel" : ""}" onclick="view='logins';render()">🔑 ログイン設定</button>` : ""}</div>`;
+  const tabs = `<div class="tabs"><button class="tab ${view === "incentive" ? "sel" : ""}" onclick="view='incentive';render()">💰 インセンティブ</button><button class="tab ${view === "evaluation" ? "sel" : ""}" onclick="view='evaluation';render()">📝 月次評価</button><button class="tab ${view === "reviews" ? "sel" : ""}" onclick="view='reviews';render()">⭐ 口コミ・対応人数（院別）</button>${data.isAdmin || data.viewer.scope === "all" ? `<button class="tab ${view === "trial" ? "sel" : ""}" onclick="view='trial';render()">🧪 試算</button>` : ""}${data.canManageLogins ? `<button class="tab ${view === "logins" ? "sel" : ""}" onclick="view='logins';render()">🔑 ログイン設定</button>` : ""}</div>`;
   root.classList.toggle("wide", view === "evaluation" && !!itemEditor); // 表形式の設定画面は横に広く
   root.classList.toggle("with-side", view === "incentive");
   if (view === "evaluation") {
@@ -368,7 +368,7 @@ function render() {
   }
   // 左のメニューで項目ごとに切り替える（中身がない項目はメニューに出さない）
   const sections = [
-    { key: "company", icon: "🏢", label: "全社 人件費42%", html: data.company && !clinicFilter ? companyCard(data.company.find((c) => c.key === halfKey)) : "" },
+    { key: "company", icon: "🏢", label: "全社 人件費率", html: data.company && !clinicFilter ? companyCard(data.company.find((c) => c.key === halfKey)) : "" },
     { key: "clinics", icon: "🏥", label: "院別 売上・人件費", html: data.clinics.length ? clinicCard(half) : "" },
     { key: "incentives", icon: "💰", label: "インセンティブ", html: incentiveCard(half) },
     { key: "sales", icon: "📈", label: "個人売上・昇降格", html: salesCard() },
@@ -400,29 +400,31 @@ function setIncSection(key) {
 const visiblePeople = () => clinicFilter ? data.people.filter((p) => p.clinics.includes(clinicFilter)) : data.people;
 const visibleClinics = () => clinicFilter ? data.clinics.filter((c) => c.name === clinicFilter) : data.clinics;
 
+// 人件費の枠：店舗数による目安の上限（7店舗なら45%・社保込み）。業績賞与を足してもこの枠に収める
+const capText = () => `${Math.round(((data && data.laborCapRate) || 0.42) * 100)}%`;
 function companyCard(c) {
-  if (!c || !c.monthsElapsed) return `<div class="card"><div class="card-h">全社 人件費42%枠</div><div class="card-b muted">この期間の実績はまだありません。</div></div>`;
+  if (!c || !c.monthsElapsed) return `<div class="card"><div class="card-h">全社 人件費の枠</div><div class="card-b muted">この期間の実績はまだありません。</div></div>`;
   const within = c.payableRatio === null || c.payableRatio >= 1;
   const banner = c.incentivePaid === 0
-    ? `<div class="banner ${c.roomProjected >= 0 ? "ok" : "ng"}">現時点で支給見込みのインセンティブはありません。42%枠の残り（見込み）：${yen(c.roomProjected)}</div>`
+    ? `<div class="banner ${c.roomProjected >= 0 ? "ok" : "ng"}">現時点で支給見込みのインセンティブはありません。${capText()}枠の残り（見込み）：${yen(c.roomProjected)}</div>`
     : within
-      ? `<div class="banner ok">✅ インセンティブ見込み ${yen(c.incentiveCost)}（社保込）は、42%枠の残り（見込み）${yen(c.roomProjected)} に収まっています。</div>`
-      : `<div class="banner ng">⚠️ 42%枠を超えます。インセンティブ見込み ${yen(c.incentiveCost)}（社保込）に対して、枠の残り（見込み）は ${yen(c.roomProjected)}。<br>42%以内に収めるには、支給額を <b>${pct(c.payableRatio)}</b> に圧縮する必要があります（不足 ${yen(c.incentiveCost - Math.max(0, c.roomProjected))}）。</div>`;
+      ? `<div class="banner ok">✅ インセンティブ見込み ${yen(c.incentiveCost)}（社保込）は、${capText()}枠の残り（見込み）${yen(c.roomProjected)} に収まっています。</div>`
+      : `<div class="banner ng">⚠️ ${capText()}枠を超えます。インセンティブ見込み ${yen(c.incentiveCost)}（社保込）に対して、枠の残り（見込み）は ${yen(c.roomProjected)}。<br>42%以内に収めるには、支給額を <b>${pct(c.payableRatio)}</b> に圧縮する必要があります（不足 ${yen(c.incentiveCost - Math.max(0, c.roomProjected))}）。</div>`;
   const payrollCell = (m) => data.isAdmin
     ? `<td><input class="pay" id="pay${m.month}" inputmode="numeric" placeholder="例 9800000" value="${m.paid ?? ""}"/><button class="btn btn-save" onclick="savePayroll(${m.month})">保存</button></td>`
     : "";
   const rows = c.months.map((m) => `<tr><td class="l">${m.month}月</td><td>${yen(m.sales)}</td><td>${yen(m.labor)}${m.laborEstimated ? ' <span class="small warn">推定</span>' : ""}</td><td class="${m.rate > data.laborCapRate ? "ng" : "ok"}">${pct(m.rate)}</td><td>${yen(m.sales * data.laborCapRate - m.labor)}</td>${payrollCell(m)}</tr>`).join("");
-  return `<div class="card"><div class="card-h">全社 人件費42%枠（${esc(c.label)}・${c.monthsElapsed}ヶ月経過）</div><div class="card-b">
+  return `<div class="card"><div class="card-h">全社 人件費の枠 ${capText()}（${esc(c.label)}・${c.monthsElapsed}ヶ月経過）</div><div class="card-b">
     <div class="kpis">
       <div class="kpi"><div class="k">売上</div><div class="v">${man(c.sales)}</div></div>
       <div class="kpi"><div class="k">人件費（社保込）</div><div class="v">${man(c.labor)}</div></div>
       <div class="kpi"><div class="k">人件費率</div><div class="v ${c.laborRate > data.laborCapRate ? "ng" : "ok"}">${pct(c.laborRate)}</div><div class="s">上限 ${pct(data.laborCapRate)}</div></div>
-      <div class="kpi"><div class="k">42%枠の残り（半期見込み）</div><div class="v ${c.roomProjected >= 0 ? "ok" : "ng"}">${man(c.roomProjected)}</div><div class="s">経過分 ${man(c.room)}</div></div>
+      <div class="kpi"><div class="k">${capText()}枠の残り（半期見込み）</div><div class="v ${c.roomProjected >= 0 ? "ok" : "ng"}">${man(c.roomProjected)}</div><div class="s">経過分 ${man(c.room)}</div></div>
       <div class="kpi"><div class="k">インセンティブ見込み</div><div class="v">${man(c.incentivePaid)}</div><div class="s">社保込 ${man(c.incentiveCost)}${c.eventRewards ? `<br>うちイベント報酬 ${man(c.eventRewards)}` : ""}</div></div>
       <div class="kpi"><div class="k">インセンティブ込み人件費率</div><div class="v ${c.laborRateWithIncentive > data.laborCapRate ? "ng" : "ok"}">${pct(c.laborRateWithIncentive)}</div></div>
     </div>
     ${banner}
-    <div class="scroll" style="margin-top:12px;"><table><tr><th class="l">月</th><th>売上</th><th>人件費（社保込）</th><th>人件費率</th><th>42%枠の残り</th>${data.isAdmin ? "<th>人件費を入力<br><span class=\"small\">支給合計額（社保抜き）</span></th>" : ""}</tr>${rows}</table></div>
+    <div class="scroll" style="margin-top:12px;"><table><tr><th class="l">月</th><th>売上</th><th>人件費（社保込）</th><th>人件費率</th><th>${capText()}枠の残り</th>${data.isAdmin ? "<th>人件費を入力<br><span class=\"small\">支給合計額（社保抜き）</span></th>" : ""}</tr>${rows}</table></div>
     ${data.isAdmin ? '<div class="small" style="margin-top:8px;">保存するとキャリア制度台帳の「月次推移ダッシュボード」に書き込まれます（会社売上も院シートの実績合計で更新）。「推定」の月は未入力です。</div>' : ""}
   </div></div>`;
 }
@@ -561,7 +563,7 @@ function rulesCard() {
     <tr><td class="l">${esc(r.manager.label)}</td><td>${yen(r.manager.perMonth * 12)}</td><td class="l">${esc(r.manager.condition)}</td></tr>
     <tr><td class="l">${esc(r.staff.label)}</td><td>${yen(r.staff.perHalf * 2)}</td><td class="l">${esc(r.staff.condition)}</td></tr>
   </table></div>
-  <div class="small" style="margin-top:8px;">インセンティブ（業績賞与・決算賞与）は支給時期が違っても、社保込みで人件費42%の枠内に収めます。</div></div></div>`;
+  <div class="small" style="margin-top:8px;">インセンティブ（業績賞与・決算賞与）は支給時期が違っても、社保込みで会社全体の人件費率の目安（10店舗まで40〜45%・11店舗から45〜50%）の上限以内に収めます。</div></div></div>`;
 }
 
 // ===== 月次評価 =====
@@ -602,7 +604,7 @@ function renderTrial() {
   let html = `<div class="card"><div class="card-h">🧪 試算：${esc(halfName(d.month))}<span style="display:flex;gap:6px;"><button class="chip" onclick="trialMonthKey=shiftMonth(trialMonthKey,-6);trialData=null;render()">◀ 前の半期</button><button class="chip" onclick="trialMonthKey=shiftMonth(trialMonthKey,6);trialData=null;render()">次の半期 ▶</button></span></div><div class="card-b">
     <div class="small" style="line-height:1.8;">月次評価と同じ目標・計算で、<b>自動で入る数字だけ</b>を使って試算しています（入力・保存はしません）。手で入れる数字・上司の5段階・KDIは入っていないので、本番の点数とは違います。対象の月：${d.months.map((m) => esc(monthLabel(m))).join("・") || "なし"}</div>
     <div class="small" style="margin-top:4px;">目安：目標に届いた人が<b>8割以上</b>なら目標が低め、<b>2割未満</b>なら高めかもしれません。目標は「📝 月次評価」の評価項目の設定で変えられます。自院の売上予算は 院の人件費×1.15（社保分）×3、個人売上は点数に入らない貢献度（参考）です。</div>
-    ${d.error ? `<div class="err" style="margin-top:6px;">${esc(d.error)}</div>` : ""}
+    ${d.error ? `<div class="err" style="margin-top:6px;">${esc(d.error)}</div>` : ""}${d.karteError ? `<div class="err" style="margin-top:6px;">${esc(d.karteError)}</div>` : ""}
     <div class="chip-row" style="margin-top:10px;">${d.summary.map((x) => `<button class="chip ${x.grade === (g && g.grade) ? "sel" : ""}" onclick="trialGrade='${esc(x.grade)}';render()">${esc(labels[x.grade] || x.grade)}（${x.people}人）</button>`).join("")}</div>
   </div></div>`;
   if (!g) return html + `<div class="card"><div class="card-b muted">試算できる人がいません。</div></div>`;
@@ -683,6 +685,37 @@ function saveReviewCountForm(clinic) {
   const v = (id) => (document.getElementById(id) || {}).value || "";
   reviewPost({ action: "saveCount", clinic, month: v(`rvm_${clinic}`), total: v(`rvt_${clinic}`), recordedOn: v(`rvd_${clinic}`), memo: v(`rvn_${clinic}`) }).then(() => { reviewMonth = reviewData && reviewData.month; });
 }
+function saveKarteForm(clinic) {
+  const v = (id) => (document.getElementById(id) || {}).value || "";
+  reviewPost({ action: "saveKarte", clinic, month: v(`kcm_${clinic}`), count: v(`kct_${clinic}`), memo: v(`kcn_${clinic}`) }).then(() => { reviewMonth = reviewData && reviewData.month; });
+}
+// 院の対応人数（目標＝カルテ枚数×6回）。振り分けは院長の采配なので、院の合計だけを出す
+function visitsColor(rate) { return rate === null || rate === undefined ? "gray" : rate >= 1 ? "green" : rate >= 0.7 ? "yellow" : "red"; }
+function clinicVisitsBlock(c, d, m) {
+  const v = c.visits || {};
+  const hist = (v.history || []).map((h) => ({ month: h.month, actual: h.visits, target: h.target, status: h.target ? "ok" : "missing", displayRate: h.rate }));
+  const rec = (v.records || []).slice().reverse();
+  return `<div style="margin-top:16px;padding-top:12px;border-top:1px dashed #cbd5e1;">
+    <div style="font-weight:800;">👥 院の対応人数（院全体で追う）</div>
+    <div class="small" style="margin:4px 0 8px;">${esc(d.visitsRule || "")}</div>
+    <div class="kpis">
+      <div class="kpi"><div class="k">カルテ枚数</div><div class="v">${rvNum(v.karte, "枚")}</div><div class="s">${v.karte === null || v.karte === undefined ? "未入力" : esc(monthLabel(m))}</div></div>
+      <div class="kpi"><div class="k">対応人数の目標</div><div class="v">${rvNum(v.target, "人")}</div><div class="s">カルテ × ${d.karteFrequency || 6}回</div></div>
+      <div class="kpi"><div class="k">対応人数の実績</div><div class="v">${rvNum(v.visits, "人")}</div><div class="s">スタッフの合計</div></div>
+      <div class="kpi"><div class="k">達成率</div>${reviewBar(v.rate, visitsColor(v.rate), v.target ? "実績なし" : "カルテ未入力")}</div>
+      <div class="kpi"><div class="k">1人あたりの来院</div><div class="v">${v.avgVisits === null || v.avgVisits === undefined ? "-" : (Math.round(v.avgVisits * 10) / 10) + "回"}</div><div class="s">目安 ${d.karteFrequency || 6}回</div></div>
+    </div>
+    ${hist.length ? `<div style="margin-top:12px;"><div class="small" style="font-weight:800;margin-bottom:4px;">月別の対応人数（人）</div>${reviewMonthChart(hist).replace(/（件）/g, "（人）")}</div>` : ""}
+    ${c.canEdit ? `<div style="margin-top:12px;padding:10px;border-radius:10px;background:#f8fafc;"><div class="small" style="font-weight:800;margin-bottom:6px;">カルテ枚数を記録する（月1回）</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <input type="month" id="kcm_${esc(c.clinic)}" value="${esc(m)}"/>
+        <input id="kct_${esc(c.clinic)}" inputmode="numeric" placeholder="例 80" style="width:90px;" value="${((v.records || []).find((r) => r.month === m) || {}).count ?? ""}"/>枚
+        <input id="kcn_${esc(c.clinic)}" placeholder="メモ（任意）" style="width:160px;"/>
+        <button class="btn btn-save" onclick="saveKarteForm('${esc(c.clinic)}')">記録</button>
+      </div><div class="small" style="margin-top:4px;">目標（カルテ枚数×${d.karteFrequency || 6}回）が決まり、院の全員（スタッフ〜院長）の月次評価「院の対応人数」に使います。スタッフへの振り分けは院長が決めます。</div></div>` : ""}
+    ${rec.length ? `<details style="margin-top:10px;"><summary class="small">カルテ枚数の記録（${rec.length}件）</summary><div class="scroll"><table><tr><th class="l">月</th><th>カルテ枚数</th><th class="l">記録した人</th><th class="l">メモ</th></tr>${rec.map((r) => `<tr><td class="l">${esc(monthLabel(r.month))}</td><td>${rvNum(r.count, "枚")}</td><td class="l">${esc(r.by || "")}</td><td class="l">${esc(r.memo || "")}</td></tr>`).join("")}</table></div></details>` : ""}
+  </div>`;
+}
 function saveReviewPolicyForm() {
   reviewPost({ action: "savePolicy", start_month: (document.getElementById("rvp_start") || {}).value, rate_pct: (document.getElementById("rvp_rate") || {}).value });
 }
@@ -755,6 +788,7 @@ function renderReviews() {
           <button class="btn btn-save" onclick="saveReviewCountForm('${esc(c.clinic)}')">記録</button>
         </div><div class="small" style="margin-top:4px;">当月の獲得実績は、前月末の件数との差で自動で出ます。前月末の件数も記録してください。</div></div>` : ""}
       ${rec.length ? `<details style="margin-top:10px;"><summary class="small">記録の一覧（${rec.length}件）</summary><div class="scroll"><table><tr><th class="l">月</th><th>月末の件数</th><th class="l">見た日</th><th class="l">記録した人</th><th class="l">メモ</th></tr>${rec.map((r) => `<tr><td class="l">${esc(monthLabel(r.month))}</td><td>${r.total}件</td><td class="l">${esc(r.recordedOn || "-")}</td><td class="l">${esc(r.by || "-")}</td><td class="l">${esc(r.memo || "")}</td></tr>`).join("")}</table></div></details>` : ""}
+    ${clinicVisitsBlock(c, d, m)}
     </div></div>`;
   }
   if (!d.clinics.length) html += `<div class="card"><div class="card-b muted">表示できる院がありません。</div></div>`;
