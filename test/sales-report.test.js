@@ -114,6 +114,11 @@ test("月次KPI：売上＝窓口＋保険請求、カルテ枚数・新患・�
   assert.equal(oct.sales, 5600 + 4000);
   assert.deepEqual(plain([oct.karte, oct.karteJu, oct.karteAcu, oct.acuVisits]), [2, 1, 2, 3]);
   assert.deepEqual(plain([oct.newPatients, oct.revisits]), [1, 1]);
+  // 新患売上・初回平均単価（新患＝架空 三 10/11 の窓口 600円）
+  assert.deepEqual(plain([oct.newSales, oct.newUnit]), [600, 600]);
+  // 鍼灸保険の促し：10月に初めて鍼灸保険＝架空 一（通院中から）・架空 三（新患）。促し率＝通院中から1人÷柔整カルテ1人
+  assert.deepEqual(plain([oct.acuStart, oct.acuStartFromJu, oct.acuStartRate]), [2, 1, 100]);
+  assert.equal(sep.newSales, 800 + 3600);
   assert.equal(oct.churn, 2);          // 9/10の架空 一（次は10/11＝1か月超）・9/12の架空 二（以後なし）が10月に1か月通院なし
   assert.equal(Math.round(oct.churnRate), 100); // 前の月の実人数2人に対して
   assert.equal(Math.round(oct.ltv), Math.round(9600 / 2)); // 売上÷カルテ枚数

@@ -271,13 +271,15 @@
     // 再診＝前回の来院から1か月以上あいて来た来院（日計表と同じ）
     const byPatient={};
     visits.forEach(v=>{ (byPatient[v.patient]=byPatient[v.patient]||[]).push(v); });
-    const revisit=new Set(), firstVisit=new Set();
+    const revisit=new Set(), firstVisit=new Set(), firstAcu=new Set();
     // 離反＝最後の来院から1か月、通院が無かった方。1か月たった日の月に1人と数える（まだ1か月たっていない方は数えない）
     const oneMonthAfter=d=>{ const [y,m,dd]=d.split("-").map(Number); const last=new Date(Date.UTC(y,m+1,0)).getUTCDate(); return new Date(Date.UTC(y,m,Math.min(dd,last))).toISOString().slice(0,10); };
     const today=o.today||"9999-12-31";
     const churnByMonth={}, churnBaseByMonth={};
     Object.values(byPatient).forEach(list=>{
       list.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+      // 鍼灸保険を始めた来院（その方が初めて鍼灸保険の会計をした来院）
+      const fa=list.find(v=>v.payments.some(p=>insuranceDepts(p).acu)); if(fa) firstAcu.add(fa.key);
       list.forEach((v,i)=>{
         const next=list[i+1]?list[i+1].date:null;
         const t=oneMonthAfter(v.date);
@@ -316,12 +318,20 @@
       const churn=churnByMonth[month]||0;
       const div=(a,b)=>b?a/b:null;
       const op=num(m.operatingProfit);
+      // 新患売上＝初めての来院の窓口の合計（保険請求は入れない）。初回平均単価＝新患売上÷新患数
+      const newMv=mv.filter(v=>firstVisit.has(v.key));
+      const newSales=newMv.reduce((t,v)=>t+v.payments.reduce((a,p)=>a+(Number(p.total_amount)||0),0),0);
+      // 鍼灸保険の促し＝この月に初めて鍼灸保険を使った方（新患で最初から鍼灸保険の方も入る）。促し率＝そのうち通院中の方（新患を除く）÷柔整カルテ枚数
+      const acuStart=mv.filter(v=>firstAcu.has(v.key));
+      const acuStartFromJu=acuStart.filter(v=>!firstVisit.has(v.key)).length;
       return {
         month, empty:n===0,
         sales, windowSales:window_, claimJu, claimAcu, claim:claimJu+claimAcu, claimEstimated,
         visits:n, karte,
         karteJu:counter.ju.people.size, karteAcu:counter.acu.people.size, acuVisits:counter.acu.visits, juVisits:counter.ju.visits, acuClaimVisits:counter.acu.claimVisits||0, prevPeople:prevPeople.size, manualClaimJu:num(m.claimJu)!==null, manualClaimAcu:num(m.claimAcu)!==null,
-        newPatients:mv.filter(v=>firstVisit.has(v.key)).length, revisits:mv.filter(v=>revisit.has(v.key)).length,
+        newPatients:newMv.length, newSales, newUnit:div(newSales,newMv.length),
+        acuStart:acuStart.length, acuStartFromJu, acuStartRate:counter.ju.people.size?acuStartFromJu/counter.ju.people.size*100:null,
+        revisits:mv.filter(v=>revisit.has(v.key)).length,
         windowUnit:div(window_,n), claimUnit:div(claimJu+claimAcu,n),
         claimUnitJu:div(claimJu,counter.ju.visits), claimUnitAcu:div(claimAcu,counter.acu.visits),
         // LTV（1ヶ月）＝カルテ1枚あたりの月の売上、平均通院回数＝総来院数÷カルテ枚数
