@@ -1,0 +1,42 @@
+// node --test test/*.test.js で実行（架空のデータ）
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const ctx = {};
+vm.runInNewContext(readFileSync(new URL("../interval-logic.js", import.meta.url), "utf8"), ctx);
+const IL = ctx.IntervalLogic;
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const P = (key, ...dates) => ({ key, name: key, phone: "", visits: dates.map((date) => ({ date, staffId: 1, store: 1 })) });
+
+test("目安の間隔＝月の日数÷平均通院回数", () => {
+  assert.equal(IL.thresholdDays(31, 4.1), 8);
+  assert.equal(IL.thresholdDays(30, 2), 15);
+  assert.equal(IL.thresholdDays(30, 0), null);
+  assert.equal(IL.thresholdDays(30, null), null);
+  assert.equal(IL.daysInMonth("2026-11"), 30);
+  assert.equal(IL.daysInMonth("2028-02"), 29);
+});
+
+test("間隔の分布：戻った間隔と、いま空いている方（次の予約なし）", () => {
+  const byKey = { A: P("A", "2026-11-01", "2026-11-03", "2026-11-10"), B: P("B", "2026-11-01", "2026-11-20"), C: P("C", "2026-12-01") };
+  const h = IL.gapHistogram(byKey, { from: "2026-11-01", to: "2026-11-30", today: "2026-12-11", next: { C: "2026-12-15" } });
+  const row = (id) => h.rows.find((r) => r.id === id);
+  assert.equal(h.total, 3);                // 2日・7日・19日
+  assert.deepEqual(plain([row("1-3").back, row("4-7").back, row("15-21").back]), [1, 1, 1]);
+  assert.equal(row("15-21").open, 1);      // B：最後 11/20 → 12/11 で21日
+  assert.equal(row("31-60").open, 1);      // A：最後 11/10 → 31日。C は次の予約があるので数えない
+  assert.equal(h.median, 7);
+  assert.equal(Math.round(h.atLeast(7) * 3), 2); // 7日・19日の2回／3回
+});
+
+test("対象者：目安の日数以上・上限以下・次の予約なし。本人の平均間隔も出す", () => {
+  const byKey = { A: P("A", "2026-11-01", "2026-11-05", "2026-11-09"), B: P("B", "2026-12-08"), C: P("C", "2026-11-20"), D: P("D", "2026-09-01") };
+  const t = IL.targets(byKey, { today: "2026-12-11", threshold: 8, maxDays: 60, next: { C: "2026-12-20" } });
+  assert.deepEqual(plain(t.map((r) => r.name)), ["A"]); // B は3日、C は予約あり、D は100日で上限超え
+  assert.equal(t[0].days, 32);
+  assert.equal(t[0].ownGap, 4);
+  assert.equal(t[0].ownRatio, 8);
+  assert.equal(t[0].churned, true);
+});

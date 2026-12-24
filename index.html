@@ -15,6 +15,7 @@
 <script src="/sales-report-logic.js"></script>
 <script src="/inventory-logic.js"></script>
 <script src="/churn-logic.js"></script>
+<script src="/interval-logic.js"></script>
 <script src="/milestone-logic.js"></script>
 <script src="/stats-kpi-logic.js"></script>
 <script src="/campaign-logic.js"></script>
@@ -14857,6 +14858,136 @@ async function recordMilestoneGift(row,m,todayStr,mode){
   });
   if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
 }
+// ===== 通院間隔の分析・離反の対象者リスト（計算は interval-logic.js） =====
+// 目安の間隔＝基準の月の日数 ÷ 平均通院回数（月次KPIと同じ）。最後の来院からそれ以上あいて、次の予約が無い方を対象者にする
+function VisitIntervalPanel({payments,bookings,stores,todayStr,onOpenPatient}){
+  const IL=window.IntervalLogic, CL=window.ChurnLogic, SR=window.SalesReport;
+  const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
+  const [storeId,setStoreId]=React.useState(null);
+  const addM=(ym,n)=>{ const [y,m]=ym.split("-").map(Number); return new Date(Date.UTC(y,m-1+n,1)).toISOString().slice(0,7); };
+  const thisMonth=todayStr.slice(0,7);
+  const [baseMonth,setBaseMonth]=React.useState(addM(thisMonth,-1));
+  const [manualTh,setManualTh]=React.useState("");
+  const [maxDays,setMaxDays]=React.useState("60");
+  const [histMonths,setHistMonths]=React.useState("3");
+  const [tab,setTab]=React.useState("all");
+  const byKey=React.useMemo(()=>CL?CL.visitsByPatient(payments,bookings,{storeId,firstStoreId}):{},[payments,bookings,storeId,firstStoreId]);
+  const next=React.useMemo(()=>IL?IL.nextBookings(bookings,todayStr,{storeId,firstStoreId}):{},[bookings,todayStr,storeId,firstStoreId]);
+  const kpi=React.useMemo(()=>SR&&SR.buildMonthlyKpi?(SR.buildMonthlyKpi(payments,{months:[baseMonth],storeId,bookings,today:todayStr})[0]||null):null,[payments,bookings,baseMonth,storeId,todayStr]);
+  if(!IL||!CL) return <div style={{padding:20}}>読み込み中…</div>;
+  const monthDays=IL.daysInMonth(baseMonth);
+  const avg=kpi&&kpi.avgVisitsPerPatient;
+  const autoTh=IL.thresholdDays(monthDays,avg);
+  const th_=manualTh!==""&&Number(manualTh)>0?Math.round(Number(manualTh)):autoTh;
+  const histFrom=histMonths==="all"?null:addM(thisMonth,-(Number(histMonths)-1))+"-01";
+  const hist=IL.gapHistogram(byKey,{from:histFrom,to:todayStr,today:todayStr,next});
+  const list=IL.targets(byKey,{today:todayStr,threshold:th_,maxDays:maxDays==="all"?null:Number(maxDays),next});
+  const shown=list.filter(r=>tab==="all"||(tab==="before"?!r.churned:r.churned));
+  const staffName=id=>((STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"—");
+  const ymd=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  const pc=v=>v==null?"—":Math.round(v*100)+"%";
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
+  const th={padding:"7px 8px",textAlign:"left",background:"#f1f5f9",color:"#475569",fontSize:12,whiteSpace:"nowrap"};
+  const td={padding:"7px 8px",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const tabBtn=a=>({padding:"6px 12px",borderRadius:16,border:"1.5px solid "+(a?"#0891b2":"#e2e8f0"),background:a?"#0891b2":"white",color:a?"white":"#475569",fontWeight:800,fontSize:12.5,cursor:"pointer",fontFamily:"inherit"});
+  const monthOpts=[...Array(12)].map((_,i)=>addM(thisMonth,-i));
+  const maxBack=Math.max(1,...hist.rows.map(r=>r.back)), maxOpen=Math.max(1,...hist.rows.map(r=>r.open));
+  const before=list.filter(r=>!r.churned).length;
+  function exportCsv(){
+    const head=["名前","電話","最後の来院","空いた日数","目安を過ぎた日数","本人の平均間隔(日)","いつもの何倍","来院回数","最後の担当","状態"];
+    const lines=[head,...shown.map(r=>[r.name,r.phone,r.lastVisit,r.days,r.over,r.ownGap==null?"":r.ownGap.toFixed(1),r.ownRatio==null?"":r.ownRatio.toFixed(1),r.visits,staffName(r.staffId),r.churned?"1か月以上（離反）":"離反前"])]
+      .map(c=>c.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(","));
+    const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["\uFEFF"+lines.join("\n")],{type:"text/csv;charset=utf-8;"})); a.download=`離反の対象者_${todayStr}.csv`; a.click();
+  }
+  return(
+    <div style={{maxWidth:1150}}>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f",marginRight:6}}>📏 通院間隔の分析・離反の対象者リスト</div>
+        {(stores||[]).length>1&&<select aria-label="院" value={storeId==null?"":storeId} onChange={e=>setStoreId(e.target.value===""?null:Number(e.target.value))} style={inp}><option value="">全院</option>{stores.map(s=><option key={s.id} value={s.id}>{String(s.name).replace(/^あんど整骨院[\s　]*/,"")}</option>)}</select>}
+        <span style={{fontSize:12,color:"#64748b",fontWeight:700}}>基準の月</span>
+        <select aria-label="基準の月" value={baseMonth} onChange={e=>setBaseMonth(e.target.value)} style={inp}>{monthOpts.map(m=><option key={m} value={m}>{Number(m.slice(0,4))}年{Number(m.slice(5))}月{m===thisMonth?"（今月・途中）":""}</option>)}</select>
+      </div>
+
+      <div style={{...card,display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10}}>
+        {[["平均通院回数",avg==null?"—":`${(Math.round(avg*100)/100).toFixed(2)}回`,`${Number(baseMonth.slice(5))}月の 総来院数÷カルテ枚数（月次KPIと同じ）`,"#1e3a5f"],
+          ["月の日数",`${monthDays}日`,`${Number(baseMonth.slice(5))}月`,"#1e3a5f"],
+          ["目安の間隔（これ以上あくと対象）",th_==null?"—":`${th_}日`,manualTh!==""?`手入力（自動なら ${autoTh==null?"—":autoTh+"日"}）`:`${monthDays}日 ÷ ${avg==null?"—":(Math.round(avg*100)/100).toFixed(2)}回`,"#dc2626"],
+          ["対象者",`${list.length}人`,`離反前 ${before}人・1か月以上 ${list.length-before}人`,"#0891b2"]].map(([l,v,sub,c])=>(
+          <div key={l} style={{background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
+            <div style={{fontSize:11.5,color:"#64748b",fontWeight:700}}>{l}</div>
+            <div style={{fontSize:22,fontWeight:900,color:c}}>{v}</div>
+            <div style={{fontSize:11,color:"#94a3b8"}}>{sub}</div>
+          </div>))}
+        <div style={{gridColumn:"1/-1",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",fontSize:12.5,color:"#475569"}}>
+          <span style={{fontWeight:700}}>目安の日数を自分で決める</span>
+          <input aria-label="目安の日数" type="number" min="1" placeholder={autoTh==null?"":`自動 ${autoTh}`} value={manualTh} onChange={e=>setManualTh(e.target.value)} style={{...inp,width:90}}/>日
+          {manualTh!==""&&<button type="button" onClick={()=>setManualTh("")} style={{...tabBtn(false),padding:"4px 10px"}}>自動に戻す</button>}
+          <span style={{fontWeight:700,marginLeft:12}}>リストに出す上限</span>
+          <select aria-label="上限" value={maxDays} onChange={e=>setMaxDays(e.target.value)} style={inp}><option value="30">30日まで</option><option value="60">60日まで</option><option value="90">90日まで</option><option value="180">180日まで</option><option value="all">上限なし</option></select>
+        </div>
+      </div>
+
+      <div style={card}>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:8}}>
+          <div style={{fontSize:15,fontWeight:800,color:"#1e3a5f"}}>📊 何日あいて再診に来ているか</div>
+          <select aria-label="分析の期間" value={histMonths} onChange={e=>setHistMonths(e.target.value)} style={inp}><option value="1">今月</option><option value="3">直近3か月</option><option value="6">直近6か月</option><option value="12">直近12か月</option><option value="all">全部</option></select>
+        </div>
+        <div style={{fontSize:13,color:"#334155",background:"#ecfeff",borderRadius:8,padding:"8px 10px",marginBottom:10,lineHeight:1.7}}>
+          {hist.total?<>戻ってきた来院 <b>{hist.total}回</b> のうち、半分は <b>{hist.median}日以内</b>、8割は <b>{hist.p80}日以内</b>、9割は <b>{hist.p90}日以内</b> に来ています（平均 {hist.avg.toFixed(1)}日）。
+            {th_!=null&&<> 目安の <b>{th_}日以上</b> あいてから戻ってきたのは、戻った来院の <b>{pc(hist.atLeast(th_))}</b> だけです。</>}</>:"この期間に、2回目以降の来院はありません。"}
+        </div>
+        <div style={{overflowX:"auto"}}>
+          <table style={{width:"100%",borderCollapse:"collapse"}}>
+            <thead><tr><th style={th}>あいた日数</th><th style={th}>戻ってきた来院（再診）</th><th style={th}>割合</th><th style={th}>累計</th><th style={th}>いまこの日数あいている方（次の予約なし）</th></tr></thead>
+            <tbody>{hist.rows.map(r=>{ const hot=th_!=null&&(r.max==null||r.max>=th_); return(
+              <tr key={r.id} style={{background:hot?"#fff7ed":"white"}}>
+                <td style={{...td,fontWeight:800}}>{r.label}{th_!=null&&r.min<=th_&&(r.max==null||th_<=r.max)&&<span style={{marginLeft:6,fontSize:11,color:"#dc2626"}}>← 目安 {th_}日</span>}</td>
+                <td style={td}><div style={{display:"flex",alignItems:"center",gap:6}}><div style={{width:120,height:10,background:"#f1f5f9",borderRadius:5,overflow:"hidden"}}><div style={{width:r.back/maxBack*100+"%",height:"100%",background:"#0891b2"}}/></div>{r.back}回</div></td>
+                <td style={td}>{pc(r.pct)}</td><td style={td}>{pc(r.cumPct)}</td>
+                <td style={td}><div style={{display:"flex",alignItems:"center",gap:6}}><div style={{width:120,height:10,background:"#f1f5f9",borderRadius:5,overflow:"hidden"}}><div style={{width:r.open/maxOpen*100+"%",height:"100%",background:hot?"#f97316":"#94a3b8"}}/></div>{r.open}人</div></td>
+              </tr>); })}</tbody>
+          </table>
+        </div>
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:6}}>来院＝会計のある日（同じ日は1回）。オレンジの行は目安の日数を過ぎた範囲です。</div>
+      </div>
+
+      <div style={card}>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:8}}>
+          <div style={{fontSize:15,fontWeight:800,color:"#1e3a5f"}}>📋 離反の対象者（{th_==null?"—":th_}日以上あいて、次の予約が無い方）</div>
+          {[["all",`すべて ${list.length}`],["before",`離反前（1か月未満）${before}`],["churned",`1か月以上（離反）${list.length-before}`]].map(([k,l])=><button key={k} type="button" onClick={()=>setTab(k)} style={tabBtn(tab===k)}>{l}</button>)}
+          <button type="button" onClick={exportCsv} style={{...tabBtn(false),marginLeft:"auto"}}>ファイル出力</button>
+        </div>
+        <div style={{overflowX:"auto"}}>
+          <table style={{width:"100%",borderCollapse:"collapse"}}>
+            <thead><tr>{["名前","電話","最後の来院","空いた日数","目安から","本人のいつもの間隔","いつもの何倍","来院回数","最後の担当"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+            <tbody>
+              {shown.length===0&&<tr><td colSpan={9} style={{...td,textAlign:"center",color:"#94a3b8"}}>対象の方はいません</td></tr>}
+              {shown.map(r=>(
+                <tr key={r.key}>
+                  <td style={{...td,fontWeight:800}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:r.name}</td>
+                  <td style={td}>{r.phone?<a href={`tel:${r.phone}`} style={{color:"#0f172a"}}>{r.phone}</a>:"—"}</td>
+                  <td style={td}>{ymd(r.lastVisit)}</td>
+                  <td style={{...td,fontWeight:800,color:r.churned?"#dc2626":"#ea580c"}}>{r.days}日</td>
+                  <td style={td}>+{r.over}日</td>
+                  <td style={td}>{r.ownGap==null?"—（1回だけ）":`${r.ownGap.toFixed(1)}日ごと`}</td>
+                  <td style={{...td,fontWeight:r.ownRatio>=2?800:500,color:r.ownRatio>=2?"#dc2626":"#334155"}}>{r.ownRatio==null?"—":`${r.ownRatio.toFixed(1)}倍`}</td>
+                  <td style={td}>{r.visits}回</td>
+                  <td style={td}>{staffName(r.staffId)}</td>
+                </tr>))}
+            </tbody>
+          </table>
+        </div>
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:6,lineHeight:1.7}}>
+          ・目安の間隔＝基準の月の日数 ÷ 平均通院回数。たとえば平均 4回なら 30日÷4＝およそ8日に1回来ている計算なので、それ以上あいた方を対象にします。<br/>
+          ・「本人のいつもの間隔」＝その方の最初〜最後の来院の日数 ÷（来院回数−1）。「いつもの何倍」が2倍以上の方は赤字です（いつもより明らかにあいている方）。<br/>
+          ・名前を押すと患者管理が開きます。次の予約が入った方は、自動でリストから消えます。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MilestonePanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const ML=window.MilestoneLogic, CL=window.ChurnLogic;
   const ver=useSharedSettingsVersion();
@@ -21227,6 +21358,7 @@ function Dashboard({user,onLogout}){
     ]},
     {id:"marketing",label:"集客・フォロー",color:"#0891b2",items:[
       {id:"churn_track",label:"離反の推移・最終来院チェック",icon:"trending",special:""},
+      {id:"visit_interval",label:"📏 通院間隔の分析・離反の対象者リスト",icon:"users",special:""},
       {id:"sixpad_pitch",label:"⚡ SIXPAD 声掛けチェック（純カルテ数）",icon:"clipboard-list",special:""},
       {id:"milestones",label:"🎁 節目のプレゼント（関わって何日目）",icon:"users",special:""},
       {id:"churn_alert",label:"離反防止アラート",icon:"bell",special:""},
@@ -21917,6 +22049,7 @@ function Dashboard({user,onLogout}){
 
           {/* 離反防止アラート */}
           {view==="system_requests"&&<SystemRequestPanel user={user} isAdmin={isAdmin} stores={stores}/>}
+          {view==="visit_interval"&&<VisitIntervalPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="milestones"&&<MilestonePanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="sixpad_pitch"&&<SixpadPitchPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
           {view==="churn_track"&&<ChurnTrackPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
