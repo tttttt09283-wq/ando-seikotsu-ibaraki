@@ -16,6 +16,7 @@
 <script src="/inventory-logic.js"></script>
 <script src="/churn-logic.js"></script>
 <script src="/interval-logic.js"></script>
+<script src="/rese-logic.js"></script>
 <script src="/milestone-logic.js"></script>
 <script src="/stats-kpi-logic.js"></script>
 <script src="/campaign-logic.js"></script>
@@ -15710,6 +15711,19 @@ const MARK_ACU={
 // レセは月ごと（1人1か月に1枚）。patient_marks.rese_months に済みにした月（YYYY-MM）を入れる
 const MARK_RESE={label:"レセ済み",short:"済",chip:"レ✓",color:"#6d28d9",bg:"#ede9fe"};
 const reseDone=(mark,month)=>!!(mark&&month&&Array.isArray(mark.rese_months)&&mark.rese_months.includes(month));
+// 柔整・鍼灸の2枚（rese-logic.js）。未のときの印
+const MARK_RESE_TODO={ju:{label:"柔整レセ まだもらっていない",chip:"柔レ未"},acu:{label:"鍼灸レセ まだもらっていない",chip:"鍼レ未"},one:{label:"レセ まだもらっていない",chip:"レ未"}};
+// その予約の月のレセの印：全部もらった＝レ✓（2枚なら レ✓2）、まだ＝レ未／柔レ未・鍼レ未（先月より前の月は「未」を出さない）
+function reseChipItems(mark,month,need){
+  const RL=window.ReseLogic; if(!RL||!need||!(need.ju||need.acu)) return reseDone(mark,month)?[MARK_RESE]:[];
+  const st=RL.status(mark,month,need);
+  if(st.allDone) return [{...MARK_RESE,chip:st.needed>1?"レ✓2":"レ✓",label:st.needed>1?"柔整レセ・鍼灸レセ 2枚とも済み":"レセ済み"}];
+  const d=new Date(); const prevYm=fmtDate(new Date(d.getFullYear(),d.getMonth()-1,1)).slice(0,7);
+  if(month<prevYm) return [];
+  const todo=c=>({...c,color:"#ffffff",bg:"#e11d48"});
+  if(st.needed===1) return [todo({...MARK_RESE_TODO.one,label:`${need.acu?"鍼灸":"柔整"}レセ まだもらっていない（${Number(month.slice(5))}月分）`})];
+  return st.missing.map(k=>todo({...MARK_RESE_TODO[k],label:`${MARK_RESE_TODO[k].label}（${Number(month.slice(5))}月分・この方は柔整と鍼灸の2枚）`}));
+}
 // 提案中：patient_marks.proposal_menus（null＝提案していない、配列＝提案中。中身は提案しているメニュー）・proposal_note・proposal_at
 const PROPOSAL_MENUS=["回数券","フリーパス","鍼灸保険","鍼灸","美容鍼","巻き爪","痩身","EMS","物販","その他"];
 const MARK_PROPOSAL={label:"提案中",chip:"提案",color:"#9a3412",bg:"#ffedd5"};
@@ -15742,16 +15756,23 @@ function VisitChips({items}){
   return <>{items.map(m=><span key={m.chip} title={m.title||m.label} style={{display:"inline-block",background:m.bg,color:m.color,borderRadius:4,padding:"0 3px",marginRight:2,fontSize:9,fontWeight:900,textShadow:"none",textDecoration:"none",verticalAlign:"1px",lineHeight:"13px",border:"1px solid rgba(255,255,255,.7)"}}>{m.text||m.chip}</span>)}</>;
 }
 // カレンダーの予約枠に出す小さな印
-function PatientMarkChips({mark,month}){
-  if(!mark) return null;
+// レセの印だけ（予約枠では、ほかの印より先に出す。短い予約でも見えるように）
+function ReseChips({mark,month,need}){
+  const items=reseChipItems(mark||{},month,need);
+  if(!items.length) return null;
+  return <>{items.map(m=><span key={m.chip} title={m.label} style={{display:"inline-block",background:m.bg,color:m.color,borderRadius:4,padding:"0 3px",marginRight:2,fontSize:9,fontWeight:900,textShadow:"none",textDecoration:"none",verticalAlign:"1px",lineHeight:1.4}}>{m.chip}</span>)}</>;
+}
+function PatientMarkChips({mark,month,need,noRese}){
+  if(!mark&&!(need&&(need.ju||need.acu))) return null;
+  mark=mark||{};
   const prop=isProposing(mark)?{...MARK_PROPOSAL,label:`提案中：${mark.proposal_menus.join("・")||"メニュー未選択"}${mark.proposal_note?`（${mark.proposal_note}）`:""}`}:null;
   const re=mark.acu_reimburse?(()=>{ const c=readAcuReimburse().color; return {label:"鍼灸保険 償還払いの方",chip:"償還",color:"#ffffff",bg:c}; })():null;
-  const items=[prop,re,mark.review&&MARK_REVIEW[mark.review],mark.acu&&MARK_ACU[mark.acu],reseDone(mark,month)&&MARK_RESE].filter(Boolean);
+  const items=[prop,re,mark.review&&MARK_REVIEW[mark.review],mark.acu&&MARK_ACU[mark.acu],...(noRese?[]:reseChipItems(mark,month,need))].filter(Boolean);
   if(!items.length) return null;
   return <>{items.map(m=><span key={m.chip} title={m.label} style={{display:"inline-block",background:m.bg,color:m.color,borderRadius:4,padding:"0 3px",marginRight:2,fontSize:9,fontWeight:900,textShadow:"none",textDecoration:"none",verticalAlign:"1px",lineHeight:1.4}}>{m.chip}</span>)}</>;
 }
 // 口コミ・鍼灸保険の印をタップで切り替えるボタン（予約の詳細・患者様の画面などで使う）
-function PatientMarkEditor({name,mark,onSaved,staffId,compact,month}){
+function PatientMarkEditor({name,mark,onSaved,staffId,compact,month,need}){
   const [busy,setBusy]=React.useState(false);
   const [err,setErr]=React.useState("");
   async function set(patch){
@@ -15769,6 +15790,10 @@ function PatientMarkEditor({name,mark,onSaved,staffId,compact,month}){
   const done=reseDone(mark,month);
   const months=Array.isArray(mark&&mark.rese_months)?mark.rese_months:[];
   const setRese=on=>set({rese_months:on?[...new Set([...months,month])].sort():months.filter(m=>m!==month)});
+  const RL=window.ReseLogic;
+  const needs=RL&&need&&(need.ju||need.acu);
+  const rst=needs?RL.status(mark,month,need):null;
+  const setRese2=(kind,on)=>set({rese_months:RL.toggle(months,month,kind,on,need)});
   const head={fontSize:compact?10:13,fontWeight:800,color:"#475569",marginBottom:4};
   const proposing=isProposing(mark), pm=proposing?mark.proposal_menus:[];
   const [noteDraft,setNoteDraft]=React.useState(null);
@@ -15819,13 +15844,24 @@ function PatientMarkEditor({name,mark,onSaved,staffId,compact,month}){
           {btn(ac==="no",MARK_ACU.no,()=>set({acu:"no"}),"✖")}
         </div>
       </div>
-      {month&&(
+      {month&&!needs&&(
         <div>
           <div style={head}>🧾 レセ（{Number(month.slice(5))}月分）</div>
           <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
             {btn(!done,null,()=>setRese(false),"未")}
             {btn(done,MARK_RESE,()=>setRese(true),"済")}
           </div>
+        </div>
+      )}
+      {month&&needs&&(
+        <div>
+          <div style={head}>🧾 レセ（{Number(month.slice(5))}月分）{need.both?<span style={{color:"#e11d48",marginLeft:4}}>柔整と鍼灸の2枚</span>:<span style={{color:"#64748b",marginLeft:4}}>{need.acu?"鍼灸":"柔整"}の1枚</span>}{need.src==="prev"&&<span style={{color:"#94a3b8",fontWeight:600,marginLeft:4}}>（前回の保険から見込み）</span>}</div>
+          {[need.ju&&["ju","柔整レセ",rst.juDone],need.acu&&["acu","鍼灸レセ",rst.acuDone]].filter(Boolean).map(([k,l,on])=>(
+            <div key={k} style={{display:"flex",gap:4,flexWrap:"wrap",alignItems:"center",marginBottom:3}}>
+              {need.both&&<span style={{fontSize:compact?10.5:12.5,fontWeight:800,width:compact?52:70,color:on?"#6d28d9":"#e11d48"}}>{l}</span>}
+              {btn(!on,{color:"#e11d48",bg:"#ffe4e6"},()=>setRese2(k,false),"未")}
+              {btn(on,MARK_RESE,()=>setRese2(k,true),"もらった")}
+            </div>))}
         </div>
       )}
       {err&&<div style={{fontSize:11,color:"#dc2626",fontWeight:700}}>{err}</div>}
@@ -20357,6 +20393,11 @@ function Dashboard({user,onLogout}){
     Object.keys(m).forEach(k=>{ m[k]=[...m[k]].sort(); });
     return m;
   },[allPayments,trainingMode]);
+  // レセ：患者様ごとの会計（いるレセの種類を決める。rese-logic.js）
+  const paysByPatientKey=React.useMemo(()=>{
+    const m={}; (allPayments||[]).forEach(p=>{ if(p.is_training) return; const k=patientMarkKey(p.patient_name); if(k) (m[k]=m[k]||[]).push(p); }); return m;
+  },[allPayments]);
+  const reseNeedOf=(name,month)=>window.ReseLogic&&month?window.ReseLogic.needFor(paysByPatientKey[patientMarkKey(name)]||[],month):null;
   // 患者様ごと・月ごとの最初の予約（キャンセル除く）＝月初の1回目
   const monthFirstIds=React.useMemo(()=>{
     const first={};
@@ -21772,7 +21813,7 @@ function Dashboard({user,onLogout}){
                     <span style={{display:"inline-flex",alignItems:"center",gap:4,fontWeight:700,color:"#334155"}}><span style={{width:12,height:12,borderRadius:3,background:"linear-gradient(135deg,#9ca3af,#6b7280)",borderLeft:"4px solid #2563eb",display:"inline-block"}}/>会計済み（左の線がメニューの色）</span>
                   </>:<span style={{color:"#64748b"}}>担当スタッフの色（オレンジ＝新患・グレー＝会計済み）</span>}
                   <span style={{display:"inline-flex",alignItems:"center",gap:4,flexWrap:"wrap",marginLeft:6,color:"#475569",fontWeight:700}}>印：
-                    {[MARK_ACU.handed,MARK_ACU.received,VISIT_CHIP.acu1,{...VISIT_CHIP.acu2,chip:"鍼保2〜"},VISIT_CHIP.monthFirst].map(m=><span key={m.chip} style={{display:"inline-flex",alignItems:"center",gap:2}}><span style={{background:m.bg,color:m.color,borderRadius:4,padding:"0 4px",fontSize:10,fontWeight:900}}>{m.chip}</span>{m.label.replace(/^鍼灸 /,"").replace("柔整 今月の1回目（月初）","柔整の月初1回目")}</span>)}
+                    {[{chip:"レ未",label:"レセまだ",color:"#fff",bg:"#e11d48"},{chip:"柔レ未",label:"柔整レセまだ",color:"#fff",bg:"#e11d48"},{chip:"鍼レ未",label:"鍼灸レセまだ（2枚の方）",color:"#fff",bg:"#e11d48"},{...MARK_RESE,label:"レセ済み（2枚はレ✓2）"},MARK_ACU.handed,MARK_ACU.received,VISIT_CHIP.acu1,{...VISIT_CHIP.acu2,chip:"鍼保2〜"},VISIT_CHIP.monthFirst].map(m=><span key={m.chip} style={{display:"inline-flex",alignItems:"center",gap:2}}><span style={{background:m.bg,color:m.color,borderRadius:4,padding:"0 4px",fontSize:10,fontWeight:900}}>{m.chip}</span>{m.label.replace(/^鍼灸 /,"").replace("柔整 今月の1回目（月初）","柔整の月初1回目")}</span>)}
                   </span>
                 </div>
                 {/* 個人絞り込み時：週間リスト切り替えボタン */}
@@ -22043,8 +22084,10 @@ function Dashboard({user,onLogout}){
                                           }}
                                           title={(sp?`${sp.icon}${sp.label}の予約\n`:"")+"ダブルクリックで患者情報を見る"}
                                           style={{fontWeight:800,fontSize:12,color:"white",textShadow:"0 1px 2px rgba(0,0,0,.55)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",letterSpacing:0.2,textDecoration:"underline",textDecorationColor:"rgba(255,255,255,.35)",textUnderlineOffset:2,cursor:"pointer"}}>{sp&&<span style={{display:"inline-block",background:"white",color:sp.color,borderRadius:4,padding:"0 3px",marginRight:3,fontSize:10,fontWeight:900,textShadow:"none",textDecoration:"none",verticalAlign:"1px"}}>{sp.icon}{sp.label}</span>}{isCheckedIn?"📷":""}{isPaid?"✓ ":""}{b.patient_name}</div>
-                                        {(()=>{ const vc=visitChipsOf(base), mk2=patientMarks[patientMarkKey(b.patient_name)]; if(!vc.length&&!mk2) return null;
-                                          return <div style={{lineHeight:1,whiteSpace:"nowrap",overflow:"hidden",marginTop:1}}><VisitChips items={vc}/>{mk2&&<PatientMarkChips mark={mk2} month={(b.date||"").slice(0,7)}/>}</div>; })()}
+                                        {(()=>{ const vc=visitChipsOf(base), mk2=patientMarks[patientMarkKey(b.patient_name)];
+                                          const rn=!b.cancelled&&!sp&&!b.is_training?reseNeedOf(b.patient_name,(b.date||"").slice(0,7)):null;
+                                          if(!vc.length&&!mk2&&!(rn&&(rn.ju||rn.acu))) return null;
+                                          return <div style={{lineHeight:1,whiteSpace:"nowrap",overflow:"hidden",marginTop:1}}><ReseChips mark={mk2} month={(b.date||"").slice(0,7)} need={rn}/><VisitChips items={vc}/><PatientMarkChips mark={mk2} month={(b.date||"").slice(0,7)} need={rn} noRese/></div>; })()}
                                         {/* 時間などの詳細は、普段は隠して名前だけのすっきり表示にし、バーをタップ（予約ポップアップ表示中）または対応時間をリサイズ中だけ表示する */}
                                         {(isBeingResized||(bookingPopup&&bookingPopup.booking&&bookingPopup.booking.id===b.id))&&(
                                         <div style={{fontSize:10,color:"rgba(255,255,255,.95)",textShadow:"0 1px 2px rgba(0,0,0,.45)",fontWeight:700}}>{b.time}{cnt>1&&<span style={{marginLeft:2,background:"rgba(255,255,255,.25)",borderRadius:2,padding:"0 2px"}}>{cnt}回</span>}{isBeingResized&&<span style={{marginLeft:2,fontWeight:800}}>{Math.max(10,(b.duration||DURATION[b.menu]||30)+Math.round(resizeDeltaPx/CELL_W)*10)}分</span>}</div>
@@ -22384,7 +22427,7 @@ function Dashboard({user,onLogout}){
               <div style={wide?{borderRight:"1px solid #f1f5f9"}:undefined}>
               {!isReadOnlyReal&&(
                 <div style={{padding:"12px 14px",borderBottom:"1px solid #f1f5f9"}}>
-                  <PatientMarkEditor name={b.patient_name} month={(b.date||"").slice(0,7)} mark={patientMarks[patientMarkKey(b.patient_name)]} staffId={user&&user.id}
+                  <PatientMarkEditor name={b.patient_name} month={(b.date||"").slice(0,7)} need={reseNeedOf(b.patient_name,(b.date||"").slice(0,7))} mark={patientMarks[patientMarkKey(b.patient_name)]} staffId={user&&user.id}
                     onSaved={row=>{ updatePatientMark(row); showToast("提案中・口コミ・鍼灸保険・レセの印を保存しました"); }}/>
                 </div>
               )}
