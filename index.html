@@ -14871,6 +14871,15 @@ function VisitIntervalPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const [maxDays,setMaxDays]=React.useState("60");
   const [histMonths,setHistMonths]=React.useState("3");
   const [tab,setTab]=React.useState("all");
+  const [contactFilter,setContactFilter]=React.useState("all"); // all | todo | done
+  // 連絡の記録（共有設定 churn_contact。「離反の推移・最終来院チェック」・カレンダーのフォローと同じ記録）
+  // {患者キー:{date,by,status:"done",method,result,note,log:[{date,by,method,result,note}]}}。最後の来院より後の記録だけ「連絡済み」
+  const ver=useSharedSettingsVersion();
+  const readContacts=()=>{ try{ const v=JSON.parse(localStorage.getItem(CHURN_CONTACT_KEY)||"null"); return v&&typeof v==="object"?v:{}; }catch(e){ return {}; } };
+  const [contacts,setContacts]=React.useState(readContacts);
+  React.useEffect(()=>{ setContacts(readContacts()); },[ver]);
+  const [edit,setEdit]=React.useState(null); // {key,name,method,result,note}
+  const [saving,setSaving]=React.useState(false);
   const byKey=React.useMemo(()=>CL?CL.visitsByPatient(payments,bookings,{storeId,firstStoreId}):{},[payments,bookings,storeId,firstStoreId]);
   const next=React.useMemo(()=>IL?IL.nextBookings(bookings,todayStr,{storeId,firstStoreId}):{},[bookings,todayStr,storeId,firstStoreId]);
   const kpi=React.useMemo(()=>SR&&SR.buildMonthlyKpi?(SR.buildMonthlyKpi(payments,{months:[baseMonth],storeId,bookings,today:todayStr})[0]||null):null,[payments,bookings,baseMonth,storeId,todayStr]);
@@ -14882,7 +14891,31 @@ function VisitIntervalPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const histFrom=histMonths==="all"?null:addM(thisMonth,-(Number(histMonths)-1))+"-01";
   const hist=IL.gapHistogram(byKey,{from:histFrom,to:todayStr,today:todayStr,next});
   const list=IL.targets(byKey,{today:todayStr,threshold:th_,maxDays:maxDays==="all"?null:Number(maxDays),next});
-  const shown=list.filter(r=>tab==="all"||(tab==="before"?!r.churned:r.churned));
+  const contactOf=r=>{ const c=contacts[r.key]; return c&&c.date>=r.lastVisit&&c.status!=="removed"?c:null; };
+  const prevContactOf=r=>{ const c=contacts[r.key]; return c&&c.date<r.lastVisit&&c.status!=="removed"?c:null; };
+  const shown=list.filter(r=>(tab==="all"||(tab==="before"?!r.churned:r.churned))&&(contactFilter==="all"||(contactFilter==="done"?!!contactOf(r):!contactOf(r))));
+  const doneCount=list.filter(r=>contactOf(r)).length;
+  const methodCount={}; list.forEach(r=>{ const c=contactOf(r); if(c) methodCount[c.method||"（方法なし）"]=(methodCount[c.method||"（方法なし）"]||0)+1; });
+  const METHODS=["📞 電話","💬 LINE","✉️ SMS","📮 ハガキ・DM","🗣 来院時に声掛け","その他"];
+  const RESULTS=["予約が取れた","話せた（予約なし）","不在・つながらない","返事待ち","もう来ない（理由あり）"];
+  async function saveContact(r,del){
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    const by=(u&&u.name)||"";
+    const e=edit||{};
+    const apply=o=>{
+      if(del){ delete o[r.key]; return; }
+      const old=o[r.key]||{};
+      const entry={date:todayStr,by,method:e.method||"",result:e.result||"",note:(e.note||"").trim()};
+      o[r.key]={date:todayStr,by,status:"done",method:entry.method,result:entry.result,note:entry.note,log:[...(Array.isArray(old.log)?old.log:[]),entry].slice(-30)};
+    };
+    setSaving(true);
+    setContacts(prev=>{ const n={...prev}; apply(n); return n; });
+    const res=await sharedSettings.updateJson(CHURN_CONTACT_KEY,apply);
+    setSaving(false);
+    if(res.last) setContacts(res.value);
+    if(!res.ok){ window.alert("保存できませんでした（ログインし直して、もう一度お試しください）"); return; }
+    setEdit(null);
+  }
   const staffName=id=>((STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"—");
   const ymd=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
   const pc=v=>v==null?"—":Math.round(v*100)+"%";
@@ -14895,8 +14928,8 @@ function VisitIntervalPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const maxBack=Math.max(1,...hist.rows.map(r=>r.back)), maxOpen=Math.max(1,...hist.rows.map(r=>r.open));
   const before=list.filter(r=>!r.churned).length;
   function exportCsv(){
-    const head=["名前","電話","最後の来院","空いた日数","目安を過ぎた日数","本人の平均間隔(日)","いつもの何倍","来院回数","最後の担当","状態"];
-    const lines=[head,...shown.map(r=>[r.name,r.phone,r.lastVisit,r.days,r.over,r.ownGap==null?"":r.ownGap.toFixed(1),r.ownRatio==null?"":r.ownRatio.toFixed(1),r.visits,staffName(r.staffId),r.churned?"1か月以上（離反）":"離反前"])]
+    const head=["名前","電話","最後の来院","空いた日数","目安を過ぎた日数","本人の平均間隔(日)","いつもの何倍","来院回数","最後の担当","状態","連絡日","連絡方法","結果","備考","連絡した人"];
+    const lines=[head,...shown.map(r=>{ const c=contactOf(r)||{}; return [r.name,r.phone,r.lastVisit,r.days,r.over,r.ownGap==null?"":r.ownGap.toFixed(1),r.ownRatio==null?"":r.ownRatio.toFixed(1),r.visits,staffName(r.staffId),r.churned?"1か月以上（離反）":"離反前",c.date||"",c.method||"",c.result||"",c.note||"",c.by||""]; })]
       .map(c=>c.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(","));
     const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["\uFEFF"+lines.join("\n")],{type:"text/csv;charset=utf-8;"})); a.download=`離反の対象者_${todayStr}.csv`; a.click();
   }
@@ -14958,13 +14991,18 @@ function VisitIntervalPanel({payments,bookings,stores,todayStr,onOpenPatient}){
           {[["all",`すべて ${list.length}`],["before",`離反前（1か月未満）${before}`],["churned",`1か月以上（離反）${list.length-before}`]].map(([k,l])=><button key={k} type="button" onClick={()=>setTab(k)} style={tabBtn(tab===k)}>{l}</button>)}
           <button type="button" onClick={exportCsv} style={{...tabBtn(false),marginLeft:"auto"}}>ファイル出力</button>
         </div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:8,fontSize:12.5}}>
+          <span style={{fontWeight:800,color:"#475569"}}>連絡</span>
+          {[["all","すべて"],["todo",`まだ ${list.length-doneCount}`],["done",`連絡済み ${doneCount}`]].map(([k,l])=><button key={k} type="button" onClick={()=>setContactFilter(k)} style={tabBtn(contactFilter===k)}>{l}</button>)}
+          {Object.keys(methodCount).length>0&&<span style={{color:"#64748b"}}>方法の内訳：{Object.entries(methodCount).map(([m,n])=>`${m} ${n}人`).join("・")}</span>}
+        </div>
         <div style={{overflowX:"auto"}}>
           <table style={{width:"100%",borderCollapse:"collapse"}}>
-            <thead><tr>{["名前","電話","最後の来院","空いた日数","目安から","本人のいつもの間隔","いつもの何倍","来院回数","最後の担当"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+            <thead><tr>{["名前","電話","最後の来院","空いた日数","目安から","本人のいつもの間隔","いつもの何倍","来院回数","最後の担当","連絡・備考"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
             <tbody>
-              {shown.length===0&&<tr><td colSpan={9} style={{...td,textAlign:"center",color:"#94a3b8"}}>対象の方はいません</td></tr>}
-              {shown.map(r=>(
-                <tr key={r.key}>
+              {shown.length===0&&<tr><td colSpan={10} style={{...td,textAlign:"center",color:"#94a3b8"}}>対象の方はいません</td></tr>}
+              {shown.map(r=>{ const c=contactOf(r), pc_=prevContactOf(r), editing=edit&&edit.key===r.key; return(<React.Fragment key={r.key}>
+                <tr style={{background:c?"#f0fdf4":"white"}}>
                   <td style={{...td,fontWeight:800}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:r.name}</td>
                   <td style={td}>{r.phone?<a href={`tel:${r.phone}`} style={{color:"#0f172a"}}>{r.phone}</a>:"—"}</td>
                   <td style={td}>{ymd(r.lastVisit)}</td>
@@ -14974,14 +15012,38 @@ function VisitIntervalPanel({payments,bookings,stores,todayStr,onOpenPatient}){
                   <td style={{...td,fontWeight:r.ownRatio>=2?800:500,color:r.ownRatio>=2?"#dc2626":"#334155"}}>{r.ownRatio==null?"—":`${r.ownRatio.toFixed(1)}倍`}</td>
                   <td style={td}>{r.visits}回</td>
                   <td style={td}>{staffName(r.staffId)}</td>
-                </tr>))}
+                  <td style={{...td,whiteSpace:"normal",minWidth:220}}>
+                    {c?<div style={{fontSize:12.5,lineHeight:1.5}}>
+                        <div><b style={{color:"#15803d"}}>✓ {ymd(c.date)} {c.method||"連絡済み"}</b>{c.result&&<span style={{marginLeft:6,background:/予約が取れた/.test(c.result)?"#dcfce7":"#f1f5f9",borderRadius:6,padding:"1px 6px",fontWeight:700}}>{c.result}</span>}{c.by&&<span style={{color:"#94a3b8",marginLeft:6}}>{c.by}</span>}</div>
+                        {c.note&&<div style={{color:"#334155"}}>📝 {c.note}</div>}
+                        {Array.isArray(c.log)&&c.log.length>1&&<div style={{color:"#94a3b8",fontSize:11.5}}>これまで {c.log.length}回：{c.log.slice(0,-1).map(x=>`${ymd(x.date)} ${x.method||""}${x.result?"（"+x.result+"）":""}`).join("、")}</div>}
+                      </div>
+                      :<div style={{fontSize:12,color:"#94a3b8"}}>まだ連絡していません{pc_&&<div>前回：{ymd(pc_.date)} {pc_.method||""}{pc_.note?`・${pc_.note}`:""}</div>}</div>}
+                    {!editing&&<button type="button" onClick={()=>setEdit({key:r.key,method:(c&&c.method)||"",result:"",note:(c&&c.note)||""})} style={{...tabBtn(false),padding:"3px 10px",fontSize:12,marginTop:4}}>{c?"✏️ 追加・書き直す":"📞 連絡を記録"}</button>}
+                  </td>
+                </tr>
+                {editing&&<tr><td colSpan={10} style={{...td,background:"#f8fafc",whiteSpace:"normal"}}>
+                  <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                    <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}><span style={{fontWeight:800,fontSize:12.5,width:60}}>方法</span>{METHODS.map(m=><button key={m} type="button" onClick={()=>setEdit(e=>({...e,method:m}))} style={tabBtn(edit.method===m)}>{m}</button>)}</div>
+                    <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}><span style={{fontWeight:800,fontSize:12.5,width:60}}>結果</span>{RESULTS.map(m=><button key={m} type="button" onClick={()=>setEdit(e=>({...e,result:e.result===m?"":m}))} style={tabBtn(edit.result===m)}>{m}</button>)}</div>
+                    <div style={{display:"flex",gap:6,alignItems:"flex-start"}}><span style={{fontWeight:800,fontSize:12.5,width:60,paddingTop:6}}>備考</span><textarea aria-label="備考" value={edit.note} onChange={e=>{ const v=e.target.value; setEdit(x=>({...x,note:v})); }} rows={2} placeholder="例：腰の痛みは落ち着いたとのこと。年明けに連絡ほしい" style={{...inp,flex:1,fontWeight:500,resize:"vertical"}}/></div>
+                    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                      <button type="button" disabled={saving||!edit.method} onClick={()=>saveContact(r)} style={{...tabBtn(true),opacity:saving||!edit.method?.5:1}}>{saving?"保存中…":"保存する"}</button>
+                      <button type="button" onClick={()=>setEdit(null)} style={tabBtn(false)}>やめる</button>
+                      {c&&<button type="button" disabled={saving} onClick={()=>{ if(window.confirm(`${r.name} 様の連絡の記録を消しますか？`)) saveContact(r,true); }} style={{...tabBtn(false),color:"#dc2626",marginLeft:"auto"}}>記録を消す</button>}
+                      {!edit.method&&<span style={{fontSize:12,color:"#94a3b8",alignSelf:"center"}}>方法を選ぶと保存できます</span>}
+                    </div>
+                  </div>
+                </td></tr>}
+              </React.Fragment>); })}
             </tbody>
           </table>
         </div>
         <div style={{fontSize:11.5,color:"#64748b",marginTop:6,lineHeight:1.7}}>
           ・目安の間隔＝基準の月の日数 ÷ 平均通院回数。たとえば平均 4回なら 30日÷4＝およそ8日に1回来ている計算なので、それ以上あいた方を対象にします。<br/>
           ・「本人のいつもの間隔」＝その方の最初〜最後の来院の日数 ÷（来院回数−1）。「いつもの何倍」が2倍以上の方は赤字です（いつもより明らかにあいている方）。<br/>
-          ・名前を押すと患者管理が開きます。次の予約が入った方は、自動でリストから消えます。
+          ・名前を押すと患者管理が開きます。次の予約が入った方は、自動でリストから消えます。<br/>
+          ・連絡の記録は「離反の推移・最終来院チェック」・予約表のフォローと同じ記録です（どこで付けても同じ方に連絡済みと出ます）。また来院して、また間があいたら「まだ」に戻ります（前回の記録は薄く出ます）。
         </div>
       </div>
     </div>
