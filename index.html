@@ -14780,6 +14780,23 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   },[payments,bookings,start,end,storeId,firstStoreId]);
   const shown=list.filter(r=>{ const s=statusOf(r); return filter==="all"||(filter==="none"?!s:filter==="体験"?didTrial(r):s===filter); });
   const pct=(a,b)=>b?Math.round(a/b*100)+"%":"—";
+  // この月の SIXPAD 回数券の購入（会計の自費項目から。純カルテに入らない自費だけの方も含む・この院の会計）
+  const monthBuys=React.useMemo(()=>{
+    const bk={}; (bookings||[]).forEach(b=>{ bk[b.id]=b; });
+    const out=[];
+    (payments||[]).forEach(p=>{
+      if(!p||p.is_refund||p.is_training||!p.payment_date||p.payment_date<start||p.payment_date>end) return;
+      const b=bk[p.booking_id]; if(((b&&b.store_id)||firstStoreId)!==storeId) return;
+      (Array.isArray(p.jifee_items)?p.jifee_items:[]).forEach(it=>{ const l=String(it&&it.label||"");
+        if(/SIXPAD/i.test(l)&&/回券/.test(l)) out.push({id:p.id+"|"+l,date:p.payment_date,name:(b&&b.patient_name)||p.patient_name||"",key:nk((b&&b.patient_name)||p.patient_name),label:l,amount:Number(it.amount)||0,staffId:it.staff_id||p.staff_id||(b&&b.staff_id)||null}); });
+    });
+    return out.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+  },[payments,bookings,start,end,storeId,firstStoreId]);
+  const buyPeople=new Set(monthBuys.map(x=>x.key)).size;
+  const buyTotal=monthBuys.reduce((a,x)=>a+x.amount,0);
+  const karteKeys=new Set(list.map(r=>r.key));
+  const buyInKarte=new Set(monthBuys.filter(x=>karteKeys.has(x.key)).map(x=>x.key)).size;
+  const yen=n=>"¥"+Math.round(n||0).toLocaleString("ja-JP");
   const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
   const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
   const th={padding:"7px 8px",textAlign:"left",background:"#f1f5f9",color:"#475569",fontSize:12,whiteSpace:"nowrap"};
@@ -14797,14 +14814,36 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
         {[["純カルテ数",`${counts.total}人`,"#1e3a5f",`${md(start)}〜${md(end)} に保険（柔整・鍼灸）の会計があった実人数`],
           ["声掛け済み",`${counts.pitched}人`,"#2563eb",`声掛け率 ${pct(counts.pitched,counts.total)}`],
           ["体験した",`${counts.trial}人`,"#7c3aed",`体験率 ${pct(counts.trial,counts.total)}・そのうち購入 ${counts.trialBuy}人（${pct(counts.trialBuy,counts.trial)}）／この月の体験 全体 ${monthTrial}人（自費だけの方も含む）`],
-          ["購入",`${counts.buy}人`,"#047857",`購入率 ${pct(counts.buy,counts.total)}（声掛けした方の ${pct(counts.buy,counts.pitched)}）`],
+          ["この月に購入",`${buyPeople}人`,"#047857",`${monthBuys.length}件・合計 ${yen(buyTotal)}／うち純カルテの方 ${buyInKarte}人（購入率 ${pct(buyInKarte,counts.total)}）`],
           ["まだ声掛けしていない",`${counts.none}人`,"#dc2626",`検討中 ${counts.consider}人・見送り ${counts.no}人`]].map(([l,v,c,sub])=>
           <div key={l} style={{flex:"1 1 170px",background:"#f8fafc",borderRadius:10,padding:"10px 12px"}}>
             <div style={{fontSize:11.5,color:"#64748b",fontWeight:700}}>{l}</div><div style={{fontSize:22,fontWeight:800,color:c}}>{v}</div><div style={{fontSize:11,color:"#94a3b8"}}>{sub}</div></div>)}
       </div>
       <div style={{...card,overflowX:"auto"}}>
+        <div style={{fontSize:15,fontWeight:800,color:"#047857",marginBottom:8}}>🛒 {m}月の SIXPAD 回数券の購入（{buyPeople}人・{monthBuys.length}件・合計 {yen(buyTotal)}）</div>
+        <table style={{borderCollapse:"collapse",width:"100%",minWidth:720}}>
+          <thead><tr>{["#","日付","患者様","回数券","金額","担当","純カルテ","体験"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {monthBuys.length===0&&<tr><td colSpan={8} style={{...td,textAlign:"center",color:"#94a3b8"}}>この月の購入はありません</td></tr>}
+            {monthBuys.map((x,i)=>(
+              <tr key={x.id}>
+                <td style={{...td,color:"#94a3b8"}}>{i+1}</td>
+                <td style={td}>{md(x.date)}</td>
+                <td style={{...td,fontWeight:700}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(x.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{x.name}</button>:x.name}</td>
+                <td style={td}>{x.label}</td>
+                <td style={{...td,textAlign:"right",fontWeight:800}}>{yen(x.amount)}</td>
+                <td style={td}>{staffName(x.staffId)}</td>
+                <td style={td}>{karteKeys.has(x.key)?"✓":<span style={{color:"#94a3b8"}}>自費のみ</span>}</td>
+                <td style={{...td,fontSize:11.5,color:"#64748b"}}>{trialed[x.key]?`体験 ${md(trialed[x.key])}`:""}</td>
+              </tr>))}
+            {monthBuys.length>0&&<tr style={{background:"#f0fdf4",fontWeight:800}}><td style={td} colSpan={4}>合計</td><td style={{...td,textAlign:"right"}}>{yen(buyTotal)}</td><td style={td} colSpan={3}>{buyPeople}人・{monthBuys.length}件</td></tr>}
+          </tbody>
+        </table>
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:6}}>この月の会計に「SIXPAD ○回券」がある方を全員出します（保険を使っていない自費だけの方も入ります）。金額は会計の金額です。</div>
+      </div>
+      <div style={{...card,overflowX:"auto"}}>
         <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:8}}>
-          {[["all",`すべて ${counts.total}`],["none",`まだ ${counts.none}`],["声掛け済み",`声掛け済み ${counts.pitched-counts.trialNow-counts.buy-counts.consider-counts.no}`],["体験",`体験した ${counts.trial}`],["検討中",`検討中 ${counts.consider}`],["購入",`購入 ${counts.buy}`],["見送り",`見送り ${counts.no}`]].map(([k,l])=>
+          {[["all",`すべて ${counts.total}`],["none",`まだ ${counts.none}`],["声掛け済み",`声掛け済み ${counts.pitched-counts.trialNow-counts.buy-counts.consider-counts.no}`],["体験",`体験した ${counts.trial}`],["検討中",`検討中 ${counts.consider}`],["購入",`購入済み ${counts.buy}`],["見送り",`見送り ${counts.no}`]].map(([k,l])=>
             <button key={k} type="button" onClick={()=>setFilter(k)} style={{padding:"6px 12px",borderRadius:14,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:"1.5px solid "+(filter===k?"#1e3a5f":"#e2e8f0"),background:filter===k?"#1e3a5f":"white",color:filter===k?"white":"#475569"}}>{l}</button>)}
         </div>
         <table style={{borderCollapse:"collapse",width:"100%",minWidth:820}}>
@@ -14827,7 +14866,7 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
           ・純カルテ数＝この月に保険（柔整・鍼灸）の会計があった実人数です（柔整と鍼灸の両方の方は1人）。自費だけの方は入りません。<br/>
           ・声掛けしたら「声掛け済み」、反応に合わせて「体験」「検討中」「購入」「見送り」を押してください（スタッフで共有。もう一度押すと消えます）。<br/>
           ・会計で「SIXPAD 体験」を付けた方は、自動で「体験」になります。「体験した」の人数は、そのあと購入した方も含めて数えます（「体験した」で絞ると、その方々が出ます）。<br/>
-          ・SIXPAD の回数券を買った方は、回数券の記録から自動で「購入済み」になります。
+          ・SIXPAD の回数券を買った方は、回数券の記録から自動で「購入済み」になります（前の月に買った方も「購入済み」）。この表は純カルテの方だけなので、この月に買った方の人数・金額は上の「🛒 購入」の表で見てください。
         </div>
       </div>
     </div>
