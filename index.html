@@ -2764,6 +2764,7 @@ function KarteListPanel({bookings,payments,stores,todayStr}){
   const [date,setDate]=React.useState(todayStr);
   const [onlyInsured,setOnlyInsured]=React.useState(true);
   const [copied,setCopied]=React.useState(false);
+  const [pick,setPick]=React.useState(null); // 絞り込み：null＝全員／"missing"＝カルテ番号が未登録／区分（KARTE_KINDS の key）
 
   // 患者様は名前で見分ける（患者管理と同じ）。古い予約は電話番号が空のことがあり、電話番号まで含めると
   // 同じ方なのに別人扱いになって「未登録」と表示されていたため、名前（空白の違いは無視）だけで判定する
@@ -2789,8 +2790,7 @@ function KarteListPanel({bookings,payments,stores,todayStr}){
         // 会計済みなら会計の区分、会計前は予約のメニュー名で区分を決める
         const kind=karteKindOf(pay?(typesByBooking[b.id]||new Set()):new Set(),insAmount,pay?"":b.menu);
         return{b,karte:karteByPatient[patientKey(b)]||"",insAmount,paid:!!pay,insured:insured||kind!=="self",kind};
-      })
-      .filter(r=>!onlyInsured||r.insured);
+      });
     // 同じ患者様が同日に複数枠ある場合は1行にまとめる
     const seen=new Set();
     const uniq=list.filter(r=>{const k=patientKey(r.b);if(seen.has(k))return false;seen.add(k);return true;});
@@ -2800,12 +2800,16 @@ function KarteListPanel({bookings,payments,stores,todayStr}){
       return a.karte.localeCompare(c.karte,"ja",{numeric:true})||(a.b.time||"").localeCompare(c.b.time||"");
     });
     return uniq;
-  },[bookings,payments,date,storeId,onlyInsured,firstStoreId]);
-
-  const missing=result.filter(r=>!r.karte).length;
+  },[bookings,payments,date,storeId,firstStoreId]);
+  // 「保険対応のみ」のときは自費だけの方を外す。ただし「自費診療のみ」を選んだときは、その方々を出す
+  const base=result.filter(r=>!onlyInsured||r.insured);
+  const countOf=key=>(key==="self"?result:base).filter(r=>r.kind===key).length;
+  const missing=base.filter(r=>!r.karte).length;
+  const shown=pick==null?base:pick==="missing"?base.filter(r=>!r.karte):(pick==="self"?result:base).filter(r=>r.kind===pick);
+  const pickLabel=pick==null?"":pick==="missing"?"カルテ番号が未登録":((KARTE_KINDS.find(k=>k.key===pick)||{}).label||"");
 
   function copyNumbers(){
-    const text=result.filter(r=>r.karte).map(r=>r.karte).join("\n");
+    const text=shown.filter(r=>r.karte).map(r=>r.karte).join("\n");
     try{ navigator.clipboard.writeText(text).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000);}); }
     catch(e){ alert("コピーできませんでした"); }
   }
@@ -2827,16 +2831,21 @@ function KarteListPanel({bookings,payments,stores,todayStr}){
           <input type="checkbox" checked={onlyInsured} onChange={e=>setOnlyInsured(e.target.checked)}/>保険対応のみ
         </label>
         <button onClick={copyNumbers} style={{marginLeft:"auto",padding:"6px 14px",borderRadius:8,border:"none",background:copied?"#059669":"#1e3a5f",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>
-          {copied?"✓ コピーしました":"カルテ番号をコピー（改行区切り）"}
+          {copied?"✓ コピーしました":`${pickLabel?pickLabel+"の":""}カルテ番号をコピー（改行区切り）`}
         </button>
       </div>
       <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:10,fontSize:12,fontWeight:700}}>
-        <span style={{background:"#eff6ff",color:"#1d4ed8",padding:"3px 12px",borderRadius:20}}>{result.length}名</span>
-        {missing>0&&<span style={{background:"#fef2f2",color:"#dc2626",padding:"3px 12px",borderRadius:20}}>⚠ カルテ番号が未登録：{missing}名</span>}
-        {KARTE_KINDS.map(k=><span key={k.key} style={{background:k.bg,color:k.color,padding:"3px 12px",borderRadius:20,border:`1.5px solid ${k.color}`}}>{k.label}：{result.filter(r=>r.kind===k.key).length}名</span>)}
+        {(()=>{ const chip=(key,label,color,bg)=>{ const on=pick===key; return <button key={String(key)} type="button" aria-pressed={on} onClick={()=>setPick(on&&key!=null?null:key)} title={key==null?"全員を表示":"押すと、この方々だけを表示（もう一度押すと全員）"}
+            style={{background:on?color:bg,color:on?"white":color,padding:"3px 12px",borderRadius:20,border:`1.5px solid ${on||key!=null?color:bg}`,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit",boxShadow:on?"0 1px 4px rgba(0,0,0,.2)":"none"}}>{on&&key!=null?"✓ ":""}{label}</button>; };
+          return <>
+            {chip(null,`全員 ${base.length}名`,"#1d4ed8","#eff6ff")}
+            {missing>0&&chip("missing",`⚠ カルテ番号が未登録：${missing}名`,"#dc2626","#fef2f2")}
+            {KARTE_KINDS.map(k=>chip(k.key,`${k.label}：${countOf(k.key)}名`,k.color,k.bg))}
+          </>; })()}
       </div>
-      {result.length===0?(
-        <div style={{textAlign:"center",color:"#94a3b8",padding:"28px 0",fontSize:13}}>この日の{onlyInsured?"保険対応の":""}来院はありません</div>
+      {pick!=null&&<div style={{fontSize:12,color:"#475569",marginBottom:8}}>「{pickLabel}」の方だけを表示しています（{shown.length}名）。<button type="button" onClick={()=>setPick(null)} style={{marginLeft:6,border:"none",background:"none",color:"#1d4ed8",textDecoration:"underline",cursor:"pointer",fontFamily:"inherit",fontSize:12}}>全員に戻す</button></div>}
+      {shown.length===0?(
+        <div style={{textAlign:"center",color:"#94a3b8",padding:"28px 0",fontSize:13}}>この日の{pickLabel?`「${pickLabel}」の`:onlyInsured?"保険対応の":""}来院はありません</div>
       ):(
         <div style={{overflowX:"auto",border:"1px solid #e2e8f0",borderRadius:10}}>
           <table style={{borderCollapse:"collapse",width:"100%"}}>
@@ -2844,7 +2853,7 @@ function KarteListPanel({bookings,payments,stores,todayStr}){
               <th style={th}>カルテNo.</th><th style={th}>患者名</th><th style={th}>時間</th><th style={th}>メニュー</th><th style={th}>担当</th><th style={{...th,textAlign:"right"}}>保険窓口</th><th style={th}>会計</th>
             </tr></thead>
             <tbody>
-              {result.map(r=>{ const k=KARTE_KINDS.find(x=>x.key===r.kind)||KARTE_KINDS[3]; return(
+              {shown.map(r=>{ const k=KARTE_KINDS.find(x=>x.key===r.kind)||KARTE_KINDS[3]; return(
                 <tr key={r.b.id}>
                   <td style={{...td,fontWeight:800,fontSize:15,color:r.karte?k.color:"#dc2626",background:k.bg,borderLeft:`5px solid ${k.color}`}}>
                     {r.karte||"未登録"}
@@ -2864,7 +2873,8 @@ function KarteListPanel({bookings,payments,stores,todayStr}){
       )}
       <div style={{fontSize:11,color:"#94a3b8",marginTop:10,lineHeight:1.6}}>
         カルテ番号は「患者管理」の患者情報編集で登録できます（その患者様の全予約に反映されます）。<br/>
-        色分けは会計で選んだ区分（保険診療＋鍼灸併用は「鍼灸併用」）。会計前の方は予約のメニュー名で分けています。自費診療のみの方は「保険対応のみ」を外すと表示されます。
+        色分けは会計で選んだ区分（保険診療＋鍼灸併用は「鍼灸併用」）。会計前の方は予約のメニュー名で分けています。自費診療のみの方は「保険対応のみ」を外すか、「自費診療のみ」を押すと表示されます。<br/>
+        上の「手技療法」「鍼灸併用」などを押すと、その方々だけに絞れます（コピーも絞った方々の番号だけ）。もう一度押すか「全員」で元に戻ります。
       </div>
     </div>
   );
