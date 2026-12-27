@@ -18172,12 +18172,13 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
   function calcCategory(kind){
     const list=visitsInMonth.filter(v=>kind==="new"?v.isFirstVisitEver:kind==="return"?(!v.isFirstVisitEver&&v.isReturnAfterGap):(!v.isFirstVisitEver&&!v.isReturnAfterGap));
     const byStaff={};
-    storeStaff.forEach(s=>{ byStaff[s.id]={staff:s,taiou:0,nextYes:0,jifeeCount:0,contractCount:0,fpLongCount:0,fpMonthCount:0,ticketCount:0,jifeeContinueCount:0,list:[]}; });
+    storeStaff.forEach(s=>{ byStaff[s.id]={staff:s,taiou:0,sales:0,nextYes:0,jifeeCount:0,contractCount:0,fpLongCount:0,fpMonthCount:0,ticketCount:0,jifeeContinueCount:0,list:[]}; });
     list.forEach(v=>{
       const sid=v.booking.staff_id;
       if(!byStaff[sid]) return; // 対象店舗のスタッフでなければスキップ
       const row=byStaff[sid];
       row.taiou++;
+      { const pay0=paymentByBookingId[v.booking.id]; row.sales+=pay0?(Number(pay0.total_amount)||0):0; } // その来院の会計（窓口）の合計
       if(v.hasNext) row.nextYes++;
       if(v.didJifee) row.jifeeCount++;
       if(v.isContracted) row.contractCount++;
@@ -18207,7 +18208,9 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
 
   function pct(n,d){ return d>0?Math.round(n/d*1000)/10:0; }
 
-  function renderTable(title,rows){
+  function renderTable(title,rows,opt){
+    const showSales=!!(opt&&opt.sales); // 新患の表：初診売上・初診単価
+    const yen=n=>"¥"+Math.round(n||0).toLocaleString();
     const total=rows.reduce((acc,r)=>{
       Object.keys(r).forEach(k=>{ if(typeof r[k]==="number") acc[k]=(acc[k]||0)+r[k]; });
       return acc;
@@ -18219,7 +18222,7 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
           <table style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:1200}}>
             <thead>
               <tr style={{background:"#f8fafc",borderBottom:"2px solid #e2e8f0"}}>
-                {["スタッフ","対応数","次回あり数","次回あり率","次回なし","自費実施数","自費実施率","自費成約数","自費成約率","FP長期数","FP長期率","FP単月数","FP単月率","回数券数","回数券率","自費単発継続数","自費単発継続率"].map(h=>(
+                {["スタッフ","対応数",...(showSales?["初診売上","初診単価"]:[]),"次回あり数","次回あり率","次回なし","自費実施数","自費実施率","自費成約数","自費成約率","FP長期数","FP長期率","FP単月数","FP単月率","回数券数","回数券率","自費単発継続数","自費単発継続率"].map(h=>(
                   <th key={h} style={{padding:"8px 10px",textAlign:"left",fontWeight:800,color:"#64748b",whiteSpace:"nowrap"}}>{h}</th>
                 ))}
               </tr>
@@ -18229,6 +18232,8 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
                 <tr onClick={()=>r.taiou>0&&setOpenRow(isOpen?null:rk)} title={r.taiou>0?"押すと内訳（患者様の一覧）を表示":""} style={{borderBottom:"1px solid #f1f5f9",cursor:r.taiou>0?"pointer":"default",background:isOpen?"#eff6ff":"white"}}>
                   <td style={{padding:"8px 10px",fontWeight:700,whiteSpace:"nowrap"}}>{r.taiou>0&&<span style={{display:"inline-block",width:12,color:"#2563eb"}}>{isOpen?"▼":"▶"}</span>}{r.staff.name}</td>
                   <td style={{padding:"8px 10px"}}>{r.taiou}</td>
+                  {showSales&&<td style={{padding:"8px 10px",whiteSpace:"nowrap",fontWeight:700,color:"#047857"}}>{yen(r.sales)}</td>}
+                  {showSales&&<td style={{padding:"8px 10px",whiteSpace:"nowrap"}}>{r.taiou?yen(r.sales/r.taiou):"—"}</td>}
                   <td style={{padding:"8px 10px"}}>{r.nextYes}</td>
                   <td style={{padding:"8px 10px"}}>{pct(r.nextYes,r.taiou)}%</td>
                   <td style={{padding:"8px 10px"}}>{r.taiou-r.nextYes}</td>
@@ -18246,7 +18251,7 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
                   <td style={{padding:"8px 10px"}}>{pct(r.jifeeContinueCount,r.taiou)}%</td>
                 </tr>
                 {isOpen&&(
-                <tr><td colSpan={17} style={{padding:"6px 10px 12px 28px",background:"#f8fafc"}}>
+                <tr><td colSpan={showSales?19:17} style={{padding:"6px 10px 12px 28px",background:"#f8fafc"}}>
                   <div style={{fontSize:12,fontWeight:800,color:"#1e3a5f",margin:"4px 0 6px"}}>{r.staff.name}の内訳（{r.list.length}名）</div>
                   <table style={{borderCollapse:"collapse",fontSize:12,background:"white",border:"1px solid #e2e8f0",borderRadius:8}}>
                     <thead><tr style={{background:"#f1f5f9"}}>{["来院日","患者様","メニュー","会計","次回予約","自費","成約（その日に購入）"].map(h=><th key={h} style={{padding:"6px 10px",textAlign:"left",fontWeight:800,color:"#64748b",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
@@ -18266,6 +18271,8 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
               <tr style={{background:"#f0fdf4",borderTop:"2px solid #86efac"}}>
                 <td style={{padding:"10px",fontWeight:800,color:"#065f46"}}>合計</td>
                 <td style={{padding:"10px",fontWeight:800}}>{total.taiou||0}</td>
+                {showSales&&<td style={{padding:"10px",fontWeight:800,whiteSpace:"nowrap",color:"#047857"}}>{yen(total.sales)}</td>}
+                {showSales&&<td style={{padding:"10px",fontWeight:800,whiteSpace:"nowrap"}}>{total.taiou?yen(total.sales/total.taiou):"—"}</td>}
                 <td style={{padding:"10px",fontWeight:800}}>{total.nextYes||0}</td>
                 <td style={{padding:"10px",fontWeight:800}}>{pct(total.nextYes,total.taiou)}%</td>
                 <td style={{padding:"10px",fontWeight:800}}>{(total.taiou||0)-(total.nextYes||0)}</td>
@@ -18428,7 +18435,7 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
         <div style={{textAlign:"center",padding:40,color:"#94a3b8"}}>読み込み中...</div>
       ):(
         <>
-          {renderTable("新患（"+selMonth+"）",newRows)}
+          {renderTable("新患（"+selMonth+"）",newRows,{sales:true})}
           {renderNewFollow()}
           {renderTable("再診＝前回から1ヶ月以上空いた方（"+selMonth+"）",repeatRows)}
           {renderTable("継続＝通院中の方（"+selMonth+"）",keepRows)}
@@ -18455,6 +18462,7 @@ function StaffKPIPanel({bookings,payments,storeStaff,selStoreId,todayStr,trainin
           </div>
           <div style={{fontSize:11,color:"#94a3b8",marginTop:12,lineHeight:1.9}}>
             ・対応数＝その月に来院した新患／再診の人数（新患＝患者の初回来院と一致する予約）<br/>
+            ・初診売上（新患の表）＝新患の初めての来院の会計（窓口）の合計。回数券などをその日に買った分も入ります。保険請求分は入りません／初診単価＝初診売上÷対応数<br/>
             ・次回あり数＝その来院時点で、以降の日付の予約が存在する人数<br/>
             ・自費実施数＝その来院の会計で自費金額が発生した人数<br/>
             ・自費成約数＝その来院の日に回数券・フリーパスを購入した人数（施術記録で「成約」と記録した人も含む）<br/>
