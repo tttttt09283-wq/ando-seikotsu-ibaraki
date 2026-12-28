@@ -100,8 +100,10 @@ test("集計：記録が無くても壊れない", () => {
 
 test("お正月の運だめし：特典6種、LINEの文章に企画名が入る", () => {
   const N = L.CAMPAIGNS.newyear2027;
-  assert.equal(N.gifts.length, 6);
-  assert.equal(new Set(N.gifts.map((g) => g.key)).size, 6);
+  assert.equal(N.gifts.length, 9);
+  assert.equal(new Set(N.gifts.map((g) => g.key)).size, 9);
+  // 超大吉の特典（ストレッチ無料・鍼治療無料・美容鍼半額）
+  assert.deepEqual(N.gifts.filter((g) => g.super).map((g) => g.name).join("/"), "ストレッチ 無料/鍼治療 無料/美容鍼 半額");
   const msg = L.lineMessage(L.clinicByCode("katano"), L.giftOf("newyear2027", "ems"), "KTAB-CDEF", N.label);
   assert.doesNotMatch(msg, /交野院さん/); assert.match(msg, /お正月の運だめしで「EMS 無料」/);
   // 企画名を渡さないときはクリスマス（既存の呼び方）
