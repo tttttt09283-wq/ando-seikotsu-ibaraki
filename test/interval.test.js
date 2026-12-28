@@ -40,3 +40,15 @@ test("対象者：目安の日数以上・上限以下・次の予約なし。�
   assert.equal(t[0].ownRatio, 8);
   assert.equal(t[0].churned, true);
 });
+
+test("患者様ごと・月ごとの来院回数と、月ごとの回数の分布", () => {
+  const byKey = { A: P("A", "2026-11-01", "2026-11-05", "2026-11-09", "2026-12-01"), B: P("B", "2026-12-02", "2026-12-03"), C: P("C", "2026-09-01") };
+  const { rows, dist } = IL.monthlyCounts(byKey, ["2026-11", "2026-12"]);
+  const a = rows.find((r) => r.key === "A");
+  assert.deepEqual(plain(a.counts), { "2026-11": 3, "2026-12": 1 });
+  assert.equal(a.total, 4); assert.equal(a.avg, 2); assert.equal(a.activeMonths, 2);
+  assert.equal(rows.some((r) => r.key === "C"), false); // 期間に来院なし
+  assert.deepEqual(plain([dist["2026-12"].people, dist["2026-12"].visits, dist["2026-12"].b1, dist["2026-12"].b2]), [2, 3, 1, 1]);
+  assert.equal(dist["2026-11"].b3, 1);
+  assert.equal(dist["2026-12"].avg, 1.5);
+});
