@@ -78,8 +78,9 @@
 
   // 患者様ごと・月ごとの来院回数（来院＝会計のある日。同じ日は1回）。months は "YYYY-MM" の配列
   // 返す行：{key,name,phone,counts:{月:回数},total,activeMonths,avg（来た月だけの平均）,first,last,staffId}
-  // dist：月ごとの「1回の人・2回・3回・4回・5回以上」の人数
-  function monthlyCounts(byKey,months){
+  // dist：月ごとの「1回の人・2回…・TOP回以上」の人数（b1〜bTOP。TOP は opt.top、既定 8）
+  function monthlyCounts(byKey,months,opt){
+    const top=(opt&&opt.top)||8;
     const set=new Set(months||[]);
     const rows=[];
     Object.values(byKey||{}).forEach(e=>{
@@ -91,8 +92,9 @@
         first:e.visits[0].date,last:e.visits[e.visits.length-1].date,staffId:lastV.staffId,store:lastV.store});
     });
     const dist={};
-    (months||[]).forEach(m=>{ const d=dist[m]={people:0,visits:0,b1:0,b2:0,b3:0,b4:0,b5:0};
-      rows.forEach(r=>{ const c=r.counts[m]||0; if(!c) return; d.people++; d.visits+=c; d["b"+Math.min(5,c)]++; });
+    (months||[]).forEach(m=>{ const d=dist[m]={people:0,visits:0,top};
+      for(let i=1;i<=top;i++) d["b"+i]=0;
+      rows.forEach(r=>{ const c=r.counts[m]||0; if(!c) return; d.people++; d.visits+=c; d["b"+Math.min(top,c)]++; });
       d.avg=d.people?d.visits/d.people:null; });
     return {rows,dist};
   }
