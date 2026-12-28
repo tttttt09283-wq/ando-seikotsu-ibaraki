@@ -59,3 +59,19 @@ test("月の回数の分布は 1〜8回、8回以上はまとめる", () => {
   const d = IL.monthlyCounts(byKey, ["2026-12"]).dist["2026-12"];
   assert.deepEqual(plain([d.b7, d.b8, d.b5, d.top]), [1, 2, 0, 8]);
 });
+
+test("予約なしリスト：来院があって次の予約が無い方、最後の来院からの日数で分ける", () => {
+  const byKey = { A: P("A", "2026-12-01", "2026-12-20"), B: P("B", "2026-12-27"), C: P("C", "2026-06-01"), D: P("D", "2026-12-10") };
+  const bookings = [{ patient_name: "A", date: "2026-12-20", time: "10:00", menu: "手技療法", phone: "0901" }, { patient_name: "B", date: "2026-12-27", menu: "美容鍼" }];
+  const rows = IL.noBookingList(byKey, { today: "2026-12-28", next: { D: "2027-01-05" }, bookings });
+  assert.deepEqual(plain(rows.map((r) => [r.key, r.days, r.band, r.visits])), [["B", 1, "d0", 1], ["A", 8, "d8", 2], ["C", 210, "d181", 1]]);
+  assert.equal(rows[1].menu, "手技療法");
+  assert.equal(rows[1].phone, "0901");
+});
+
+test("予約なしリスト：今日の予約でまだお会計前の方は出さない。今日来て次の予約が無い方は出す", () => {
+  const byKey = { E: P("E", "2026-12-01"), F: P("F", "2026-12-01", "2026-12-28") };
+  const bookings = [{ patient_name: "E", date: "2026-12-28" }, { patient_name: "F", date: "2026-12-28" }];
+  const rows = IL.noBookingList(byKey, { today: "2026-12-28", next: {}, bookings });
+  assert.deepEqual(plain(rows.map((r) => [r.key, r.days])), [["F", 0]]);
+});
