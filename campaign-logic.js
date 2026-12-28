@@ -55,9 +55,7 @@
         {key:"ems",     name:"EMS 無料",          desc:"電気の刺激で、筋肉をしっかり動かします。",     icon:"ems", extra:20},
         {key:"stretch", name:"セルフケア指導",    desc:"ご自宅でできるストレッチをお伝えします。",    icon:"stretch"},
         // 超大吉（1%・院ごとに1人だけ）にだけ出る特典。super:true
-        {key:"stretchfree",  name:"ストレッチ 無料", desc:"全身をしっかりほぐすストレッチを1回無料で受けられます。", icon:"stretch", extra:10, super:true},
-        {key:"hari",         name:"鍼治療 無料",     desc:"鍼治療を1回無料で受けられます。",                         icon:"needle",  extra:30, super:true},
-        {key:"biyoshinhalf", name:"美容鍼 半額",     desc:"お顔の美容鍼を1回半額で受けられます。",                   icon:"beauty",  extra:30, super:true},
+        {key:"freepass3", name:"フリーパス 3ヶ月無料", desc:"3ヶ月のあいだ、施術を無料で受けられるフリーパスです。", icon:"pass", super:true},
       ],
     },
   };
