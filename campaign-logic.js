@@ -184,6 +184,15 @@
 
   // 受付：redeem_campaign_code の答えを、出す文とボタンにする（特典が2つあるときは特典ごとに使用済みにできる）
   //   actions: [{label, which:"main"|"bonus", undo}]
+  // 患者様の画面：campaign_code_status の答えから、どの特典を使ったか（日付は日本時間の「12月28日」）
+  function usedOf(r){
+    if(!r||r.ok!==true) return null;
+    const jst=t=>{ const ms=Date.parse(t||""); if(!isFinite(ms)) return null; const d=new Date(ms+9*3600e3); return `${d.getUTCMonth()+1}月${d.getUTCDate()}日`; };
+    const main=r.redeemed_at?jst(r.redeemed_at)||"":null;
+    const bonus=r.bonus&&r.bonus_redeemed_at?jst(r.bonus_redeemed_at)||"":null;
+    const all=main!==null&&(!r.bonus||bonus!==null);
+    return {main,bonus,hasBonus:!!r.bonus,any:main!==null||bonus!==null,all};
+  }
   function redeemView(r,fmtDate){
     fmtDate=fmtDate||(s=>String(s||"").slice(0,10));
     if(!r) return {ok:false,text:"記録できませんでした",actions:[]};
@@ -275,6 +284,6 @@
     return /^[a-z0-9_-]{1,20}$/.test(v)?v:null;
   }
 
-  const api={CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,giftExtra,bookingLink,bookingRefOf,extraFor,bookingNote,howKnowOf,bookedCodesOf,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
+  const api={usedOf,CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,giftExtra,bookingLink,bookingRefOf,extraFor,bookingNote,howKnowOf,bookedCodesOf,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);

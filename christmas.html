@@ -129,6 +129,13 @@
   .offers.bx .opt .ot b{font-size:15px}
   .offers.bx .decide{margin-top:10px;padding:12px}
   /* SNSでシェアして2つ目（香里園院） */
+  /* 来院で使ったあと：使用済みスタンプ（特典ごと） */
+  .stamp{position:absolute;right:10px;bottom:58px;transform:rotate(-10deg);border:4px solid var(--red);color:var(--red);border-radius:12px;padding:3px 12px;font-size:24px;font-weight:900;letter-spacing:.12em;line-height:1.1;text-align:center;background:rgba(255,255,255,.9);pointer-events:none;z-index:2}
+  .stamp small{display:block;font-size:11.5px;letter-spacing:0;font-weight:800}
+  .gift.cp.used-main .cp-main{opacity:.45}
+  .gift.cp.used-main h2{text-decoration:line-through}
+  .usedtag{display:inline-block;margin-left:6px;background:var(--red);color:#fff;border-radius:8px;padding:0 8px;font-size:12px;vertical-align:middle}
+  .gift .bonus.used{opacity:.6}
   .gift .bonus{margin-top:10px;background:#fff0f0;border:2px dashed var(--red);border-radius:12px;padding:8px 10px;font-weight:800;color:var(--red);font-size:15px}
   .gift .bonus small{display:block;font-weight:500;color:var(--sub);font-size:12.5px}
   .btn.threads{background:#101010;box-shadow:0 4px 0 #000;margin-top:12px}
@@ -224,11 +231,12 @@
       <div class="bonus hidden" id="gBonus"></div>
       <div class="code" id="gCode"></div>
       <p class="cp-meta">期限 <b id="gExpire"></b>／<span id="gUse">次回のご来院時に1回かぎり</span>／<span id="gDate"></span>に引きました</p>
-      <div class="show">受付でこの画面をお見せください</div>
+      <div class="show" id="gShow">受付でこの画面をお見せください</div>
+      <div class="stamp hidden" id="gStamp"></div>
     </div>
 
     <!-- 予約 -->
-    <div class="cta tight">
+    <div class="cta tight" id="bookCta">
       <a class="btn book hidden" id="bookBtn" href="#">🎁 この特典で予約する</a>
       <p class="book-note hidden" id="bookNote"></p>
       <a class="btn line" id="lineBtn" href="#" target="_blank" rel="noopener">LINEで予約する</a>
@@ -374,10 +382,19 @@ function showResult(st){
   $('gName').textContent = g.name;
   $('gDesc').textContent = g.desc;
   const bg = st.bonus ? L.giftOf(CAMPAIGN.id, st.bonus) : null;
-  if (bg){ $('gBonus').innerHTML = `＋ 2つ目の特典：${bg.name}<small>${bg.desc}</small>`; $('gBonus').classList.remove('hidden'); }
+  const used = st.used || {}; // 受付で使用済みにした特典（main＝1つ目、bonus＝2つ目）と日付
+  const usedMain = used.main != null, usedBonus = !!bg && used.bonus != null;
+  if (bg){ $('gBonus').innerHTML = `＋ 2つ目の特典：${bg.name}${usedBonus ? `<span class="usedtag">使用済み${used.bonus ? '・' + used.bonus : ''}</span>` : ''}<small>${bg.desc}</small>`; $('gBonus').classList.remove('hidden'); }
   else $('gBonus').classList.add('hidden');
+  $('gBonus').classList.toggle('used', usedBonus);
+  document.querySelector('.gift.cp').classList.toggle('used-main', usedMain);
+  $('gStamp').classList.toggle('hidden', !usedMain);
+  if (usedMain) $('gStamp').innerHTML = `使用済み${used.main ? `<small>${used.main} ご来院</small>` : ''}`;
+  const allUsed = usedMain && (!bg || usedBonus);
+  $('gShow').textContent = allUsed ? 'ご利用ありがとうございました！' : (usedMain || usedBonus) ? 'もう1つの特典は、受付でこの画面をお見せください' : '受付でこの画面をお見せください';
+  $('bookCta').classList.toggle('hidden', allUsed); // 使い切ったら特典つきの予約ボタンは出さない
   $('gCode').textContent = st.code;
-  $('gUse').textContent = bg ? '2つとも次回以降のご来院で使えます（別々の日でもOK）' : '次回のご来院時に1回かぎり';
+  $('gUse').textContent = allUsed ? 'ご来院で使いました' : bg ? (usedMain || usedBonus ? 'のこりの1つは次回以降のご来院で使えます' : '2つとも次回以降のご来院で使えます（別々の日でもOK）') : '次回のご来院時に1回かぎり';
   $('gDate').textContent = st.date;
   $('gClinic').textContent = 'あんど整骨院 ' + CL.name;
   $('gExpire').textContent = CAMPAIGN.expire;
@@ -403,7 +420,7 @@ function showResult(st){
     CampaignGuide.copyText(msg).then(copied => CampaignGuide.lineGuide({ msg, lineUrl: CL.lineUrl, copied }));
   };
   // 予約ページがある院：特典を渡して予約ページへ（特典のぶん施術時間を長く取った空き枠が出る）
-  const keys = [st.chosen, st.bonus].filter(Boolean);
+  const keys = [usedMain ? null : st.chosen, usedBonus ? null : st.bonus].filter(Boolean); // 使った特典は予約に渡さない
   const bookHref = L.bookingLink(CL, CAMPAIGN.id, st.code, keys, st.via);
   const extra = keys.reduce((n, k) => n + L.giftExtra(CAMPAIGN.id, k), 0);
   if (bookHref){
@@ -419,6 +436,7 @@ function showResult(st){
   // 香里園院（SNSで2つ目）はシェアの枠にお友達への送信もまとめる
   $('shareBox').classList.toggle('hidden', L.bonusEligible(CAMPAIGN.id, CL.code) && !st.bonus);
   startBonus(st);
+  watchUsed(st);
   $('lead').textContent = 'サンタさんからプレゼントが届きました！';
   $('stage').classList.add('sack-open', 'hidden'); // 決めたあとはサンタさんの舞台をしまって、クーポンを上に出す
   $('result').classList.remove('hidden');
@@ -441,6 +459,21 @@ function share(st){
 let bonusTimer = null, bonusShown = null;
 function linkFor(st, via){ return location.origin + '/christmas/' + CL.code + '?via=' + via + '&ref=' + encodeURIComponent(st.code); }
 function openLink(href){ const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
+/* ---- 来院で使ったか（受付で「使用済み」にしたら、この画面にもスタンプが出る） ---- */
+function checkUsed(st){
+  if (!st.code || !st.visitor) return;
+  return rpc('campaign_code_status', { code: st.code, visitor_id: st.visitor }).then(r => {
+    const u = L.usedOf(r); if (!u) return; // 読めないときは今の表示のまま
+    const next = { main: u.main, bonus: u.bonus };
+    if (JSON.stringify(next) !== JSON.stringify(st.used || { main: null, bonus: null })){ st.used = next; save(st); showResult(st); }
+  });
+}
+function watchUsed(st){
+  if (window.__usedTimer) return;
+  checkUsed(st);
+  window.__usedTimer = setInterval(() => { if (document.visibilityState === 'visible') checkUsed(st); }, 20000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUsed(st); });
+}
 function startBonus(st){
   clearInterval(bonusTimer); bonusTimer = null; bonusShown = null;
   if (!L.bonusEligible(CAMPAIGN.id, CL.code) || st.bonus){ $('bonusBox').classList.add('hidden'); return; }

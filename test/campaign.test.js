@@ -290,3 +290,17 @@ test("SNSごとの予約：Instagram・Threads から来た人は予約にも経
   assert.equal(s.total.booked, 2);
   assert.equal(L.summarize(rows, "xmas2026", null).total.booked, null); // 予約を渡さないときは「—」
 });
+
+test("使用済み：患者様の画面に、来院で使った特典と日付（日本時間）を出す", () => {
+  assert.equal(L.usedOf(null), null);
+  assert.equal(L.usedOf({ ok: false }), null);
+  const none = L.usedOf({ ok: true, chosen: "ems", redeemed_at: null });
+  assert.equal(none.any, false); assert.equal(none.all, false); assert.equal(none.main, null);
+  const one = L.usedOf({ ok: true, chosen: "ems", redeemed_at: "2026-12-27T16:30:00Z" }); // 日本時間 12/28 1:30
+  assert.equal(one.main, "12月28日"); assert.equal(one.all, true);
+  const half = L.usedOf({ ok: true, chosen: "ems1", bonus: "skeletal", redeemed_at: "2026-12-28T03:00:00Z", bonus_redeemed_at: null });
+  assert.equal(half.main, "12月28日"); assert.equal(half.bonus, null); assert.equal(half.any, true); assert.equal(half.all, false);
+  const bonusOnly = L.usedOf({ ok: true, chosen: "ems1", bonus: "skeletal", redeemed_at: null, bonus_redeemed_at: "2027-01-05T03:00:00Z" });
+  assert.equal(bonusOnly.bonus, "1月5日"); assert.equal(bonusOnly.all, false);
+  assert.equal(L.usedOf({ ok: true, chosen: "ems1", bonus: "skeletal", redeemed_at: "2026-12-28T03:00:00Z", bonus_redeemed_at: "2027-01-05T03:00:00Z" }).all, true);
+});
