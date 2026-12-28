@@ -610,7 +610,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse","sixpad_pitch","milestone_rules","milestone_gifts"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse","sixpad_pitch","milestone_rules","milestone_gifts","day_todos"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -14889,6 +14889,67 @@ function SixpadPitchPanel({payments,bookings,stores,todayStr,onOpenPatient}){
 // お渡しの記録は共有設定 milestone_gifts：{"患者キー|節目ID":{date, by, gift, name, skipped}}
 const MILESTONE_RULES_KEY="milestone_rules", MILESTONE_GIFTS_KEY="milestone_gifts";
 const readJsonSetting=k=>{ try{ const v=JSON.parse(localStorage.getItem(k)||"null"); return v&&typeof v==="object"&&!Array.isArray(v)?v:{}; }catch(e){ return {}; } };
+// ===== カレンダー：日ごとの「やること」（スタッフの行の上） =====
+// 共有設定 day_todos：{"YYYY-MM-DD|院ID":[{id,text,done,by,at,doneBy}]}。全端末で同じ。90日より前の日は保存のときに消す
+const DAY_TODO_KEY="day_todos";
+function DayTodoRow({date,storeId,isToday,headerW,userName}){
+  useSharedSettingsVersion();
+  const key=`${date}|${storeId==null?"all":storeId}`;
+  const saved=readJsonSetting(DAY_TODO_KEY)[key];
+  const [local,setLocal]=React.useState(null); // 保存中は画面の値を先に見せる
+  const items=Array.isArray(local)?local:(Array.isArray(saved)?saved:[]);
+  const [adding,setAdding]=React.useState(false);
+  const [text,setText]=React.useState("");
+  const [busy,setBusy]=React.useState(false);
+  async function change(fn){
+    const next=fn(items.map(x=>({...x})));
+    setLocal(next); setBusy(true);
+    const cut=fmtDate(new Date(Date.now()-90*86400000));
+    const res=await sharedSettings.updateJson(DAY_TODO_KEY,o=>{
+      const cur=Array.isArray(o[key])?o[key]:[];
+      const r=fn(cur.map(x=>({...x})));
+      if(r.length) o[key]=r; else delete o[key];
+      Object.keys(o).forEach(k=>{ if(k.slice(0,10)<cut) delete o[k]; });
+    });
+    setBusy(false); setLocal(null);
+    if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）");
+  }
+  function add(){
+    const t=text.trim(); if(!t){ setAdding(false); return; }
+    const item={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),text:t,done:false,by:userName||"",at:new Date().toISOString()};
+    setText(""); setAdding(false);
+    change(list=>[...list,item]);
+  }
+  const toggle=id=>change(list=>list.map(x=>x.id===id?{...x,done:!x.done,doneBy:!x.done?(userName||""):""}:x));
+  const remove=it=>{ if(window.confirm(`「${it.text}」を消しますか？`)) change(list=>list.filter(x=>x.id!==it.id)); };
+  const left=items.filter(x=>!x.done).length;
+  return(
+    <div style={{display:"flex",borderBottom:"1px solid #fde68a",background:"#fffbeb",minHeight:30}}>
+      <div style={{width:headerW,flexShrink:0,padding:"4px 8px",borderRight:"1px solid #fde68a",display:"flex",alignItems:"center",gap:4}}>
+        <span style={{fontWeight:800,fontSize:10.5,color:"#92400e",lineHeight:1.2}}>📝 {isToday?"今日":"この日"}やること</span>
+        {items.length>0&&<span style={{fontSize:9,fontWeight:800,color:left?"#b45309":"#059669"}}>{left?`残り${left}`:"完了"}</span>}
+      </div>
+      <div style={{flex:1,display:"flex",flexWrap:"wrap",alignItems:"center",gap:6,padding:"3px 8px",position:"sticky",left:0}}>
+        {items.map(it=>(
+          <span key={it.id} title={`${it.by?`書いた人：${it.by}`:""}${it.done&&it.doneBy?`／済：${it.doneBy}`:""}`} style={{display:"inline-flex",alignItems:"center",gap:4,background:it.done?"#f1f5f9":"white",border:"1px solid "+(it.done?"#e2e8f0":"#fcd34d"),borderRadius:8,padding:"2px 6px",fontSize:12,fontWeight:700,color:it.done?"#94a3b8":"#1e293b"}}>
+            <input type="checkbox" checked={!!it.done} onChange={()=>toggle(it.id)} aria-label={`${it.text}を済みにする`} style={{width:14,height:14,margin:0,accentColor:"#059669",cursor:"pointer"}}/>
+            <span style={{textDecoration:it.done?"line-through":"none"}}>{it.text}</span>
+            <button type="button" onClick={()=>remove(it)} aria-label={`${it.text}を消す`} style={{border:"none",background:"none",color:"#cbd5e1",cursor:"pointer",padding:0,fontSize:12,lineHeight:1}}>×</button>
+          </span>))}
+        {adding?(
+          <span style={{display:"inline-flex",gap:4}}>
+            <input autoFocus value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter"&&!e.nativeEvent.isComposing) add(); if(e.key==="Escape"){ setAdding(false); setText(""); } }}
+              placeholder="やることを入力して Enter" aria-label="やること" maxLength={80} style={{padding:"3px 8px",border:"1.5px solid #f59e0b",borderRadius:6,fontSize:12,width:240,fontFamily:"inherit"}}/>
+            <button type="button" onClick={add} style={{padding:"3px 10px",borderRadius:6,border:"none",background:"#f59e0b",color:"white",fontWeight:800,fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>追加</button>
+            <button type="button" onClick={()=>{ setAdding(false); setText(""); }} style={{padding:"3px 8px",borderRadius:6,border:"1px solid #e2e8f0",background:"white",color:"#64748b",fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>やめる</button>
+          </span>
+        ):(
+          <button type="button" onClick={()=>setAdding(true)} disabled={busy} style={{padding:"2px 10px",borderRadius:6,border:"1.5px dashed #f59e0b",background:"transparent",color:"#b45309",fontWeight:800,fontSize:11.5,cursor:"pointer",fontFamily:"inherit"}}>＋ やることを追加</button>
+        )}
+      </div>
+    </div>
+  );
+}
 function readMilestoneRules(){ return window.MilestoneLogic?window.MilestoneLogic.normRules(readJsonSetting(MILESTONE_RULES_KEY)):null; }
 // お渡しした・渡さない を記録する（どちらも一覧の「まだ」から外れる）。cancel で取り消し
 async function recordMilestoneGift(row,m,todayStr,mode){
@@ -21996,6 +22057,8 @@ function Dashboard({user,onLogout}){
                             </div>
                           </div>
 
+                          {/* その日のやること（スタッフの行の上） */}
+                          <DayTodoRow date={wdStr} storeId={selStoreId} isToday={isToday} headerW={HEADER_W} userName={(user&&user.name)||""}/>
                           {/* スタッフ行（出勤しているスタッフのみ） */}
                           {dayStaffList.length===0&&(
                             <div style={{padding:"10px 8px",textAlign:"center",color:"#94a3b8",fontSize:12,borderBottom:"1px solid #f1f5f9"}}>この日は出勤スタッフがいません</div>
