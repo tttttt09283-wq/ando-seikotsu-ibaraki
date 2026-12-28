@@ -16,6 +16,7 @@
 <script src="/inventory-logic.js"></script>
 <script src="/churn-logic.js"></script>
 <script src="/interval-logic.js"></script>
+<script src="/patient-stats-logic.js"></script>
 <script src="/rese-logic.js"></script>
 <script src="/milestone-logic.js"></script>
 <script src="/stats-kpi-logic.js"></script>
@@ -610,7 +611,7 @@ const sb = {
 // ===== 全端末で共有する設定（月次シフト・休暇残・売上目標） =====
 // 以前はブラウザ（localStorage）にだけ保存していたため、端末ごとに設定し直す必要があった。
 // サーバー（app_settings）を正として、localStorage はその写し（すぐ読めるようにするための控え）として使う。
-const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse","sixpad_pitch","milestone_rules","milestone_gifts","day_todos"];
+const SHARED_SETTING_PREFIXES=["shifts_","shifthalf_","shiftstore_","shift_required","holiday_balance","ando_sales_target_","attendance_rules","sales_simulator_","away_custom_reasons","month_goal_","menu_order","online_booking_rules","line_followup","churn_contact","follow_rules","acu_reimburse","sixpad_pitch","milestone_rules","milestone_gifts","day_todos","patient_family"];
 // ===== 半日出勤（シフト表の「午前出勤」＝午後休み／「午後出勤」＝午前休み） =====
 // 午前・午後の時間帯は、設定「shift_half_times」（平日／土日・祝それぞれ）。未設定なら HALF_SHIFT_DEFAULT_TIMES
 const HALF_SHIFT={"午前出勤":"am","午後出勤":"pm"};
@@ -9873,7 +9874,7 @@ function ReceiptFrequencyEditor({name,phone}){
     </div>
   );
 }
-function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,selStoreId,setAllBookings,allPayments,setAllPayments,initialPatient,onConsumeInitialPatient,onOpenPos,onOpenRefund}){
+function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,selStoreId,setAllBookings,allPayments,setAllPayments,initialPatient,onConsumeInitialPatient,onOpenPos,onOpenRefund,patientMarks,onMarkSaved,staffId}){
   const [patientQ,setPatientQ]=React.useState("");
   const [selPatient,setSelPatient]=React.useState(null);
   const [activeTab,setActiveTab]=React.useState("intake");
@@ -10144,6 +10145,7 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
     {id:"intake",label:"問診票"},
     {id:"treatments",label:`施術録（${treatments.length}件）`},
     {id:"history",label:`来院履歴（${selBks.length}回）`},
+    {id:"stats",label:"📊 数値分析"},
   ];
 
   return(
@@ -10368,7 +10370,10 @@ function PatientsPanel({bookings,setView,setForm,setEditId,setConflict,todayStr,
             <div style={{flex:1,overflowY:"auto",padding:"14px 18px"}}>
               {loadingDetail?<div style={{textAlign:"center",padding:30,color:"#9ca3af"}}>読み込み中...</div>:(
 
-                activeTab==="intake"?(
+                activeTab==="stats"?(
+                  <PatientStatsTab name={selPatient} phone={patientInfo&&patientInfo.phone} bookings={bookings} selBks={selBks} allPayments={allPayments} todayStr={todayStr}
+                    mark={(patientMarks||{})[patientMarkKey(selPatient)]} onMarkSaved={onMarkSaved} staffId={staffId} onOpenPatient={n=>selectPatient(n,"stats")}/>
+                ):activeTab==="intake"?(
                   firstBk?(
                     <div>
                       <div style={{fontSize:12,color:"#64748b",marginBottom:12,padding:"6px 10px",background:"#f8fafc",borderRadius:8}}>初回来院日：{firstBk.date}（{firstBk.menu}）</div>
@@ -16009,6 +16014,131 @@ function PatientMarkChips({mark,month,need,noRese}){
   return <>{items.map(m=><span key={m.chip} title={m.label} style={{display:"inline-block",background:m.bg,color:m.color,borderRadius:4,padding:"0 3px",marginRight:2,fontSize:9,fontWeight:900,textShadow:"none",textDecoration:"none",verticalAlign:"1px",lineHeight:1.4}}>{m.chip}</span>)}</>;
 }
 // 口コミ・鍼灸保険の印をタップで切り替えるボタン（予約の詳細・患者様の画面などで使う）
+// ===== 患者管理：1人の数値分析（計算は patient-stats-logic.js） =====
+// 家族の手での登録は共有設定 patient_family（{患者キー:[名前...]}、両方向）
+const PATIENT_FAMILY_KEY="patient_family";
+function PatientStatsTab({name,phone,bookings,selBks,allPayments,todayStr,mark,onMarkSaved,staffId,onOpenPatient}){
+  useSharedSettingsVersion();
+  const PS=window.PatientStats, SR=window.SalesReport;
+  const key=String(name||"").replace(/[\s　]/g,"");
+  const pays=React.useMemo(()=>{
+    const ids=new Set(selBks.map(b=>b.id));
+    return (allPayments||[]).filter(p=>ids.has(p.booking_id)||String(p.patient_name||"").replace(/[\s　]/g,"")===key);
+  },[allPayments,selBks,key]);
+  const s=React.useMemo(()=>PS?PS.stats(pays,{today:todayStr,SalesReport:SR,bookings:selBks}):null,[pays,todayStr,selBks]);
+  const people=React.useMemo(()=>{ const m={}; (bookings||[]).forEach(b=>{ const k=String(b.patient_name||"").replace(/[\s　]/g,""); if(!k) return; if(!m[k]||(!m[k].phone&&b.phone)) m[k]={name:b.patient_name,phone:b.phone||""}; }); return Object.values(m); },[bookings]);
+  const manual=readJsonSetting(PATIENT_FAMILY_KEY);
+  const fam=PS?PS.family(name,phone,people,manual):[];
+  const [famQ,setFamQ]=React.useState("");
+  const [busy,setBusy]=React.useState(false);
+  if(!PS||!s) return <div style={{padding:20,color:"#94a3b8"}}>読み込み中…</div>;
+  async function link(other,on){
+    if(!on&&!window.confirm(`「${other}」さんを家族から外しますか？`)) return;
+    setBusy(true);
+    const res=await sharedSettings.updateJson(PATIENT_FAMILY_KEY,o=>{ const m=PS.linkFamily(o,name,other,on); Object.keys(o).forEach(k=>delete o[k]); Object.assign(o,m); });
+    setBusy(false); if(!res.ok) window.alert("保存できませんでした（ログインし直して、もう一度お試しください）"); else setFamQ("");
+  }
+  const yen=n=>n==null?"—":(n<0?"-":"")+"¥"+Math.abs(Math.round(n)).toLocaleString();
+  const md=d=>d?`${d.slice(0,4)}/${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"—";
+  const sec={fontSize:13,fontWeight:800,color:"#1e3a5f",margin:"16px 0 8px"};
+  const tile=(label,value,sub,color)=>(
+    <div style={{background:"white",border:"1px solid #e2e8f0",borderRadius:10,padding:"10px 12px"}}>
+      <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>{label}</div>
+      <div style={{fontSize:19,fontWeight:800,color:color||"#1e293b",marginTop:2}}>{value}</div>
+      {sub&&<div style={{fontSize:10.5,color:"#94a3b8",marginTop:2,lineHeight:1.4}}>{sub}</div>}
+    </div>);
+  const rv=mark&&mark.review?MARK_REVIEW[mark.review]:null;
+  const ac=mark&&mark.acu?MARK_ACU[mark.acu]:null;
+  const badge=(m,none)=>m?<span style={{background:m.bg,color:m.color,fontWeight:800,borderRadius:8,padding:"3px 10px",fontSize:12.5}}>{m.label}</span>:<span style={{color:"#94a3b8",fontWeight:700,fontSize:12.5}}>{none}</span>;
+  const maxPay=Math.max(1,...s.monthly.map(m=>Math.abs(m.paid)));
+  const jTotal=s.jifeeBreakdown.reduce((a,k)=>a+k.amount,0);
+  const famNames=new Set(fam.map(f=>String(f.name).replace(/[\s　]/g,"")));
+  const cand=famQ.trim()?people.filter(p=>{ const k=String(p.name).replace(/[\s　]/g,""); return k!==key&&!famNames.has(k)&&k.includes(famQ.replace(/[\s　]/g,"")); }).slice(0,8):[];
+  return(
+    <div>
+      {s.visits===0&&<div style={{fontSize:12.5,color:"#92400e",background:"#fef3c7",borderRadius:8,padding:"8px 12px",marginBottom:8}}>まだお会計のある来院がありません。</div>}
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:8}}>
+        {tile("来院回数",`${s.visits}回`,s.months?`月平均 ${s.visitsPerMonth.toFixed(1)}回（${s.months}か月）`:null,"#1e3a5f")}
+        {tile("合計支払金額",yen(s.paid),s.refundTotal?`返金 ${yen(-s.refundTotal)} を引いた額`:"窓口でいただいた金額","#047857")}
+        {tile("LTV（生涯の売上）",yen(s.ltv),`支払 ${yen(s.paid)}＋保険請求（見込み）${yen(s.claim)}`,"#7c3aed")}
+        {tile("1か月あたりのLTV",yen(s.ltvPerMonth),s.months?`${s.months}か月で割った額`:null)}
+        {tile("1回あたりの支払",yen(s.perVisit),"支払合計 ÷ 来院回数")}
+        {tile("最終来院日",md(s.last),s.daysSinceLast!=null?(s.daysSinceLast===0?"今日":`${s.daysSinceLast}日前`):null,s.daysSinceLast>30?"#dc2626":"#1e293b")}
+        {tile("初回来院日",md(s.first),s.spanDays?`通院 ${s.spanDays}日間`:null)}
+        {tile("次回の予約",s.nextBooking?md(s.nextBooking):"なし",s.avgGap!=null?`来院の間隔 平均${s.avgGap.toFixed(1)}日`:null,s.nextBooking?"#047857":"#dc2626")}
+      </div>
+
+      <div style={sec}>🏥 保険・口コミ</div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:8}}>
+        <div style={{background:"white",border:"1px solid #e2e8f0",borderRadius:10,padding:"10px 12px",lineHeight:1.9,fontSize:13}}>
+          <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>鍼灸保険</div>
+          <div><b style={{color:s.acuVisits?"#047857":"#64748b"}}>{s.acuVisits?`あり（${s.acuVisits}回来院）`:"なし（来院の記録なし）"}</b>{s.acuVisits>s.acuClaimVisits&&<span style={{fontSize:11,color:"#64748b"}}>　うち償還払い {s.acuVisits-s.acuClaimVisits}回</span>}</div>
+          <div>印：{badge(ac,"まだ印なし")}</div>
+          {mark&&mark.acu_consent_until&&<div style={{fontSize:12}}>同意書の期限：{md(mark.acu_consent_until)}</div>}
+          <div style={{fontSize:12,color:"#64748b"}}>柔整（保険）の来院：{s.juVisits}回</div>
+        </div>
+        <div style={{background:"white",border:"1px solid #e2e8f0",borderRadius:10,padding:"10px 12px",lineHeight:1.9,fontSize:13}}>
+          <div style={{fontSize:11,color:"#64748b",fontWeight:700}}>口コミ</div>
+          <div>{badge(rv,"なし（まだ印なし）")}</div>
+          {mark&&mark.review_at&&<div style={{fontSize:12,color:"#64748b"}}>記録日：{md(String(mark.review_at).slice(0,10))}</div>}
+        </div>
+      </div>
+      <div style={{marginTop:8,background:"#f8fafc",borderRadius:10,padding:"8px 10px"}}>
+        <div style={{fontSize:11,color:"#64748b",fontWeight:700,marginBottom:4}}>印を変える（カレンダーの予約の詳細と同じ印です）</div>
+        <PatientMarkEditor name={name} mark={mark} staffId={staffId} compact month={todayStr.slice(0,7)} onSaved={row=>onMarkSaved&&onMarkSaved(row)}/>
+      </div>
+
+      <div style={sec}>💴 自費の内訳（合計 {yen(jTotal)}・自費のあった来院 {s.jifeeVisits}回）</div>
+      {s.jifeeBreakdown.length===0?<div style={{fontSize:12.5,color:"#94a3b8"}}>自費のお会計はまだありません。</div>:(
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5,background:"white",border:"1px solid #e2e8f0",borderRadius:8}}>
+          <thead><tr style={{background:"#f1f5f9",color:"#475569"}}>{["種類","金額","割合","件数","おもな項目"].map(h=><th key={h} style={{padding:"6px 8px",textAlign:h==="種類"||h==="おもな項目"?"left":"right",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
+          <tbody>{s.jifeeBreakdown.map(k=>(
+            <tr key={k.id} style={{borderTop:"1px solid #f1f5f9"}}>
+              <td style={{padding:"6px 8px",fontWeight:800,whiteSpace:"nowrap"}}>{k.label}</td>
+              <td style={{padding:"6px 8px",textAlign:"right",fontWeight:800,whiteSpace:"nowrap"}}>{yen(k.amount)}</td>
+              <td style={{padding:"6px 8px",textAlign:"right",whiteSpace:"nowrap"}}>{jTotal?Math.round(k.amount/jTotal*100):0}%</td>
+              <td style={{padding:"6px 8px",textAlign:"right"}}>{k.count}</td>
+              <td style={{padding:"6px 8px",color:"#64748b"}}>{k.items.slice(0,3).map(i=>`${i.label} ${yen(i.amount)}`).join("・")}{k.items.length>3?" ほか":""}</td>
+            </tr>))}</tbody>
+        </table>)}
+      <div style={{fontSize:11,color:"#94a3b8",marginTop:4}}>保険の窓口負担：{yen(s.insurancePaid)}　保険請求（見込み）：柔整 {yen(s.claimJu)}・鍼灸 {yen(s.claimAcu)}</div>
+
+      <div style={sec}>👪 家族</div>
+      {fam.length===0?<div style={{fontSize:12.5,color:"#94a3b8"}}>登録されている家族はいません（同じ電話番号の方は自動で出ます）。</div>:(
+        <div style={{display:"flex",flexWrap:"wrap",gap:6}}>{fam.map(f=>(
+          <span key={f.name} style={{display:"inline-flex",alignItems:"center",gap:6,background:"white",border:"1px solid #e2e8f0",borderRadius:8,padding:"4px 8px",fontSize:13}}>
+            <button type="button" onClick={()=>onOpenPatient&&onOpenPatient(f.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:13}}>{f.name}</button>
+            <span style={{fontSize:10.5,color:"#64748b"}}>{f.auto?"同じ電話番号":""}{f.auto&&f.manual?"・":""}{f.manual?"登録":""}</span>
+            {f.manual&&<button type="button" disabled={busy} onClick={()=>link(f.name,false)} aria-label={`${f.name}を家族から外す`} style={{border:"none",background:"none",color:"#94a3b8",cursor:"pointer",padding:0}}>×</button>}
+          </span>))}</div>)}
+      <div style={{marginTop:6,display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+        <input value={famQ} onChange={e=>setFamQ(e.target.value)} placeholder="家族を追加：名前で探す" aria-label="家族を名前で探す" style={{padding:"5px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:12.5,fontFamily:"inherit",width:200}}/>
+        {cand.map(p=><button key={p.name} type="button" disabled={busy} onClick={()=>link(p.name,true)} style={{padding:"4px 10px",borderRadius:8,border:"1.5px solid #c7d2fe",background:"#eef2ff",color:"#3730a3",fontWeight:700,fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>＋ {p.name}</button>)}
+        {famQ.trim()&&cand.length===0&&<span style={{fontSize:12,color:"#94a3b8"}}>見つかりません</span>}
+      </div>
+
+      <div style={sec}>📅 月ごとの来院・支払</div>
+      {s.monthly.length===0?<div style={{fontSize:12.5,color:"#94a3b8"}}>まだありません。</div>:(
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5,background:"white",border:"1px solid #e2e8f0"}}>
+          <thead><tr style={{background:"#f1f5f9",color:"#475569"}}>{["月","来院","支払",""].map((h,i)=><th key={i} style={{padding:"6px 8px",textAlign:i===0?"left":"right",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
+          <tbody>{[...s.monthly].reverse().map(m=>(
+            <tr key={m.month} style={{borderTop:"1px solid #f1f5f9"}}>
+              <td style={{padding:"5px 8px",fontWeight:700,whiteSpace:"nowrap"}}>{m.month.slice(0,4)}年{Number(m.month.slice(5))}月</td>
+              <td style={{padding:"5px 8px",textAlign:"right"}}>{m.visits}回</td>
+              <td style={{padding:"5px 8px",textAlign:"right",fontWeight:700,whiteSpace:"nowrap"}}>{yen(m.paid)}</td>
+              <td style={{padding:"5px 8px",width:"40%"}}><div style={{height:8,borderRadius:4,background:"#10b981",width:`${Math.max(0,m.paid)/maxPay*100}%`}}/></td>
+            </tr>))}</tbody>
+        </table>)}
+      <div style={{fontSize:11,color:"#94a3b8",marginTop:10,lineHeight:1.7}}>
+        ・来院＝お会計のある日（同じ日は1回）。練習の会計は数えません。<br/>
+        ・合計支払金額＝窓口でいただいた金額の合計から返金を引いた額です。<br/>
+        ・LTV＝合計支払金額＋保険請求の見込み（柔整・鍼灸の来院1回につき{yen((SR&&SR.CLAIM_PER_VISIT||{ju:1000}).ju)}。鍼灸の償還払いは院から請求しないので入れません）。<br/>
+        ・家族＝同じ電話番号の方は自動で出ます。ほかの方は「家族を追加」で登録できます（相手の方にも出ます）。
+      </div>
+    </div>
+  );
+}
+
 function PatientMarkEditor({name,mark,onSaved,staffId,compact,month,need}){
   const [busy,setBusy]=React.useState(false);
   const [err,setErr]=React.useState("");
@@ -22377,7 +22507,7 @@ function Dashboard({user,onLogout}){
                          {view==="checkin"&&<CheckInPanel bookings={bookings} onOpenPatient={(patientName)=>{setView("patients");}} onCheckedIn={fetchAll} onGoToCalendar={()=>setView("calendar")} weeklyShifts={weeklyShifts} dateOverrides={dateOverrides} storeStaff={storeStaff} getLaneCount={getLaneCount}/>}
 
           {/* 患者管理 */}
-          {view==="patients"&&<PatientsPanel bookings={bookings} setView={setView} setForm={setForm} setEditId={setEditId} setConflict={setConflict} todayStr={todayStr} selStoreId={selStoreId} setAllBookings={setAllBookings} allPayments={allPayments} setAllPayments={setAllPayments} initialPatient={historyPatient} onConsumeInitialPatient={()=>setHistoryPatient(null)} onOpenRefund={openRefund} onOpenPos={(b,opt)=>setIframeModal({url:`pos.html?id=${b.id}${opt&&opt.fix?"&fix=1":""}${opt&&opt.pid?"&pid="+opt.pid:""}`,title:opt&&opt.fix?"会計の修正":"会計"})}/>}
+          {view==="patients"&&<PatientsPanel bookings={bookings} setView={setView} setForm={setForm} setEditId={setEditId} setConflict={setConflict} todayStr={todayStr} selStoreId={selStoreId} setAllBookings={setAllBookings} allPayments={allPayments} setAllPayments={setAllPayments} initialPatient={historyPatient} onConsumeInitialPatient={()=>setHistoryPatient(null)} patientMarks={patientMarks} onMarkSaved={row=>updatePatientMark(row)} staffId={user&&user.id} onOpenRefund={openRefund} onOpenPos={(b,opt)=>setIframeModal({url:`pos.html?id=${b.id}${opt&&opt.fix?"&fix=1":""}${opt&&opt.pid?"&pid="+opt.pid:""}`,title:opt&&opt.fix?"会計の修正":"会計"})}/>}
 
           {/* サマリー */}
           {view==="stats"&&<StatsPanel bookings={bookings} payments={paymentsNet} todayStr={todayStr} stores={stores} workMinutesOf={staffWorkMinutes}/>}
