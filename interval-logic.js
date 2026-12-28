@@ -76,7 +76,28 @@
     }).filter(Boolean).sort((a,b)=>a.days-b.days||a.name.localeCompare(b.name,"ja"));
   }
 
-  const api={BANDS,bandOf,daysBetween,daysInMonth,thresholdDays,ownGap,nextBookings,gapHistogram,targets};
+  // 患者様ごと・月ごとの来院回数（来院＝会計のある日。同じ日は1回）。months は "YYYY-MM" の配列
+  // 返す行：{key,name,phone,counts:{月:回数},total,activeMonths,avg（来た月だけの平均）,first,last,staffId}
+  // dist：月ごとの「1回の人・2回・3回・4回・5回以上」の人数
+  function monthlyCounts(byKey,months){
+    const set=new Set(months||[]);
+    const rows=[];
+    Object.values(byKey||{}).forEach(e=>{
+      const counts={}; let total=0, lastV=null;
+      e.visits.forEach(v=>{ const m=v.date.slice(0,7); if(!set.has(m)) return; counts[m]=(counts[m]||0)+1; total++; lastV=v; });
+      if(!total) return;
+      const active=Object.keys(counts).length;
+      rows.push({key:e.key,name:e.name,phone:e.phone||"",counts,total,activeMonths:active,avg:total/active,perMonth:total/(months.length||1),
+        first:e.visits[0].date,last:e.visits[e.visits.length-1].date,staffId:lastV.staffId,store:lastV.store});
+    });
+    const dist={};
+    (months||[]).forEach(m=>{ const d=dist[m]={people:0,visits:0,b1:0,b2:0,b3:0,b4:0,b5:0};
+      rows.forEach(r=>{ const c=r.counts[m]||0; if(!c) return; d.people++; d.visits+=c; d["b"+Math.min(5,c)]++; });
+      d.avg=d.people?d.visits/d.people:null; });
+    return {rows,dist};
+  }
+
+  const api={monthlyCounts,BANDS,bandOf,daysBetween,daysInMonth,thresholdDays,ownGap,nextBookings,gapHistogram,targets};
   if(typeof module!=="undefined"&&module.exports) module.exports=api;
   root.IntervalLogic=api;
 })(typeof window!=="undefined"?window:globalThis);
