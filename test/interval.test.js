@@ -52,3 +52,10 @@ test("患者様ごと・月ごとの来院回数と、月ごとの回数の分�
   assert.equal(dist["2026-11"].b3, 1);
   assert.equal(dist["2026-12"].avg, 1.5);
 });
+
+test("月の回数の分布は 1〜8回、8回以上はまとめる", () => {
+  const days = (n) => [...Array(n)].map((_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+  const byKey = { A: P("A", ...days(7)), B: P("B", ...days(8)), C: P("C", ...days(12)) };
+  const d = IL.monthlyCounts(byKey, ["2026-12"]).dist["2026-12"];
+  assert.deepEqual(plain([d.b7, d.b8, d.b5, d.top]), [1, 2, 0, 8]);
+});

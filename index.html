@@ -15172,17 +15172,19 @@ function PatientMonthlyVisitsPanel({payments,bookings,stores,todayStr,onOpenPati
   const [span,setSpan]=React.useState(6);
   const [q,setQ]=React.useState("");
   const [sortKey,setSortKey]=React.useState("last");
-  const [pick,setPick]=React.useState(null); // {month,b}：月と回数で絞る（b：1〜5、5は5回以上。0＝その月に来ていない）
+  const [pick,setPick]=React.useState(null); // {month,b}：月と回数で絞る（b：1〜8、8は8回以上）
+  const TOP=8;
+  const [graphKey,setGraphKey]=React.useState(null); // 大きいグラフを開いている患者様
   const addM=(ym,n)=>{ const [y,m]=ym.split("-").map(Number); return new Date(Date.UTC(y,m-1+n,1)).toISOString().slice(0,7); };
   const months=React.useMemo(()=>[...Array(span)].map((_,i)=>addM(endMonth,i-span+1)),[endMonth,span]);
   const byKey=React.useMemo(()=>CL?CL.visitsByPatient(payments,bookings,{storeId,firstStoreId}):{},[payments,bookings,storeId,firstStoreId]);
-  const data=React.useMemo(()=>IL&&IL.monthlyCounts?IL.monthlyCounts(byKey,months):{rows:[],dist:{}},[byKey,months]);
+  const data=React.useMemo(()=>IL&&IL.monthlyCounts?IL.monthlyCounts(byKey,months,{top:8}):{rows:[],dist:{}},[byKey,months]);
   if(!IL||!CL) return <div style={{padding:20}}>読み込み中…</div>;
   const nk=n=>String(n||"").replace(/[\s　]/g,"");
   const staffName=id=>((STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"—");
   const ml=m=>`${Number(m.slice(5))}月`;
   const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
-  const inPick=r=>{ if(!pick) return true; const c=r.counts[pick.month]||0; return pick.b===5?c>=5:c===pick.b; };
+  const inPick=r=>{ if(!pick) return true; const c=r.counts[pick.month]||0; return pick.b===TOP?c>=TOP:c===pick.b; };
   const sorters={last:(a,b)=>b.last.localeCompare(a.last),total:(a,b)=>b.total-a.total,avg:(a,b)=>b.avg-a.avg||b.total-a.total,
     cur:(a,b)=>(b.counts[endMonth]||0)-(a.counts[endMonth]||0)||b.total-a.total,name:(a,b)=>a.name.localeCompare(b.name,"ja")};
   const rows=data.rows.filter(r=>(!q.trim()||nk(r.name).includes(nk(q)))&&inPick(r)).sort(sorters[sortKey]);
@@ -15190,7 +15192,27 @@ function PatientMonthlyVisitsPanel({payments,bookings,stores,todayStr,onOpenPati
   const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
   const th={padding:"7px 8px",textAlign:"center",background:"#f1f5f9",color:"#475569",fontSize:12,whiteSpace:"nowrap",position:"sticky",top:0};
   const td={padding:"6px 8px",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap",textAlign:"center"};
-  const heat=c=>!c?{color:"#cbd5e1"}:{background:["","#ecfdf5","#bbf7d0","#86efac","#4ade80","#16a34a"][Math.min(5,c)],color:c>=5?"white":"#065f46",fontWeight:800};
+  const heat=c=>!c?{color:"#cbd5e1"}:{background:["","#ecfdf5","#d1fae5","#bbf7d0","#86efac","#4ade80","#22c55e","#16a34a","#15803d"][Math.min(TOP,c)],color:c>=5?"white":"#065f46",fontWeight:800};
+  // 折れ線グラフ（月ごとの来院回数）。small＝表の中の小さいグラフ
+  function LineChart({r,small}){
+    const W=small?120:Math.max(360,months.length*70), H=small?30:180, padL=small?3:30, padR=small?3:12, padT=small?4:14, padB=small?4:26;
+    const maxY=Math.max(small?1:4,...months.map(m=>r.counts[m]||0));
+    const x=i=>padL+(months.length<=1?0:(W-padL-padR)*i/(months.length-1));
+    const y=v=>padT+(H-padT-padB)*(1-v/maxY);
+    const pts=months.map((m,i)=>[x(i),y(r.counts[m]||0)]);
+    const step=maxY<=5?1:maxY<=10?2:5;
+    return(
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${r.name}の月ごとの来院回数のグラフ`} style={{display:"block",overflow:"visible"}}>
+        {!small&&[...Array(Math.floor(maxY/step)+1)].map((_,k)=>{ const v=k*step; return <g key={v}><line x1={padL} x2={W-padR} y1={y(v)} y2={y(v)} stroke="#e2e8f0"/><text x={padL-6} y={y(v)+4} textAnchor="end" fontSize="10" fill="#94a3b8">{v}</text></g>; })}
+        {small&&<line x1={padL} x2={W-padR} y1={y(0)} y2={y(0)} stroke="#e2e8f0"/>}
+        <polyline points={pts.map(p=>p.join(",")).join(" ")} fill="none" stroke="#0f766e" strokeWidth={small?1.6:2.4} strokeLinejoin="round"/>
+        {pts.map((p,i)=>{ const c=r.counts[months[i]]||0; return <g key={i}>
+          <circle cx={p[0]} cy={p[1]} r={small?1.8:4} fill={c?"#0f766e":"white"} stroke="#0f766e" strokeWidth={small?1:2}/>
+          {!small&&<text x={p[0]} y={p[1]-8} textAnchor="middle" fontSize="11" fontWeight="800" fill="#0f766e">{c}</text>}
+          {!small&&<text x={p[0]} y={H-6} textAnchor="middle" fontSize="11" fill="#475569">{ml(months[i])}</text>}
+        </g>; })}
+      </svg>);
+  }
   const pickBtn=(m,b,n)=>{ const on=pick&&pick.month===m&&pick.b===b; return <button type="button" onClick={()=>setPick(on?null:{month:m,b})} disabled={!n&&!on} title="押すと、この方々だけを下の表に出します" style={{border:on?"2px solid #1e3a5f":"1px solid transparent",background:on?"#e0e7ff":"transparent",borderRadius:6,padding:"1px 6px",fontWeight:800,fontSize:13,cursor:n||on?"pointer":"default",color:n?"#1e293b":"#cbd5e1",fontFamily:"inherit"}}>{n}</button>; };
   function exportCsv(){
     const head=["患者様","電話",...months.map(ml),"合計","来た月の平均","最後の来院","最後の担当"];
@@ -15210,14 +15232,14 @@ function PatientMonthlyVisitsPanel({payments,bookings,stores,todayStr,onOpenPati
 
       <div style={{...card,overflowX:"auto"}}>
         <div style={{fontSize:15,fontWeight:800,color:"#1e3a5f",marginBottom:8}}>📊 月ごとのまとめ（何回来た方が何人いるか）</div>
-        <table style={{borderCollapse:"collapse",width:"100%",minWidth:640}}>
-          <thead><tr><th style={{...th,textAlign:"left"}}>月</th><th style={th}>来院した人数</th><th style={th}>延べ来院</th><th style={th}>1人あたり平均</th>{["1回","2回","3回","4回","5回以上"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+        <table style={{borderCollapse:"collapse",width:"100%",minWidth:820}}>
+          <thead><tr><th style={{...th,textAlign:"left"}}>月</th><th style={th}>来院した人数</th><th style={th}>延べ来院</th><th style={th}>1人あたり平均</th>{[...Array(TOP)].map((_,i)=><th key={i} style={th}>{i+1===TOP?`${TOP}回以上`:`${i+1}回`}</th>)}</tr></thead>
           <tbody>{months.map(m=>{ const d=data.dist[m]||{}; return(
             <tr key={m}>
               <td style={{...td,textAlign:"left",fontWeight:800}}>{Number(m.slice(0,4))}年{ml(m)}{m===thisMonth&&<span style={{fontSize:10,color:"#94a3b8",marginLeft:4}}>（途中）</span>}</td>
               <td style={td}>{d.people||0}人</td><td style={td}>{d.visits||0}回</td>
               <td style={{...td,fontWeight:800,color:"#1e3a5f"}}>{d.avg==null?"—":`${d.avg.toFixed(2)}回`}</td>
-              {[1,2,3,4,5].map(b=><td key={b} style={td}>{pickBtn(m,b,d["b"+b]||0)}</td>)}
+              {[...Array(TOP)].map((_,i)=><td key={i} style={td}>{pickBtn(m,i+1,d["b"+(i+1)]||0)}</td>)}
             </tr>); })}</tbody>
         </table>
         <div style={{fontSize:11.5,color:"#64748b",marginTop:6}}>数字を押すと、その月にその回数来た方だけを下の表に出します（もう一度押すと元に戻ります）。</div>
@@ -15226,7 +15248,7 @@ function PatientMonthlyVisitsPanel({payments,bookings,stores,todayStr,onOpenPati
       <div style={card}>
         <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:8}}>
           <div style={{fontSize:15,fontWeight:800,color:"#1e3a5f"}}>📋 患者様ごと（{rows.length}人）</div>
-          {pick&&<span style={{fontSize:12.5,background:"#e0e7ff",color:"#1e3a5f",borderRadius:8,padding:"3px 10px",fontWeight:800}}>{ml(pick.month)}に{pick.b===5?"5回以上":pick.b+"回"}来た方 <button type="button" onClick={()=>setPick(null)} style={{border:"none",background:"none",color:"#1d4ed8",cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:12}}>全員に戻す</button></span>}
+          {pick&&<span style={{fontSize:12.5,background:"#e0e7ff",color:"#1e3a5f",borderRadius:8,padding:"3px 10px",fontWeight:800}}>{ml(pick.month)}に{pick.b===TOP?`${TOP}回以上`:pick.b+"回"}来た方 <button type="button" onClick={()=>setPick(null)} style={{border:"none",background:"none",color:"#1d4ed8",cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:12}}>全員に戻す</button></span>}
           <input aria-label="名前で探す" placeholder="名前で探す" value={q} onChange={e=>setQ(e.target.value)} style={{...inp,fontWeight:600,width:150}}/>
           <select aria-label="並び順" value={sortKey} onChange={e=>setSortKey(e.target.value)} style={inp}>
             <option value="last">最後の来院が新しい順</option><option value="cur">{ml(endMonth)}の回数が多い順</option><option value="total">合計が多い順</option><option value="avg">月の平均が多い順</option><option value="name">名前順</option>
@@ -15234,24 +15256,31 @@ function PatientMonthlyVisitsPanel({payments,bookings,stores,todayStr,onOpenPati
         </div>
         <div style={{overflow:"auto",maxHeight:"70vh"}}>
           <table style={{borderCollapse:"collapse",width:"100%",minWidth:760}}>
-            <thead><tr><th style={{...th,textAlign:"left"}}>患者様</th>{months.map(m=><th key={m} style={th}>{ml(m)}</th>)}<th style={th}>合計</th><th style={th}>来た月の平均</th><th style={th}>最後の来院</th><th style={th}>最後の担当</th></tr></thead>
+            <thead><tr><th style={{...th,textAlign:"left"}}>患者様</th>{months.map(m=><th key={m} style={th}>{ml(m)}</th>)}<th style={th}>グラフ</th><th style={th}>合計</th><th style={th}>来た月の平均</th><th style={th}>最後の来院</th><th style={th}>最後の担当</th></tr></thead>
             <tbody>
-              {rows.length===0&&<tr><td colSpan={months.length+5} style={{...td,color:"#94a3b8"}}>該当する方はいません</td></tr>}
-              {rows.map(r=>(
-                <tr key={r.key}>
+              {rows.length===0&&<tr><td colSpan={months.length+6} style={{...td,color:"#94a3b8"}}>該当する方はいません</td></tr>}
+              {rows.map(r=>(<React.Fragment key={r.key}>
+                <tr>
                   <td style={{...td,textAlign:"left",fontWeight:800}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:r.name}</td>
                   {months.map(m=>{ const c=r.counts[m]||0; return <td key={m} style={{...td,...heat(c)}}>{c||"・"}</td>; })}
+                  <td style={{...td,padding:"3px 8px"}}><button type="button" onClick={()=>setGraphKey(graphKey===r.key?null:r.key)} title="押すと大きいグラフを表示" aria-label={`${r.name}のグラフを${graphKey===r.key?"閉じる":"大きく表示"}`} style={{border:graphKey===r.key?"1.5px solid #0f766e":"1px solid transparent",background:graphKey===r.key?"#f0fdfa":"transparent",borderRadius:6,padding:2,cursor:"pointer"}}><LineChart r={r} small/></button></td>
                   <td style={{...td,fontWeight:800}}>{r.total}回</td>
                   <td style={td}>{r.avg.toFixed(1)}回</td>
                   <td style={td}>{md(r.last)}</td>
                   <td style={td}>{staffName(r.staffId)}</td>
-                </tr>))}
+                </tr>
+                {graphKey===r.key&&<tr><td colSpan={months.length+6} style={{padding:"10px 14px 14px",background:"#f8fafc",borderTop:"1px solid #e2e8f0"}}>
+                  <div style={{fontSize:13,fontWeight:800,color:"#0f766e",marginBottom:6}}>📈 {r.name}の月ごとの来院回数（{ml(months[0])}〜{ml(endMonth)}）</div>
+                  <div style={{overflowX:"auto"}}><LineChart r={r}/></div>
+                </td></tr>}
+              </React.Fragment>))}
             </tbody>
           </table>
         </div>
         <div style={{fontSize:11.5,color:"#64748b",marginTop:6,lineHeight:1.7}}>
           ・来院＝会計のある日です（同じ日に2回会計しても1回）。返金・練習の会計は数えません。<br/>
           ・「来た月の平均」＝合計 ÷ 来院があった月の数（来なかった月は割る数に入れません）。色が濃いほど、その月によく来ています。<br/>
+          ・「グラフ」の小さな折れ線を押すと、大きいグラフ（月ごとの回数つき）が開きます。もう一度押すと閉じます。<br/>
           ・名前を押すと患者管理が開きます。
         </div>
       </div>
