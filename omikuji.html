@@ -151,7 +151,7 @@
     <div class="card">
       <div class="res-head">
         <div class="res-fortune" id="resFortune"></div>
-        <p><b id="resTitle"></b>好きな特典を1つ選んでください。決めたあとは変えられません。</p>
+        <p><b id="resTitle"></b><span id="resLead">好きな特典を1つ選んでください。決めたあとは変えられません。</span></p>
       </div>
       <div class="karada" id="karada"></div>
       <div id="opts"></div>
@@ -229,7 +229,7 @@ const CONFIG = {
     // 超大吉：weight 0（画面では出さない）。当たりはサーバー（try_super_fortune）が1%で決め、各院おひとり様だけ
     '超大吉': { weight: 0, super: true, color: '#c9a24a', text: '#fff', title: '七福神が舞い降りました！',
       karada: '<b>からだ運：福が満ちあふれる一年。</b>七福神のご加護つき。ごほうびケアで、からだも心もととのえましょう。',
-      benefits: ['stretchfree', 'hari', 'biyoshinhalf'] },
+      benefits: ['freepass3'] },
     '大吉': { weight: 5,  color: '#b8282e', text: '#fff', title: 'おめでとうございます！',
       karada: '<b>からだ運：最高潮。</b>今年は新しい運動を始めるのにぴったり。土台の骨盤を整えておくと、ぐんと伸びます。',
       benefits: ['half', 'ext10', 'pelvis'] },
@@ -258,8 +258,7 @@ const ICONS = {
   pelvis: '<svg width="38" height="34" viewBox="0 0 38 34"><path d="M19 3v12" stroke="#3a2a22" stroke-width="3" stroke-linecap="round"/><path d="M5 15c4 0 7 4 14 4s10-4 14-4c0 8-6 14-14 14S5 23 5 15z" fill="none" stroke="#b8282e" stroke-width="2.5"/><path d="M2 18h34" stroke="#c9a24a" stroke-dasharray="3 2"/></svg>',
   posture: '<svg width="34" height="38" viewBox="0 0 34 38"><circle cx="17" cy="7" r="4" fill="#2f6b4f"/><path d="M17 12v13M10 17h14M17 25l-5 10M17 25l5 10" stroke="#2f6b4f" stroke-width="2.5" stroke-linecap="round"/><path d="M4 2v34M30 2v34" stroke="#b8282e" stroke-dasharray="2 3"/></svg>',
   ems: '<svg width="40" height="34" viewBox="0 0 40 34"><rect x="4" y="12" width="13" height="18" rx="4" fill="#2f6b4f"/><rect x="23" y="12" width="13" height="18" rx="4" fill="#2f6b4f"/><path d="M10 12V7h20v5" stroke="#3a2a22" stroke-width="2" fill="none"/><path d="M22 1l-6 9h5l-3 7 7-10h-5z" fill="#c9a24a" stroke="#b8282e" stroke-width="1"/></svg>',
-  needle: '<svg width="38" height="36" viewBox="0 0 38 36"><path d="M6 32 30 8" stroke="#2f6b4f" stroke-width="2" stroke-linecap="round"/><path d="M27 5l6 6-3 3-6-6z" fill="#c9a24a"/><circle cx="12" cy="26" r="7" fill="none" stroke="#b8282e" stroke-width="2" stroke-dasharray="3 3"/></svg>',
-  beauty: '<svg width="38" height="38" viewBox="0 0 38 38"><ellipse cx="19" cy="21" rx="11" ry="13" fill="#ffe1d2" stroke="#b8282e" stroke-width="2"/><path d="M14 19h2M22 19h2M16 27c2 1.5 4 1.5 6 0" stroke="#3a2a22" stroke-width="1.8" stroke-linecap="round"/><path d="M30 4v8M26 8h8" stroke="#c9a24a" stroke-width="2.2" stroke-linecap="round"/><path d="M7 3v5M4.5 5.5h5" stroke="#c9a24a" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  pass: '<svg width="42" height="30" viewBox="0 0 42 30"><rect x="2" y="3" width="38" height="24" rx="4" fill="#c9a24a"/><rect x="5" y="6" width="32" height="18" rx="2" fill="none" stroke="#fff6d0" stroke-width="1.4"/><text x="21" y="15" font-size="7.5" fill="#fff" text-anchor="middle" font-weight="800">FREE PASS</text><text x="21" y="22.5" font-size="6" fill="#7a1016" text-anchor="middle" font-weight="800">3ヶ月</text></svg>',
   stretch: '<svg width="38" height="36" viewBox="0 0 38 36"><circle cx="19" cy="6" r="4" fill="#b8282e"/><path d="M19 11v12M19 14L7 6M19 14l12-8M19 23l-7 10M19 23l7 10" stroke="#b8282e" stroke-width="2.5" stroke-linecap="round"/></svg>',
 };
 
@@ -354,8 +353,13 @@ function showPick(st){
     $('decideBtn').disabled = false;
     $('decideBtn').textContent = 'この特典に決める';
   });
+  // 特典が1つだけ（超大吉のフリーパス）のときは、はじめから選んでおく
+  const one = f.benefits.length === 1;
+  $('resLead').textContent = one ? '特別な特典をお受け取りください。' : '好きな特典を1つ選んでください。決めたあとは変えられません。';
+  if (one){ $('opts').querySelector('.opt').click(); $('decideBtn').textContent = 'この特典を受け取る'; }
   $('decideBtn').onclick = () => {
     if (!chosen) return;
+    if (one) return $('mdYes').onclick(); // 1つだけのときは確かめずに受け取る
     $('mdName').textContent = CONFIG.benefits[chosen].name;
     $('modal').classList.remove('hidden');
   };
@@ -410,10 +414,15 @@ function showUsed(st){
   const on = !!(u && u.main !== null && u.main !== undefined);
   document.querySelector('#couponView .coupon').classList.toggle('used', on);
   $('cpStamp').classList.toggle('hidden', !on);
-  if (on) $('cpStamp').innerHTML = `使用済み${u.main ? `<small>${u.main} ご来院</small>` : ''}`;
-  $('cpUse').textContent = on ? `ご来院で使いました${u.main ? `（${u.main}）` : ''}` : '次回のご来院時に1回かぎり';
-  $('cpShow').textContent = on ? 'ご利用ありがとうございました！' : '受付でこの画面をお見せください';
-  $('bookCta').classList.toggle('hidden', on); // 使ったあとは特典つきの予約ボタンを出さない
+  // 超大吉（フリーパス3ヶ月）は、受付で使用済みにした日から3ヶ月
+  const pass = !!(CONFIG.fortunes[st.fortune] && CONFIG.fortunes[st.fortune].super);
+  if (on) $('cpStamp').innerHTML = `${pass ? '開始済み' : '使用済み'}${u.main ? `<small>${u.main} ご来院</small>` : ''}`;
+  $('cpUse').textContent = pass
+    ? (on ? `${u.main ? u.main + 'から' : ''}3ヶ月間 施術が無料です` : 'ご来院時に受付でお見せいただいた日から3ヶ月間')
+    : (on ? `ご来院で使いました${u.main ? `（${u.main}）` : ''}` : '次回のご来院時に1回かぎり');
+  $('cpShow').textContent = on ? (pass ? 'フリーパス期間中は、ご来院ごとに受付でこの画面をお見せください' : 'ご利用ありがとうございました！') : '受付でこの画面をお見せください';
+  $('bookCta').classList.toggle('hidden', on && !pass); // 使ったあとは特典つきの予約ボタンを出さない（フリーパスは期間中も予約する）
+  if (pass) document.querySelector('#couponView .coupon').classList.remove('used'); // フリーパスは取り消し線を付けない
 }
 function checkUsed(st){
   if (!st.code || !st.visitor) return;
@@ -478,7 +487,7 @@ function sevenGods(done){
   let h = '<div class="rays"></div><div class="flash"></div>';
   for (let i = 0; i < 34; i++) h += `<div class="sp" style="left:${(i * 37) % 100}%;animation-duration:${3 + (i % 5) * .7}s;animation-delay:${-(i % 7) * .6}s;transform:scale(${.6 + (i % 4) * .25})">${star(i % 3 ? '#ffe27a' : '#fff')}</div>`;
   GODS.forEach((g, i) => { h += `<div class="god" style="left:${pos[i][0]}%;top:${pos[i][1]}%;animation-delay:${.3 + i * .22}s"><div class="fl" style="animation-delay:${-i * .37}s">${g.svg}<b>${g.n}</b></div></div>`; });
-  h += `<div class="big">超大吉</div><div class="sub">七福神が舞い降りました！<small>${CL.name}でおひとり様だけの大当たりです</small></div><button class="btn go" type="button">特別な特典をえらぶ</button>`;
+  h += `<div class="big">超大吉</div><div class="sub">七福神が舞い降りました！<small>${CL.name}でおひとり様だけの大当たりです</small></div><button class="btn go" type="button">特典を受け取る</button>`;
   const el = document.createElement('div'); el.className = 'sg'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '超大吉'); el.innerHTML = h;
   document.body.appendChild(el);
   let closed = false;
