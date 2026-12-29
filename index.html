@@ -15168,6 +15168,125 @@ function VisitIntervalPanel({payments,bookings,stores,todayStr,onOpenPatient}){
 
 // ===== 患者様ごとの月の来院回数（計算は interval-logic.js の monthlyCounts） =====
 // 来院＝会計のある日（同じ日は1回・返金と練習は除く）
+// ===== 予約なしリスト（来院があって、次の予約が無い方。計算は interval-logic.js の noBookingList） =====
+// 連絡の記録は churn_contact（通院間隔の分析・離反の推移と同じ記録）。最後の来院より後の記録だけ「連絡済み」
+function NoBookingPanel({payments,bookings,stores,todayStr,onOpenPatient}){
+  const IL=window.IntervalLogic, CL=window.ChurnLogic;
+  const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
+  const [storeId,setStoreId]=React.useState(null);
+  const [band,setBand]=React.useState("all");
+  const [staff,setStaff]=React.useState("");
+  const [q,setQ]=React.useState("");
+  const [contactFilter,setContactFilter]=React.useState("all");
+  const [edit,setEdit]=React.useState(null);
+  const [saving,setSaving]=React.useState(false);
+  const ver=useSharedSettingsVersion();
+  const readContacts=()=>{ try{ const v=JSON.parse(localStorage.getItem(CHURN_CONTACT_KEY)||"null"); return v&&typeof v==="object"?v:{}; }catch(e){ return {}; } };
+  const [contacts,setContacts]=React.useState(readContacts);
+  React.useEffect(()=>{ setContacts(readContacts()); },[ver]);
+  const byKey=React.useMemo(()=>CL?CL.visitsByPatient(payments,bookings,{storeId,firstStoreId}):{},[payments,bookings,storeId,firstStoreId]);
+  const next=React.useMemo(()=>IL?IL.nextBookings(bookings,todayStr,{storeId,firstStoreId}):{},[bookings,todayStr,storeId,firstStoreId]);
+  const all=React.useMemo(()=>IL&&IL.noBookingList?IL.noBookingList(byKey,{today:todayStr,next,bookings}):[],[byKey,todayStr,next,bookings]);
+  if(!IL||!CL) return <div style={{padding:20}}>読み込み中…</div>;
+  const staffName=id=>((STAFF_ACCOUNTS.find(s=>s.id===id)||{}).name||"—");
+  const md=d=>d?`${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`:"";
+  const nk=n=>String(n||"").replace(/[\s　]/g,"");
+  const contactOf=r=>{ const c=contacts[r.key]; return c&&c.date>=r.lastVisit&&c.status!=="removed"?c:null; };
+  const base=all.filter(r=>(!staff||String(r.staffId)===staff)&&(!q.trim()||nk(r.name).includes(nk(q))||String(r.phone).replace(/\D/g,"").includes(q.replace(/\D/g,"")||"\u0000"))&&(contactFilter==="all"||(contactFilter==="done"?!!contactOf(r):!contactOf(r))));
+  const countOf=id=>base.filter(r=>r.band===id).length;
+  const shown=base.filter(r=>band==="all"||r.band===band);
+  const staffIds=[...new Set(all.map(r=>r.staffId).filter(Boolean))];
+  const METHODS=["📞 電話","💬 LINE","✉️ SMS","📮 ハガキ・DM","🗣 来院時に声掛け","その他"];
+  const RESULTS=["予約が取れた","話せた（予約なし）","不在・つながらない","返事待ち","もう来ない（理由あり）"];
+  async function saveContact(r,del){
+    let u=null; try{ u=JSON.parse(sessionStorage.getItem("ando_user")||"null"); }catch(e){}
+    const by=(u&&u.name)||""; const e=edit||{};
+    const apply=o=>{
+      if(del){ delete o[r.key]; return; }
+      const old=o[r.key]||{};
+      const entry={date:todayStr,by,method:e.method||"",result:e.result||"",note:(e.note||"").trim()};
+      o[r.key]={date:todayStr,by,status:"done",method:entry.method,result:entry.result,note:entry.note,log:[...(Array.isArray(old.log)?old.log:[]),entry].slice(-30)};
+    };
+    setSaving(true);
+    setContacts(prev=>{ const n={...prev}; apply(n); return n; });
+    const res=await sharedSettings.updateJson(CHURN_CONTACT_KEY,apply);
+    setSaving(false);
+    if(res.last) setContacts(res.value);
+    if(!res.ok){ window.alert("保存できませんでした（ログインし直して、もう一度お試しください）"); return; }
+    setEdit(null);
+  }
+  function exportCsv(){
+    const head=["患者様","電話","最後の来院","何日前","来院回数","最後のメニュー","最後の担当","連絡","連絡日","方法","結果","メモ"];
+    const lines=[head,...shown.map(r=>{ const c=contactOf(r)||{}; return [r.name,r.phone,r.lastVisit,r.days,r.visits,r.menu,staffName(r.staffId),c.date?"済":"まだ",c.date||"",c.method||"",c.result||"",c.note||""]; })].map(c=>c.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(","));
+    const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["\uFEFF"+lines.join("\n")],{type:"text/csv;charset=utf-8;"})); a.download=`予約なしリスト_${todayStr}.csv`; a.click();
+  }
+  const card={background:"white",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 4px rgba(0,0,0,.06)",marginBottom:12};
+  const inp={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontWeight:700,fontFamily:"inherit"};
+  const th={padding:"7px 8px",textAlign:"left",background:"#f1f5f9",color:"#475569",fontSize:12,whiteSpace:"nowrap",position:"sticky",top:0,zIndex:1};
+  const td={padding:"7px 8px",borderTop:"1px solid #f1f5f9",fontSize:13,whiteSpace:"nowrap"};
+  const chip=(id,label,n)=>{ const on=band===id; return <button key={id} type="button" onClick={()=>setBand(on&&id!=="all"?"all":id)} aria-pressed={on} style={{padding:"6px 12px",borderRadius:16,border:`1.5px solid ${on?"#1e3a5f":"#e2e8f0"}`,background:on?"#1e3a5f":"white",color:on?"white":(n?"#1e293b":"#94a3b8"),fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>{label} {n}人</button>; };
+  const dayColor=d=>d<=7?"#047857":d<=30?"#b45309":d<=90?"#dc2626":"#64748b";
+  return(
+    <div style={{maxWidth:1200}}>
+      <div style={{...card,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <div style={{fontSize:16,fontWeight:800,color:"#1e3a5f",marginRight:6}}>📭 予約なしリスト</div>
+        {(stores||[]).length>1&&<select aria-label="院" value={storeId==null?"":storeId} onChange={e=>setStoreId(e.target.value===""?null:Number(e.target.value))} style={inp}><option value="">全院</option>{stores.map(s=><option key={s.id} value={s.id}>{String(s.name).replace(/^あんど整骨院[\s　]*/,"")}</option>)}</select>}
+        <select aria-label="最後の担当" value={staff} onChange={e=>setStaff(e.target.value)} style={inp}><option value="">担当：全員</option>{staffIds.map(id=><option key={id} value={String(id)}>{staffName(id)}</option>)}</select>
+        <select aria-label="連絡" value={contactFilter} onChange={e=>setContactFilter(e.target.value)} style={inp}><option value="all">連絡：すべて</option><option value="todo">まだ連絡していない</option><option value="done">連絡済み</option></select>
+        <input aria-label="名前・電話で探す" placeholder="名前・電話で探す" value={q} onChange={e=>setQ(e.target.value)} style={{...inp,fontWeight:600,width:160}}/>
+        <button type="button" onClick={exportCsv} style={{...inp,cursor:"pointer",marginLeft:"auto"}}>ファイル出力</button>
+      </div>
+      <div style={{...card,display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+        <span style={{fontSize:12,color:"#64748b",fontWeight:700,marginRight:4}}>最後の来院から</span>
+        {chip("all","すべて",base.length)}
+        {IL.NOBOOK_BANDS.map(b=>chip(b.id,b.label,countOf(b.id)))}
+      </div>
+      <div style={card}>
+        <div style={{fontSize:14,fontWeight:800,color:"#1e3a5f",marginBottom:8}}>{shown.length}人（最後の来院が新しい順）</div>
+        <div style={{overflow:"auto",maxHeight:"70vh"}}>
+          <table style={{borderCollapse:"collapse",width:"100%",minWidth:900}}>
+            <thead><tr>{["患者様","電話","最後の来院","何日前","来院回数","最後のメニュー","最後の担当","連絡"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead>
+            <tbody>
+              {shown.length===0&&<tr><td colSpan={8} style={{...td,textAlign:"center",color:"#94a3b8"}}>該当する方はいません</td></tr>}
+              {shown.map(r=>{ const c=contactOf(r); const open=edit&&edit.key===r.key; return(<React.Fragment key={r.key}>
+                <tr style={{background:open?"#eff6ff":"white"}}>
+                  <td style={{...td,fontWeight:800}}>{onOpenPatient?<button type="button" onClick={()=>onOpenPatient(r.name)} style={{border:"none",background:"none",padding:0,color:"#1d4ed8",fontWeight:800,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit",fontSize:"inherit"}}>{r.name}</button>:r.name}</td>
+                  <td style={td}>{r.phone?<a href={`tel:${String(r.phone).replace(/[^\d+]/g,"")}`} style={{color:"#1e293b"}}>{r.phone}</a>:<span style={{color:"#cbd5e1"}}>—</span>}</td>
+                  <td style={td}>{md(r.lastVisit)}</td>
+                  <td style={{...td,fontWeight:800,color:dayColor(r.days)}}>{r.days===0?"今日":`${r.days}日`}</td>
+                  <td style={td}>{r.visits}回</td>
+                  <td style={{...td,color:"#64748b",maxWidth:180,overflow:"hidden",textOverflow:"ellipsis"}}>{r.menu||"—"}</td>
+                  <td style={td}>{staffName(r.staffId)}</td>
+                  <td style={td}>
+                    {c?<span style={{fontSize:12,background:"#d1fae5",color:"#065f46",fontWeight:800,borderRadius:8,padding:"2px 8px"}} title={c.note||""}>✓ {md(c.date)} {c.method||""}{c.result?`・${c.result}`:""}</span>:null}
+                    <button type="button" onClick={()=>setEdit(open?null:{key:r.key,method:(c&&c.method)||"",result:(c&&c.result)||"",note:(c&&c.note)||""})} style={{marginLeft:6,padding:"3px 10px",borderRadius:8,border:"1.5px solid #c7d2fe",background:"#eef2ff",color:"#3730a3",fontWeight:800,fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>{c?"直す":"連絡を記録"}</button>
+                  </td>
+                </tr>
+                {open&&<tr><td colSpan={8} style={{padding:"8px 12px 12px",background:"#eff6ff"}}>
+                  <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+                    <select aria-label="連絡の方法" value={edit.method} onChange={e=>setEdit(x=>({...x,method:e.target.value}))} style={inp}><option value="">方法を選ぶ</option>{METHODS.map(m=><option key={m}>{m}</option>)}</select>
+                    <select aria-label="連絡の結果" value={edit.result} onChange={e=>setEdit(x=>({...x,result:e.target.value}))} style={inp}><option value="">結果を選ぶ</option>{RESULTS.map(m=><option key={m}>{m}</option>)}</select>
+                    <input aria-label="連絡のメモ" placeholder="メモ（任意）" value={edit.note} maxLength={200} onChange={e=>setEdit(x=>({...x,note:e.target.value}))} style={{...inp,fontWeight:500,flex:1,minWidth:200}}/>
+                    <button type="button" disabled={saving} onClick={()=>saveContact(r,false)} style={{...inp,cursor:"pointer",background:"#1e3a5f",color:"white",border:"none"}}>保存</button>
+                    {c&&<button type="button" disabled={saving} onClick={()=>{ if(window.confirm("この連絡の記録を消しますか？")) saveContact(r,true); }} style={{...inp,cursor:"pointer",color:"#dc2626"}}>記録を消す</button>}
+                    <button type="button" onClick={()=>setEdit(null)} style={{...inp,cursor:"pointer",color:"#64748b"}}>閉じる</button>
+                  </div>
+                </td></tr>}
+              </React.Fragment>); })}
+            </tbody>
+          </table>
+        </div>
+        <div style={{fontSize:11.5,color:"#64748b",marginTop:8,lineHeight:1.7}}>
+          ・来院（お会計）があって、<b>次の予約が入っていない方</b>です（今日の予約でまだお会計前の方は「予約あり」）。予約が入ると、自動でリストから消えます。<br/>
+          ・「何日前」は最後の来院から今日までの日数です。上のボタンで日数ごとに絞れます（もう一度押すと「すべて」に戻ります）。<br/>
+          ・連絡の記録は「通院間隔の分析」「離反の推移」と同じ記録です。また来院すると「まだ」に戻ります。<br/>
+          ・名前を押すと患者管理が開きます。電話番号を押すと、スマホなら電話がかけられます。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PatientMonthlyVisitsPanel({payments,bookings,stores,todayStr,onOpenPatient}){
   const IL=window.IntervalLogic, CL=window.ChurnLogic;
   const firstStoreId=(stores&&stores[0]&&stores[0].id)||1;
@@ -21813,6 +21932,7 @@ function Dashboard({user,onLogout}){
       {id:"patients",label:"患者管理",icon:"users",special:""},
       {id:"cancelled_list",label:"キャンセル一覧",icon:"x-circle",special:""},
       {id:"staff_off_conflicts",label:"休みスタッフの予約",icon:"alert",special:""},
+      {id:"no_booking",label:"📭 予約なしリスト",icon:"users",special:""},
     ]},
     // 数字まわりは「分析・レポート」「お金・会計」「集客・フォロー」に分けて、探しやすくする
     {id:"analysis",label:"分析・レポート",color:"#059669",items:[
@@ -22551,6 +22671,7 @@ function Dashboard({user,onLogout}){
                              {view==="staff_mandala"&&<StaffMandalaPanel user={user} isAdmin={isAdmin} payments={paymentsNet} bookings={bookings} todayStr={todayStr}/>}
                              {view==="pass_holders"&&<PassHoldersPanel payments={payments} bookings={bookings} refunds={refunds} trainingMode={trainingMode} onOpenPatient={openPatientByName}/>}
                              {view==="referral_mgmt"&&<ReferralMgmtPanel bookings={bookings} payments={payments}/>}
+                    {view==="no_booking"&&<NoBookingPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
                     {view==="cancelled_list"&&<CancelledListPanel bookings={bookings} todayStr={todayStr} onRestore={restoreBooking} onDelete={deleteCancelledBooking}/>}
                            {view==="staff_off_conflicts"&&<StaffOffConflictsPanel bookings={bookings} weeklyShifts={weeklyShifts} dateOverrides={dateOverrides} storeStaff={storeStaff} onReassign={reassignStaffForBooking} onReschedule={rescheduleBooking} todayStr={todayStr}/>}
           {view==="bulk_receipt"&&<BulkReceiptPanel payments={payments} bookings={bookings} stores={stores} refunds={refunds}/>}

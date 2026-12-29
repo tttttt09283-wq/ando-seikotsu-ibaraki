@@ -99,7 +99,35 @@
     return {rows,dist};
   }
 
-  const api={monthlyCounts,BANDS,bandOf,daysBetween,daysInMonth,thresholdDays,ownGap,nextBookings,gapHistogram,targets};
+  // 予約なしリスト：来院（会計）があって、今日より後の予約が無い方（今日の予約でまだお会計前の方も「予約あり」）。days＝最後の来院から今日までの日数
+  // 予約一覧（bookings）があれば、最後の来院のメニューと、その方の来院前のキャンセル数も付ける
+  const NOBOOK_BANDS=[
+    {id:"d0",label:"今日・昨日",min:0,max:1},{id:"d2",label:"2〜7日",min:2,max:7},{id:"d8",label:"8〜14日",min:8,max:14},
+    {id:"d15",label:"15〜30日",min:15,max:30},{id:"d31",label:"31〜60日",min:31,max:60},{id:"d61",label:"61〜90日",min:61,max:90},
+    {id:"d91",label:"91〜180日",min:91,max:180},{id:"d181",label:"181日以上",min:181,max:null},
+  ];
+  function noBookingList(byKey,{today,next,bookings}){
+    const lastBk={};
+    (bookings||[]).forEach(b=>{ if(!b||b.cancelled||!b.date||b.date>today) return; const k=norm(b.patient_name); if(!k) return; if(!lastBk[k]||b.date>lastBk[k].date||(b.date===lastBk[k].date&&String(b.time||"")>String(lastBk[k].time||""))) lastBk[k]=b; });
+    const todayBooked={};
+    (bookings||[]).forEach(b=>{ if(b&&!b.cancelled&&!b.is_training&&b.date===today){ const k=norm(b.patient_name); if(k) todayBooked[k]=true; } });
+    const rows=[];
+    Object.values(byKey||{}).forEach(e=>{
+      if(!e.visits.length||(next||{})[e.key]) return;
+      const last=e.visits[e.visits.length-1];
+      if(last.date>today) return;
+      if(todayBooked[e.key]&&last.date<today) return; // 今日の予約があって、まだお会計前＝予約あり
+      const days=daysBetween(last.date,today);
+      const band=NOBOOK_BANDS.find(b=>days>=b.min&&(b.max==null||days<=b.max));
+      const lb=lastBk[e.key];
+      rows.push({key:e.key,name:e.name,phone:e.phone||(lb&&lb.phone)||"",lastVisit:last.date,days,band:band&&band.id,visits:e.visits.length,
+        first:e.visits[0].date,staffId:last.staffId,store:last.store,menu:lb&&lb.date===last.date?(lb.menu||""):""});
+    });
+    rows.sort((a,b)=>a.days-b.days||a.name.localeCompare(b.name,"ja"));
+    return rows;
+  }
+
+  const api={noBookingList,NOBOOK_BANDS,monthlyCounts,BANDS,bandOf,daysBetween,daysInMonth,thresholdDays,ownGap,nextBookings,gapHistogram,targets};
   if(typeof module!=="undefined"&&module.exports) module.exports=api;
   root.IntervalLogic=api;
 })(typeof window!=="undefined"?window:globalThis);
