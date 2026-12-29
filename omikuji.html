@@ -218,7 +218,6 @@
     <div class="box">
       <p><b id="umName"></b><span id="umText">受付スタッフの前で押してください。<br>使うと「使用済み」になり、元に戻せません。</span></p>
       <div class="row"><button class="btn sub" id="umNo" type="button">もどる</button><button class="btn" id="umYes" type="button" style="font-size:16px;padding:12px">使う</button></div>
-      <p class="usehint hidden" id="umErr" style="color:var(--red)">つながりませんでした。受付にお声がけください。</p>
     </div>
   </div>
 
@@ -467,22 +466,41 @@ function setupUseButton(st){
     $('umName').textContent = CONFIG.benefits[st.benefit].name;
     $('umText').innerHTML = pass ? '受付スタッフの前で押してください。<br>押した日から3ヶ月間のフリーパスが始まります。' : '受付スタッフの前で押してください。<br>使うと「使用済み」になり、元に戻せません。';
     $('umYes').textContent = pass ? '開始する' : '使う';
-    $('umErr').classList.add('hidden'); $('umYes').disabled = false;
+    $('umYes').disabled = false;
     $('useModal').classList.remove('hidden');
   };
   $('umNo').onclick = () => $('useModal').classList.add('hidden');
-  $('umYes').onclick = async () => {
+  // 押したらすぐ「使用済み」を出す（エラーは出さない）。記録は届くまで後ろで送り直す
+  $('umYes').onclick = () => {
     $('umYes').disabled = true;
-    const r = await rpc('use_campaign_code', { code: st.code, visitor_id: st.visitor, which: 'main' });
-    const u = r && r.ok ? L.usedOf(r) : null;
-    if (!u || u.main == null){ $('umErr').classList.remove('hidden'); $('umYes').disabled = false; return; }
-    st.used = { main: u.main }; save(st); showUsed(st);
+    const d = new Date();
+    st.usePending = true; st.used = { main: `${d.getMonth() + 1}月${d.getDate()}日` }; save(st); showUsed(st);
     $('useModal').classList.add('hidden');
     document.querySelector('#couponView .coupon').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    sendUse(st, 4);
   };
+}
+// 使用済みの記録をサーバーへ送る。届かないときは、少し待って送り直す（ページを開き直したときも送る）
+let useSending = false;
+async function sendUse(st, tries = 1){
+  if (!st.usePending || useSending) return;
+  useSending = true;
+  try {
+    for (let i = 0; i < tries && st.usePending; i++){
+      if (i) await new Promise(r => setTimeout(r, 1500 * i));
+      let r = await rpc('use_campaign_code', { code: st.code, visitor_id: st.visitor, which: 'main' });
+      if (r && r.ok === false && (r.reason === 'not_found' || r.reason === 'not_chosen')){
+        await record(st);   // 引いた記録がまだ届いていなかったときは、先に送ってからもう一度
+        r = await rpc('use_campaign_code', { code: st.code, visitor_id: st.visitor, which: 'main' });
+      }
+      const u = r && r.ok ? L.usedOf(r) : null;
+      if (u && u.main != null){ delete st.usePending; st.used = { main: u.main }; save(st); showUsed(st); return; }
+    }
+  } finally { useSending = false; }
 }
 function checkUsed(st){
   if (!st.code || !st.visitor) return;
+  if (st.usePending) return sendUse(st, 2); // 押したのに記録がまだ届いていないときは、送り直す
   return rpc('campaign_code_status', { code: st.code, visitor_id: st.visitor }).then(r => {
     const u = L.usedOf(r); if (!u) return; // 読めないときは今の表示のまま
     const before = JSON.stringify(st.used || null);
@@ -492,7 +510,8 @@ function checkUsed(st){
 function watchUsed(st){
   if (window.__usedTimer) return;
   checkUsed(st);
-  window.__usedTimer = setInterval(() => { if (document.visibilityState === 'visible' && !(st.used && st.used.main != null)) checkUsed(st); }, 20000);
+  window.__usedTimer = setInterval(() => { if (document.visibilityState === 'visible' && (st.usePending || !(st.used && st.used.main != null))) checkUsed(st); }, 20000);
+  window.addEventListener('online', () => checkUsed(st));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUsed(st); });
 }
 
