@@ -157,6 +157,22 @@
 
   // ===== 総合売上日報・日計／累計表 =====
   // opts: {from, to, storeId|null, bookings, registerClosings, gapDays}
+  // 日ごとの保険請求（見込み）。buildReport の dept.ju.claim・dept.acu.claim を日ごとに分けたもの（足すと期間の請求と同じ）
+  // 戻り値：{日付:{juVisits,acuClaimVisits,claimJu,claimAcu,claim}}
+  function dailyClaims(payments,opts){
+    const o=opts||{};
+    const bookingById={}; (o.bookings||[]).forEach(b=>{ bookingById[b.id]=b; });
+    const inStore=p=>o.storeId==null||p.booking_id==null||((bookingById[p.booking_id]||{}).store_id||1)===o.storeId;
+    const out={};
+    visitsOf((payments||[]).filter(inStore)).forEach(v=>{
+      if(!v.date||(o.from&&v.date<o.from)||(o.to&&v.date>o.to)) return;
+      const d=out[v.date]=out[v.date]||{juVisits:0,acuClaimVisits:0,claimJu:0,claimAcu:0,claim:0};
+      if(v.payments.some(p=>insuranceDepts(p).ju)){ d.juVisits++; d.claimJu+=CLAIM_PER_VISIT.ju; }
+      if(v.payments.some(p=>insuranceDepts(p).acu)&&acuClaimable(v.payments)){ d.acuClaimVisits++; d.claimAcu+=CLAIM_PER_VISIT.acu; }
+      d.claim=d.claimJu+d.claimAcu;
+    });
+    return out;
+  }
   function buildReport(payments,opts){
     const o=opts||{};
     const bookingById={}; (o.bookings||[]).forEach(b=>{ bookingById[b.id]=b; });
@@ -399,7 +415,7 @@
     });
   }
 
-  const api={buildDailyMethodReport,DAILY_METHODS,methodAmounts,buildMonthlyKpi,fiscalMonths,fiscalStartMonth,insuranceSplit,insuranceDepts,CLAIM_PER_VISIT,DEPTS,GOODS_KINDS,isGoods,goodsKind,PAY_KINDS,parsePayments,visitsOf,classifyVisits,VISIT_CLASSES,patientProfiles,GENDERS,genderKey,
+  const api={dailyClaims,buildDailyMethodReport,DAILY_METHODS,methodAmounts,buildMonthlyKpi,fiscalMonths,fiscalStartMonth,insuranceSplit,insuranceDepts,CLAIM_PER_VISIT,DEPTS,GOODS_KINDS,isGoods,goodsKind,PAY_KINDS,parsePayments,visitsOf,classifyVisits,VISIT_CLASSES,patientProfiles,GENDERS,genderKey,
     AGE_BANDS,ageBand,SOURCES,sourceKey,splitAmounts,rateKey,TECH_ROWS,buildReport};
   root.SalesReport=api;
 })(typeof window!=="undefined"?window:globalThis);

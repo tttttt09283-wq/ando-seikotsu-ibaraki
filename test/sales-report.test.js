@@ -204,3 +204,21 @@ test("鍼灸保険の償還払い：窓口の売上には入れ、保険請求�
   const row = k.find((x) => x.month === "2026-12");
   assert.equal(row.claimAcu, SR.CLAIM_PER_VISIT.acu); // 3回のうち請求は1回だけ
 });
+
+test("日ごとの保険請求（見込み）：足すと期間の請求と同じ（償還払いは鍼灸の請求に入れない）", () => {
+  const ps = [
+    { id: 1, booking_id: 1, payment_date: "2026-12-01", insurance_type: "手技療法", insurance_amount: 500, total_amount: 500 },
+    { id: 2, booking_id: 1, payment_date: "2026-12-01", insurance_type: "手技療法", insurance_amount: 0, total_amount: 300 }, // 同じ来院
+    { id: 3, booking_id: 2, payment_date: "2026-12-01", insurance_type: "手技療法＋鍼灸併用", insurance_amount: 900, total_amount: 900 },
+    { id: 4, booking_id: 3, payment_date: "2026-12-02", insurance_type: "鍼灸のみ", insurance_amount: 600, total_amount: 600, acu_reimburse: true },
+    { id: 5, booking_id: 4, payment_date: "2026-12-02", insurance_type: "鍼灸のみ", insurance_amount: 600, total_amount: 600 },
+    { id: 6, booking_id: 5, payment_date: "2026-12-03", insurance_amount: 0, total_amount: 3000 },
+    { id: 7, booking_id: 6, payment_date: "2026-12-03", is_refund: true, total_amount: -500, insurance_type: "手技療法" },
+  ];
+  const d = SR.dailyClaims(ps, { from: "2026-12-01", to: "2026-12-31" });
+  assert.deepEqual(JSON.parse(JSON.stringify([d["2026-12-01"].claimJu, d["2026-12-01"].claimAcu, d["2026-12-02"].claimJu, d["2026-12-02"].claimAcu, d["2026-12-03"].claim])), [2000, 1000, 0, 1000, 0]);
+  const r = SR.buildReport(ps, { from: "2026-12-01", to: "2026-12-31" });
+  const sum = (k) => Object.values(d).reduce((a, x) => a + x[k], 0);
+  assert.equal(sum("claimJu"), r.dept.ju.claim);
+  assert.equal(sum("claimAcu"), r.dept.acu.claim);
+});

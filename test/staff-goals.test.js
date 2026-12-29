@@ -36,7 +36,7 @@ test("担当ごとに技術・商品へ分け、同じ予約は1人と数える"
   assert.equal(a.repeatVisits, 1);
   assert.equal(a.avg, 1500);
   // B は Aの患者さんの鍼を担当しただけ：売上と技術の客数には入るが、総合の客数（担当した人数）には入らない
-  assert.deepEqual(plain(b), { staffId: 2, total: 3000, tech: 3000, goods: 0, visits: 0, techVisits: 1, goodsVisits: 0, newVisits: 0, repeatVisits: 0, judoVisits: 0, shinkyuVisits: 0, avg: 0, techAvg: 3000, goodsAvg: 0 });
+  assert.deepEqual(plain(b), { staffId: 2, total: 3000, tech: 3000, goods: 0, visits: 0, techVisits: 1, goodsVisits: 0, newVisits: 0, repeatVisits: 0, judoVisits: 0, shinkyuVisits: 0, judoClaimVisits: 0, shinkyuClaimVisits: 0, claimJu: 0, claimAcu: 0, claim: 0, grand: 3000, avg: 0, techAvg: 3000, goodsAvg: 0 });
 });
 
 test("回数券・フリーパスの消化など ¥0 の会計も、担当した1人として数える", () => {
@@ -112,4 +112,35 @@ test("客数のうち保険：柔整・鍼灸を来院ごとに会計の担当�
   assert.equal(a.shinkyuVisits, 2);
   assert.equal(b.judoVisits, 1);
   assert.equal(b.shinkyuVisits, 0);
+});
+
+test("保険請求（見込み）：施術した人に、柔整・鍼灸を分けて付ける（償還払いは請求しない）", () => {
+  const ps = [
+    { id: 1, booking_id: 1, patient_name: "架空 一", payment_date: "2026-12-01", staff_id: 1, insurance_type: "手技療法", insurance_amount: 500, total_amount: 500 },
+    { id: 2, booking_id: 1, patient_name: "架空 一", payment_date: "2026-12-01", staff_id: 1, insurance_type: "手技療法", insurance_amount: 500, total_amount: 500 }, // 同じ来院は1回
+    { id: 3, booking_id: 2, patient_name: "架空 二", payment_date: "2026-12-01", staff_id: 1, insurance_staff_id: 1, acu_insurance_staff_id: 2, insurance_type: "手技療法＋鍼灸併用", insurance_amount: 900, acu_insurance_amount: 300, total_amount: 900 },
+    { id: 4, booking_id: 3, patient_name: "架空 三", payment_date: "2026-12-01", staff_id: 2, insurance_type: "鍼灸のみ", insurance_amount: 600, total_amount: 600, acu_reimburse: true },
+    { id: 5, booking_id: 4, patient_name: "架空 四", payment_date: "2026-12-02", staff_id: 2, insurance_type: "鍼灸のみ", insurance_amount: 600, total_amount: 600 },
+  ];
+  const rows = SG.summarize(ps, { from: "2026-12-01", to: "2026-12-31" });
+  const a = rows.find((r) => r.staffId === 1), b = rows.find((r) => r.staffId === 2);
+  assert.deepEqual(plain([a.claimJu, a.claimAcu, a.claim, a.grand]), [2000, 0, 2000, 3600]);
+  assert.deepEqual(plain([b.claimJu, b.claimAcu, b.claim, b.grand]), [0, 2000, 2000, 3500]);
+});
+
+test("月の目標ボードの指標：目標が空ならボードの数字、実績はボードの実績", () => {
+  const g = { metric: "boardSales", target: null };
+  const board = { goal: { sales: 800000, visits: 120 }, actual: { sales: 600000, visits: 90 } };
+  assert.equal(SG.targetOf(g, board), 800000);
+  assert.equal(SG.actualOf(g, "2026-12", null, board), 600000);
+  assert.equal(SG.targetOf({ ...g, target: 700000 }, board), 700000);
+  assert.equal(SG.targetOf({ metric: "boardVisits", target: "" }, board), 120);
+  assert.equal(SG.targetOf({ metric: "boardVisits", target: "" }, { goal: {} }), null);
+  assert.equal(SG.actualOf({ metric: "boardVisits" }, "2026-12", { visits: 7 }, null), 7); // ボードが無ければ個人サマリーの客数
+});
+
+test("目標の名前から指標を自動で選ぶ", () => {
+  const g = (t) => SG.guessMetric(t);
+  assert.deepEqual([g("月の総合売上"), g("新規客数"), g("客単価 5,000円"), g("柔整の請求"), g("鍼灸保険の客数"), g("総合計"), g("ボードの売上目標"), g("商品売上"), g("回数券の提案")],
+    ["total", "newVisits", "avg", "claimJu", "shinkyuVisits", "grand", "boardSales", "goods", null]);
 });
