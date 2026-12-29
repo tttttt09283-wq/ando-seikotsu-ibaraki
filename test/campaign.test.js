@@ -104,6 +104,14 @@ test("お正月の運だめし：特典6種、LINEの文章に企画名が入る
   assert.equal(new Set(N.gifts.map((g) => g.key)).size, 7);
   // 超大吉の特典はフリーパス3ヶ月無料だけ
   assert.equal(N.gifts.filter((g) => g.super).map((g) => g.name).join("/"), "フリーパス 3ヶ月無料");
+  // おトク額の表示
+  assert.equal(JSON.stringify(L.priceOf(L.giftOf("newyear2027", "ems"))), JSON.stringify({ normal: "通常3,600円", now: "0円", save: "3,600円分おトク", saveYen: 3600 }));
+  assert.equal(L.priceOf(L.giftOf("newyear2027", "half")).now, "1,800円");
+  assert.equal(L.priceOf(L.giftOf("newyear2027", "half")).save, "1,800円分おトク");
+  assert.equal(L.priceOf(L.giftOf("newyear2027", "freepass3")).save, "38,000円分おトク");
+  assert.equal(L.priceOf({ name: "値段なし" }), null);
+  assert.equal(L.maxSaveOf("newyear2027"), 3600);
+  assert.equal(L.maxSaveOf("newyear2027", true), 38000);
   const msg = L.lineMessage(L.clinicByCode("katano"), L.giftOf("newyear2027", "ems"), "KTAB-CDEF", N.label);
   assert.doesNotMatch(msg, /交野院さん/); assert.match(msg, /お正月の運だめしで「EMS 無料」/);
   // 企画名を渡さないときはクリスマス（既存の呼び方）
