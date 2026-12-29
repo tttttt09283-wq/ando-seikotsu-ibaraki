@@ -99,6 +99,15 @@
   @media (prefers-reduced-motion:reduce){.sg .rays,.sg .sp{animation:none}.sg .god,.sg .big,.sg .sub,.sg .go{animation-duration:.01s;animation-delay:0s}}
   .res-fortune.gold{color:#c9a24a;text-shadow:0 2px 0 #7a1016,0 0 14px rgba(255,214,90,.8)}
   .coupon .lbl.gold{background:linear-gradient(135deg,#e9c35a,#b8862a);box-shadow:0 0 10px rgba(201,162,74,.8)}
+  /* おトク額 */
+  .pr{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px;font-size:12.5px;color:var(--sub)}
+  .pr s{color:#9a8a80}
+  .pr span.now{color:var(--red);font-weight:800;font-size:15px}
+  .pr span.sv{background:#fff3c4;color:#8a5a00;border:1px solid #e9c35a;border-radius:10px;padding:0 8px;font-weight:800;font-size:12px;white-space:nowrap}
+  .coupon .pr{justify-content:center;margin:0 0 6px}
+  .otoku{margin:6px auto 12px;text-align:center;font-weight:800;color:var(--red);font-size:16px;line-height:1.5}
+  .otoku em{font-style:normal;font-size:24px;color:#b8282e;background:linear-gradient(transparent 62%,#ffe27a 62%)}
+  .otoku small{display:block;font-size:12.5px;color:#8a5a00;font-weight:700}
   .hidden{display:none}
   .modal{position:fixed;inset:0;background:rgba(40,20,10,.5);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
   .modal .box{background:#fff;border-radius:14px;padding:20px 18px;max-width:360px;width:100%;text-align:center}
@@ -142,6 +151,7 @@
       </svg>
       <svg id="wheel" viewBox="-110 -110 220 220" role="img" aria-label="運だめしルーレット"></svg>
     </div>
+    <p class="otoku" id="otoku"></p>
     <button class="btn" id="spinBtn">ルーレットを回す</button>
     <p class="note">回せるのはおひとり1回です</p>
   </section>
@@ -164,6 +174,7 @@
     <div class="coupon">
       <span class="lbl" id="cpFortune"></span>
       <div class="bnf" id="cpBenefit"></div>
+      <div id="cpPrice"></div>
       <div class="code" id="cpCode"></div>
       <dl>
         <dt>引いた日</dt><dd id="cpDate"></dd>
@@ -291,6 +302,14 @@ function pt(deg, r){ const a = (deg - 90) * Math.PI / 180; return [r * Math.cos(
   $('wheel').innerHTML = s;
 })();
 
+/* ---- おトク額の表示 ---- */
+const priceHtml = b => { const p = L.priceOf(b); return p ? `<span class="pr"><s>${p.normal}</s>→<span class="now">${p.now}</span><span class="sv">${p.save}</span></span>` : ''; };
+(function drawOtoku(){
+  const m = L.maxSaveOf(CAMPAIGN.id), sup = L.maxSaveOf(CAMPAIGN.id, true);
+  if (!m) return $('otoku').remove();
+  $('otoku').innerHTML = `特典は最大 <em>${m.toLocaleString('ja-JP')}円分</em> おトク！` + (sup > m ? `<small>🌟 幻の超大吉は ${sup.toLocaleString('ja-JP')}円分のフリーパス</small>` : '');
+})();
+
 /* ---- 出る特典の一覧 ---- */
 (function drawList(){
   const keys = Object.keys(CONFIG.benefits);
@@ -298,7 +317,7 @@ function pt(deg, r){ const a = (deg - 90) * Math.PI / 180; return [r * Math.cos(
   $('scroller').innerHTML = keys.map(k => {
     const b = CONFIG.benefits[k];
     const tags = Object.keys(CONFIG.fortunes).filter(f => CONFIG.fortunes[f].benefits.includes(k)).map(f => `<i>${f}</i>`).join('');
-    return `<div class="pc"><div class="pic"><div class="tag">${tags}</div>${ICONS[b.icon].replace(/width="\d+" height="\d+"/, 'width="80" height="64"')}</div><div class="bd"><b>${b.name}</b><p>${b.desc}</p></div></div>`;
+    return `<div class="pc"><div class="pic"><div class="tag">${tags}</div>${ICONS[b.icon].replace(/width="\d+" height="\d+"/, 'width="80" height="64"')}</div><div class="bd"><b>${b.name}</b><p>${b.desc}</p>${priceHtml(b)}</div></div>`;
   }).join('');
 })();
 
@@ -344,7 +363,7 @@ function showPick(st){
   $('karada').innerHTML = f.karada;
   $('opts').innerHTML = f.benefits.map(k => {
     const b = CONFIG.benefits[k];
-    return `<button class="opt" data-k="${k}" aria-pressed="false"><span class="ic">${ICONS[b.icon]}</span><span class="tx"><b>${b.name}</b><span>${b.desc}</span></span><span class="rd"></span></button>`;
+    return `<button class="opt" data-k="${k}" aria-pressed="false"><span class="ic">${ICONS[b.icon]}</span><span class="tx"><b>${b.name}</b><span>${b.desc}</span>${priceHtml(b)}</span><span class="rd"></span></button>`;
   }).join('');
   let chosen = null;
   $('opts').querySelectorAll('.opt').forEach(el => el.onclick = () => {
@@ -377,6 +396,7 @@ function showCoupon(st){
   $('cpFortune').textContent = st.fortune;
   $('cpFortune').classList.toggle('gold', !!CONFIG.fortunes[st.fortune].super);
   $('cpBenefit').textContent = CONFIG.benefits[st.benefit].name;
+  $('cpPrice').innerHTML = priceHtml(CONFIG.benefits[st.benefit]);
   $('cpCode').textContent = st.code;
   $('cpDate').textContent = st.date;
   $('cpExpire').textContent = CONFIG.expire + ' まで';

@@ -48,17 +48,25 @@
       id:"newyear2027", name:"2027 お正月 運だめし", label:"お正月の運だめし", path:"/omikuji", expire:"2027年2月28日", offerCount:3,
       shareText:"スマホでルーレットを回すと、運勢と特典が出るよ！",
       gifts:[
-        {key:"half",    name:"施術1回 半額",      desc:"次回の施術料金が半額になります。",           icon:"ticket"},
-        {key:"ext10",   name:"施術時間 10分延長", desc:"料金そのままで、施術を10分長くします。",       icon:"clock", extra:10},
-        {key:"pelvis",  name:"骨盤チェック 無料", desc:"骨盤のゆがみをくわしく確かめます。",          icon:"pelvis"},
-        {key:"posture", name:"姿勢分析 無料",     desc:"写真で姿勢をはかり、結果をお渡しします。",    icon:"posture"},
-        {key:"ems",     name:"EMS 無料",          desc:"電気の刺激で、筋肉をしっかり動かします。",     icon:"ems", extra:20},
-        {key:"stretch", name:"セルフケア指導",    desc:"ご自宅でできるストレッチをお伝えします。",    icon:"stretch"},
+        {key:"half",    name:"施術1回 半額",      desc:"次回の施術料金が半額になります。",           icon:"ticket", normal:3600, price:1800},
+        {key:"ext10",   name:"施術時間 10分延長", desc:"料金そのままで、施術を10分長くします。",       icon:"clock", extra:10, normal:3600, price:0},
+        {key:"pelvis",  name:"骨盤チェック 無料", desc:"骨盤のゆがみをくわしく確かめます。",          icon:"pelvis", normal:3600, price:0},
+        {key:"posture", name:"姿勢分析 無料",     desc:"写真で姿勢をはかり、結果をお渡しします。",    icon:"posture", normal:3600, price:0},
+        {key:"ems",     name:"EMS 無料",          desc:"電気の刺激で、筋肉をしっかり動かします。",     icon:"ems", extra:20, normal:3600, price:0},
+        {key:"stretch", name:"セルフケア指導",    desc:"ご自宅でできるストレッチをお伝えします。",    icon:"stretch", normal:3600, price:0},
         // 超大吉（1%・院ごとに1人だけ）にだけ出る特典。super:true
-        {key:"freepass3", name:"フリーパス 3ヶ月無料", desc:"3ヶ月のあいだ、施術を無料で受けられるフリーパスです。", icon:"pass", super:true},
+        {key:"freepass3", name:"フリーパス 3ヶ月無料", desc:"姿勢矯正・骨盤矯正・ストレッチが、3ヶ月やり放題になります。", icon:"pass", super:true, normal:38000, price:0},
       ],
     },
   };
+  // 特典の「通常〇〇円 → 〇円」「〇〇円分おトク」。normal（通常の税込価格）が無い特典は null
+  const yen=n=>Number(n).toLocaleString("ja-JP")+"円";
+  const priceOf=g=>{
+    if(!g||!(g.normal>0))return null;
+    const price=Math.max(0,Number(g.price)||0), save=g.normal-price;
+    return {normal:"通常"+yen(g.normal), now:price?yen(price):"0円", save:yen(save)+"分おトク", saveYen:save};
+  };
+  const maxSaveOf=(campaign,superToo)=>((CAMPAIGNS[campaign]||{}).gifts||[]).filter(g=>superToo||!g.super).reduce((m,g)=>Math.max(m,(priceOf(g)||{saveYen:0}).saveYen),0);
   const giftOf=(campaign,key)=>((CAMPAIGNS[campaign]||{}).gifts||[]).find(g=>g.key===key)||null;
 
   // 重みつきで、重ならないように n 個えらぶ（rand は 0以上1未満を返す関数）
@@ -286,6 +294,6 @@
     return /^[a-z0-9_-]{1,20}$/.test(v)?v:null;
   }
 
-  const api={usedOf,CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,giftExtra,bookingLink,bookingRefOf,extraFor,bookingNote,howKnowOf,bookedCodesOf,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
+  const api={priceOf,maxSaveOf,usedOf,CLINICS,clinicByCode,CAMPAIGNS,giftOf,drawOffers,drawOffersFor,makeCode,lineMessage,lineSendUrl,redeemView,giftExtra,bookingLink,bookingRefOf,extraFor,bookingNote,howKnowOf,bookedCodesOf,bonusEligible,bonusOptions,threadsPostUrl,shareMessage,lineShareUrl,viaOf,refOf,viaLabel,summarize,csvOf,pct};
   if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.CampaignLogic=api;
 })(typeof window!=="undefined"?window:globalThis);
