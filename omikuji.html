@@ -108,6 +108,8 @@
   .otoku{margin:6px auto 12px;text-align:center;font-weight:800;color:var(--red);font-size:16px;line-height:1.5}
   .otoku em{font-style:normal;font-size:24px;color:#b8282e;background:linear-gradient(transparent 62%,#ffe27a 62%)}
   .otoku small{display:block;font-size:12.5px;color:#8a5a00;font-weight:700}
+  .btn.use{margin-top:12px;background:#fff;color:var(--red);border:2px solid var(--red);box-shadow:none;font-size:16px;padding:12px}
+  .usehint{font-size:12px;color:var(--sub);margin-top:6px}
   .hidden{display:none}
   .modal{position:fixed;inset:0;background:rgba(40,20,10,.5);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
   .modal .box{background:#fff;border-radius:14px;padding:20px 18px;max-width:360px;width:100%;text-align:center}
@@ -183,6 +185,10 @@
         <dt>使い方</dt><dd id="cpUse">次回のご来院時に1回かぎり</dd>
       </dl>
       <div class="show" id="cpShow">受付でこの画面をお見せください</div>
+      <div id="cpUseBox">
+        <button class="btn use" id="cpUseBtn" type="button">この特典を使う</button>
+        <p class="usehint" id="cpUseHint">ご来院時に、受付スタッフの前で押してください</p>
+      </div>
       <div class="stamp hidden" id="cpStamp"></div>
     </div>
     <div class="karada" id="karada2" style="text-align:left"></div>
@@ -207,6 +213,14 @@
   <div class="list-h"><h2>出る特典<small id="bnfCount"></small></h2></div>
   <p class="note" style="text-align:left;margin:0">指で横にスライドすると、ほかの特典が見られます。</p>
   <div class="scroller" id="scroller"></div>
+
+  <div class="modal hidden" id="useModal" role="dialog" aria-modal="true">
+    <div class="box">
+      <p><b id="umName"></b><span id="umText">受付スタッフの前で押してください。<br>使うと「使用済み」になり、元に戻せません。</span></p>
+      <div class="row"><button class="btn sub" id="umNo" type="button">もどる</button><button class="btn" id="umYes" type="button" style="font-size:16px;padding:12px">使う</button></div>
+      <p class="usehint hidden" id="umErr" style="color:var(--red)">つながりませんでした。受付にお声がけください。</p>
+    </div>
+  </div>
 
   <div class="modal hidden" id="modal" role="dialog" aria-modal="true">
     <div class="box">
@@ -425,7 +439,7 @@ function showCoupon(st){
   else $('bookBtn').classList.add('hidden');
   $('shareBtn').onclick = () => share(st);
   show('couponView');
-  showUsed(st); watchUsed(st);
+  setupUseButton(st); showUsed(st); watchUsed(st);
 }
 
 /* ---- 来院で使ったか（受付で「使用済み」にしたら、この画面にもスタンプが出る） ---- */
@@ -443,6 +457,29 @@ function showUsed(st){
   $('cpShow').textContent = on ? (pass ? 'フリーパス期間中は、ご来院ごとに受付でこの画面をお見せください' : 'ご利用ありがとうございました！') : '受付でこの画面をお見せください';
   $('bookCta').classList.toggle('hidden', on && !pass); // 使ったあとは特典つきの予約ボタンを出さない（フリーパスは期間中も予約する）
   if (pass) document.querySelector('#couponView .coupon').classList.remove('used'); // フリーパスは取り消し線を付けない
+  $('cpUseBox').classList.toggle('hidden', on);
+  $('cpUseBtn').textContent = pass ? 'フリーパスを開始する' : 'この特典を使う';
+}
+/* ---- 患者様のスマホの「使う」ボタン（受付スタッフの前で押してもらう） ---- */
+function setupUseButton(st){
+  const pass = !!(CONFIG.fortunes[st.fortune] && CONFIG.fortunes[st.fortune].super);
+  $('cpUseBtn').onclick = () => {
+    $('umName').textContent = CONFIG.benefits[st.benefit].name;
+    $('umText').innerHTML = pass ? '受付スタッフの前で押してください。<br>押した日から3ヶ月間のフリーパスが始まります。' : '受付スタッフの前で押してください。<br>使うと「使用済み」になり、元に戻せません。';
+    $('umYes').textContent = pass ? '開始する' : '使う';
+    $('umErr').classList.add('hidden'); $('umYes').disabled = false;
+    $('useModal').classList.remove('hidden');
+  };
+  $('umNo').onclick = () => $('useModal').classList.add('hidden');
+  $('umYes').onclick = async () => {
+    $('umYes').disabled = true;
+    const r = await rpc('use_campaign_code', { code: st.code, visitor_id: st.visitor, which: 'main' });
+    const u = r && r.ok ? L.usedOf(r) : null;
+    if (!u || u.main == null){ $('umErr').classList.remove('hidden'); $('umYes').disabled = false; return; }
+    st.used = { main: u.main }; save(st); showUsed(st);
+    $('useModal').classList.add('hidden');
+    document.querySelector('#couponView .coupon').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 }
 function checkUsed(st){
   if (!st.code || !st.visitor) return;
