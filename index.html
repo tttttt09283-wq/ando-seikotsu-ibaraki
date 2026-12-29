@@ -1270,9 +1270,36 @@ function readMonthGoal(storeKey,month){
     delete out.claim;
     return out; }catch(e){ return null; }
 }
+// 月の目標ボードの、スタッフごとの実績（売上＝会計で項目ごとに選んだ担当で分けた額、人数＝会計のあった予約の担当の人数）
+function boardStaffActuals(payments,bookings,storeId,from,to){
+  const bk={}; (bookings||[]).forEach(b=>{ bk[b.id]=b; });
+  const inStore=p=>storeId==null||p.booking_id==null||((bk[p.booking_id]||{}).store_id||1)===storeId;
+  const staffSales={}, visits={};
+  (payments||[]).forEach(p=>{
+    if(!p.payment_date||p.payment_date<from||p.payment_date>to||!inStore(p)) return;
+    const b=bk[p.booking_id];
+    splitPaymentByStaff(p,b?b.staff_id:p.staff_id).forEach(x=>{ staffSales[x.staffId]=(staffSales[x.staffId]||0)+x.total; });
+    if(!p.is_refund&&b){ (visits[b.staff_id]=visits[b.staff_id]||new Set()).add(p.booking_id); }
+  });
+  return {staffSales,staffVisits:Object.fromEntries(Object.entries(visits).map(([k,v])=>[k,v.size]))};
+}
+// 個人マンダラ・目標で使う：その月に、このスタッフの行がある月の目標ボード（院ごと）の目標と実績
+function boardForStaff(staffId,month,payments,bookings,stores){
+  const list=(stores&&stores.length?stores:[{id:1,name:""}]);
+  for(const st of list){
+    const g=readMonthGoal(String(st.id),month); if(!g) continue;
+    const row=(g.staff||[]).find(x=>Number(x.staffId)===Number(staffId)); if(!row) continue;
+    const num=v=>{ const n=Number(String(v==null?"":v).replace(/[^\d.-]/g,"")); return Number.isFinite(n)?n:0; };
+    const {from,to}=window.StaffGoals.monthRange(month);
+    const a=boardStaffActuals(payments,bookings,st.id,from,to);
+    return {storeId:st.id,storeName:String(st.name||"").replace(/^あんど整骨院\s*/,""),theme:g.theme||"",note:row.note||"",
+      goal:{sales:num(row.sales),visits:num(row.visits)},actual:{sales:a.staffSales[staffId]||0,visits:a.staffVisits[staffId]||0}};
+  }
+  return null;
+}
 // ===== 月の目標ボード：個人のKPI・KDI（チェックした人だけ）と、個人の振り返り報告 =====
 // KPI・KDIは「個人マンダラ・目標」（staff_goals）のもの。ここでは見るだけ（編集は個人マンダラ・目標の画面）
-function StaffMonthKpi({staffId,month,payments,bookings}){
+function StaffMonthKpi({staffId,month,payments,bookings,board}){
   const SG=window.StaffGoals;
   const year=Number(month.slice(0,4));
   const [goals,setGoals]=React.useState(null);
@@ -1295,7 +1322,7 @@ function StaffMonthKpi({staffId,month,payments,bookings}){
   const kgis=goals.filter(x=>x.level==="KGI"), kpis=goals.filter(x=>x.level==="KPI"), kdis=goals.filter(x=>x.level==="KDI");
   const orphanKdi=kdis.filter(d=>!kpis.some(k=>k.id===d.parent_id));
   const name=((STAFF_ACCOUNTS.find(x=>x.id===staffId)||{}).name)||"";
-  const rowOf=(x,indent)=><MandalaGoalRow key={x.id} g={x} indent={indent} month={month} summaryRow={summaryRow} canEdit={false} cellTitle={cellTitle} onSaveResult={()=>{}} onEdit={()=>{}} onDelete={()=>{}}/>;
+  const rowOf=(x,indent)=><MandalaGoalRow key={x.id} g={x} indent={indent} month={month} summaryRow={summaryRow} board={board} canEdit={false} cellTitle={cellTitle} onSaveResult={()=>{}} onEdit={()=>{}} onDelete={()=>{}}/>;
   return(
     <div style={{background:"#f8fafc",border:"1px solid #e2e8f0",borderRadius:10,padding:"8px 4px"}}>
       <div style={{fontSize:12.5,fontWeight:800,color:"#1e3a5f",padding:"2px 10px 6px"}}>📊 {name} の{Number(month.slice(5))}月のKGI・KPI・KDI <span style={{fontWeight:600,color:"#94a3b8"}}>（編集は「個人マンダラ・目標」で）</span></div>
@@ -1444,20 +1471,12 @@ function MonthGoalPanel({payments,bookings,stores,todayStr,staffStoreMap,user,is
   function monthActual(from,to){
     if(!SR) return null;
     const r=SR.buildReport(payments||[],{from,to,storeId,bookings:bookings||[]});
-    const bk={}; (bookings||[]).forEach(b=>{ bk[b.id]=b; });
-    const inStore=p=>storeId==null||p.booking_id==null||((bk[p.booking_id]||{}).store_id||1)===storeId;
-    const staffSales={}, staffVisits={};
-    (payments||[]).forEach(p=>{
-      if(!p.payment_date||p.payment_date<from||p.payment_date>to||!inStore(p)) return;
-      const b=bk[p.booking_id];
-      splitPaymentByStaff(p,b?b.staff_id:p.staff_id).forEach(x=>{ staffSales[x.staffId]=(staffSales[x.staffId]||0)+x.total; });
-      if(!p.is_refund&&b){ (staffVisits[b.staff_id]=staffVisits[b.staff_id]||new Set()).add(p.booking_id); }
-    });
+    const {staffSales,staffVisits}=boardStaffActuals(payments,bookings,storeId,from,to);
     const claimJu=r.dept.ju.claim||0, claimAcu=r.dept.acu.claim||0, claim=claimJu+claimAcu;
     // カルテ枚数・カルテ単価（月次KPIと同じ：保険のカルテ（柔整・鍼灸）の実人数、カルテ単価＝（窓口＋請求）÷カルテ枚数）
     const kp=SR.buildMonthlyKpi?SR.buildMonthlyKpi(payments||[],{months:[from.slice(0,7)],storeId,bookings:bookings||[],today:todayStr})[0]:null;
     const karte=kp?kp.karte:null, karteUnit=kp&&kp.karte?(r.total.amount+(r.dept.ju.claim||0)+(r.dept.acu.claim||0))/kp.karte:null;
-    return {karte,karteUnit,window:r.total.amount,claim,claimJu,claimAcu,juVisits:r.dept.ju.visits,acuVisits:r.dept.acu.visits,total:r.total.amount+claim,visits:r.total.count,newPatients:(r.visitClass.new||{}).count||0,staffSales,staffVisits:Object.fromEntries(Object.entries(staffVisits).map(([k,v])=>[k,v.size]))};
+    return {karte,karteUnit,window:r.total.amount,claim,claimJu,claimAcu,juVisits:r.dept.ju.visits,acuVisits:r.dept.acu.visits,total:r.total.amount+claim,visits:r.total.count,newPatients:(r.visitClass.new||{}).count||0,staffSales,staffVisits};
   }
   const act=React.useMemo(()=>monthActual(from,to),[payments,bookings,from,to,storeId]);
   // 先月（実績と、保存してあれば先月の目標）
@@ -1585,7 +1604,7 @@ function MonthGoalPanel({payments,bookings,stores,todayStr,staffStoreMap,user,is
                   style={{fontSize:11.5,fontWeight:800,padding:"3px 8px",borderRadius:12,cursor:"pointer",fontFamily:"inherit",border:"1px solid "+REFLECT_STATUS[rf?rf.status:"none"].bd,background:REFLECT_STATUS[rf?rf.status:"none"].bg,color:REFLECT_STATUS[rf?rf.status:"none"].fg}}>{REFLECT_STATUS[rf?rf.status:"none"].label}</button>}</td>
                 <td style={{padding:"6px"}}><button type="button" onClick={()=>upd({staff:g.staff.filter((_,j)=>j!==i)})} aria-label="この行を消す" style={{border:"none",background:"none",color:"#94a3b8",cursor:"pointer",fontSize:16}}>✕</button></td>
               </tr>
-              {sid!=null&&openKpi[sid]&&<tr style={{borderBottom:"1px solid #f1f5f9"}}><td colSpan={9} style={{padding:"0 6px 10px 36px"}}><StaffMonthKpi staffId={sid} month={month} payments={payments} bookings={bookings}/></td></tr>}
+              {sid!=null&&openKpi[sid]&&<tr style={{borderBottom:"1px solid #f1f5f9"}}><td colSpan={9} style={{padding:"0 6px 10px 36px"}}><StaffMonthKpi staffId={sid} month={month} payments={payments} bookings={bookings} board={{goal:{sales:num(s.sales),visits:num(s.visits)},actual:act?{sales:act.staffSales[sid]||0,visits:act.staffVisits[sid]||0}:null}}/></td></tr>}
               </React.Fragment>; })}
           </tbody>
         </table></div>
@@ -5553,7 +5572,8 @@ function DailyReportPanel({bookings,payments,stores,todayStr,refunds,onOpenPos,o
     });
     // 再診＝前回の来院から1ヶ月以上空いた方（前回来院日の1ヶ月後の日付以降に来院）
     const addMonth=ds=>{const d=new Date(ds+"T00:00:00");d.setMonth(d.getMonth()+1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");};
-    const blank=()=>({sales:0,ins:0,juIns:0,acuIns:0,jifee:0,insCount:0,juCount:0,hariCount:0,jihiOnlyCount:0,visits:0,newPt:0,returnPt:0,monthFirst:0,keepPt:0,
+    const claimsByDay=window.SalesReport.dailyClaims(payments,{from:`${ym}-01`,to:`${ym}-${String(days).padStart(2,"0")}`,storeId,bookings});
+    const blank=()=>({grand:0,claim:0,claimJu:0,claimAcu:0,sales:0,ins:0,juIns:0,acuIns:0,jifee:0,insCount:0,juCount:0,hariCount:0,jihiOnlyCount:0,visits:0,newPt:0,returnPt:0,monthFirst:0,keepPt:0,
       makiNew:0,makiCont:0,makiSales:0,jibaiNew:0,jibaiCont:0,jibaiSales:0,cancel:0,booked:0});
     const out=[];
     for(let d=1;d<=days;d++){
@@ -5609,6 +5629,9 @@ function DailyReportPanel({bookings,payments,stores,todayStr,refunds,onOpenPos,o
         else if(karteIds.has(id)) r.monthFirst++;                         // 今月初：当日カルテ管理料をいただいた方（新患・再診以外）
         else r.keepPt++;                                                  // 月内2回目以降（カルテ管理料なし）
       });
+      // 保険請求（見込み）：総合売上日報・月次KPIと同じ計算（その日の柔整・鍼灸の請求する来院 × 1回の金額）
+      const dc=claimsByDay[ds]||{};
+      r.claimJu=dc.claimJu||0; r.claimAcu=dc.claimAcu||0; r.claim=r.claimJu+r.claimAcu; r.grand=r.sales+r.claim;
       const dayBookings=storeBookings.filter(b=>b.date===ds);
       r.booked=dayBookings.length;
       r.cancel=dayBookings.filter(b=>b.cancelled).length;
@@ -5617,13 +5640,17 @@ function DailyReportPanel({bookings,payments,stores,todayStr,refunds,onOpenPos,o
     return out;
   },[bookings,payments,storeId,ym,firstStoreId]);
 
-  const sumKeys=["sales","ins","juIns","acuIns","jifee","insCount","juCount","hariCount","jihiOnlyCount","visits","newPt","returnPt","monthFirst","keepPt","makiNew","makiCont","makiSales","jibaiNew","jibaiCont","jibaiSales","cancel","booked"];
+  const sumKeys=["grand","claim","claimJu","claimAcu","sales","ins","juIns","acuIns","jifee","insCount","juCount","hariCount","jihiOnlyCount","visits","newPt","returnPt","monthFirst","keepPt","makiNew","makiCont","makiSales","jibaiNew","jibaiCont","jibaiSales","cancel","booked"];
   const total={};
   sumKeys.forEach(k=>{total[k]=rows.reduce((s,r)=>s+(r[k]||0),0);});
   const cancelRate=r=>r.booked>0?(r.cancel/r.booked*100).toFixed(1)+"%":"-";
 
   const COLS=[
-    {h:"総売上",f:r=>fmt(r.sales)},
+    {h:"総売上",f:r=>fmt(r.grand)},
+    {h:"窓口合計売上",f:r=>fmt(r.sales)},
+    {h:"請求合計",f:r=>fmt(r.claim)},
+    {h:"柔整請求",f:r=>fmt(r.claimJu)},
+    {h:"鍼灸請求",f:r=>fmt(r.claimAcu)},
     {h:"保険窓口",f:r=>fmt(r.ins)},
     {h:"保険窓口（柔整）",f:r=>fmt(r.juIns)},
     {h:"保険窓口（鍼灸）",f:r=>fmt(r.acuIns)},
@@ -5677,6 +5704,7 @@ function DailyReportPanel({bookings,payments,stores,todayStr,refunds,onOpenPos,o
         </button>
       </div>
       <div style={{fontSize:11,color:"#94a3b8",marginBottom:10,lineHeight:1.6}}>
+        総売上＝窓口合計売上＋請求合計。請求（柔整・鍼灸）は見込みで、保険の来院1回につき1,000円です（鍼灸の償還払いは入れません。総合売上日報・月次KPIと同じ計算）。
         会計（POS）のデータから自動で集計しています。巻き爪・自賠は、会計画面の「巻き爪・自賠」ボタンで追加した分から数えます（導入前の会計は0件になります）。
         保険対応件数＝会計画面で施術区分（保険診療／鍼灸併用／鍼灸のみ）を選んだ会計の件数／自費のみ件数＝施術区分が未選択の会計の件数（右端の列）／新患＝その院で初めて予約した患者様／再診＝前回の来院から1ヶ月以上空いて来院した患者様／今月初＝当日カルテ管理料をいただいた患者様（新患・再診を除く）／月内2回目以降＝それ以外の来院（カルテ管理料なし）。
       </div>
@@ -18089,14 +18117,14 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
       .sort((a,b)=>b.churn.length-a.churn.length||(a.staffId||999)-(b.staffId||999));
   },[churnByKey,bookings,todayStr,from,to,storeId,firstSid,churnRulesKey]);
   const sum=k=>rows.reduce((a,r)=>a+(r[k]||0),0);
-  const totalRow={total:sum("total"),visits:sum("visits"),tech:sum("tech"),techVisits:sum("techVisits"),goods:sum("goods"),goodsVisits:sum("goodsVisits"),newVisits:sum("newVisits"),repeatVisits:sum("repeatVisits"),judoVisits:sum("judoVisits"),shinkyuVisits:sum("shinkyuVisits")};
+  const totalRow={total:sum("total"),visits:sum("visits"),tech:sum("tech"),techVisits:sum("techVisits"),goods:sum("goods"),goodsVisits:sum("goodsVisits"),newVisits:sum("newVisits"),repeatVisits:sum("repeatVisits"),judoVisits:sum("judoVisits"),shinkyuVisits:sum("shinkyuVisits"),claimJu:sum("claimJu"),claimAcu:sum("claimAcu"),claim:sum("claim"),grand:sum("grand")};
   const avgOf=(s,v)=>v?Math.round(s/v):0;
 
   function exportCsv(){
-    const head=["順位","スタッフ名","総合売上","総合客数","総合客単価","技術売上","技術客数","技術客単価","商品売上","商品客数","商品客単価","売上比率(%)","新規客数","再来客数","柔整保険","鍼灸保険"];
+    const head=["順位","スタッフ名","総合売上","総合客数","総合客単価","技術売上","技術客数","技術客単価","商品売上","商品客数","商品客単価","売上比率(%)","新規客数","再来客数","柔整保険","鍼灸保険","柔整請求(見込み)","鍼灸請求(見込み)","請求合計","総合計(売上+請求)"];
     const ch=Object.fromEntries(churnRows.map(c=>[String(c.staffId),c]));
     head.push("離反数","離反率(%)","離反のうち戻った",`いま来ていない${churnRules.band1}日以上`,`${churnRules.band2}日以上`,`${churnRules.band3}日以上`);
-    const lines=[head,...rows.map(r=>{ const c=ch[String(r.staffId)]; return [r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits,r.judoVisits,r.shinkyuVisits,
+    const lines=[head,...rows.map(r=>{ const c=ch[String(r.staffId)]; return [r.rank,nameOf(r.staffId),r.total,r.visits,r.avg,r.tech,r.techVisits,r.techAvg,r.goods,r.goodsVisits,r.goodsAvg,r.share,r.newVisits,r.repeatVisits,r.judoVisits,r.shinkyuVisits,r.claimJu,r.claimAcu,r.claim,r.grand,
       c?c.churn.length:0,c&&c.rate!=null?(c.rate*100).toFixed(1):"",c?c.back:0,c?c.bands.d20:0,c?c.bands.d60:0,c?c.bands.d90:0]; })]
       .map(cols=>cols.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(","));
     const blob=new Blob(["﻿"+lines.join("\n")],{type:"text/csv;charset=utf-8;"});
@@ -18138,11 +18166,13 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
               <th style={th} colSpan={3}>総合</th><th style={th} colSpan={3}>技術</th><th style={th} colSpan={3}>商品</th>
               <th style={th} rowSpan={2}>売上<br/>比率</th><th style={th} rowSpan={2}>新規</th><th style={th} rowSpan={2}>再来</th>
               <th style={th} colSpan={2}>客数のうち保険</th>
+              <th style={{...th,background:"#ede9fe"}} colSpan={3}>保険請求（見込み）</th>
+              <th style={{...th,background:"#dcfce7"}} rowSpan={2}>総合計<br/>（売上＋請求）</th>
             </tr>
-            <tr>{["売上","客数","客単価","売上","客数","客単価","売上","客数","客単価","柔整","鍼灸"].map((h,i)=><th key={i} style={th}>{h}</th>)}</tr>
+            <tr>{["売上","客数","客単価","売上","客数","客単価","売上","客数","客単価","柔整","鍼灸"].map((h,i)=><th key={i} style={th}>{h}</th>)}{["柔整","鍼灸","請求計"].map(h=><th key={h} style={{...th,background:"#ede9fe"}}>{h}</th>)}</tr>
           </thead>
           <tbody>
-            {rows.length===0&&<tr><td colSpan={16} style={{...td,textAlign:"center",color:"#94a3b8"}}>この期間の会計はありません</td></tr>}
+            {rows.length===0&&<tr><td colSpan={20} style={{...td,textAlign:"center",color:"#94a3b8"}}>この期間の会計はありません</td></tr>}
             {rows.map(r=>(
               <tr key={r.staffId}>
                 <td style={{...td,textAlign:"center",fontWeight:800,background:"#fdf2f4"}}>{r.rank}位</td>
@@ -18152,6 +18182,8 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
                 <td style={{...td,...hl("goods")}}>{summaryYen(r.goods)}</td><td style={{...td,...hl("goodsVisits")}}>{r.goodsVisits}</td><td style={{...td,...hl("goodsAvg")}}>{summaryYen(r.goodsAvg)}</td>
                 <td style={td}>{r.share}%</td><td style={{...td,...hl("newVisits")}}>{r.newVisits}</td><td style={{...td,...hl("repeatVisits")}}>{r.repeatVisits}</td>
                 <td style={td}>{r.judoVisits}</td><td style={td}>{r.shinkyuVisits}</td>
+                <td style={{...td,...hl("claimJu")}}>{summaryYen(r.claimJu)}</td><td style={{...td,...hl("claimAcu")}}>{summaryYen(r.claimAcu)}</td><td style={{...td,...hl("claim")}}>{summaryYen(r.claim)}</td>
+                <td style={{...td,fontWeight:800,color:"#047857",...hl("grand")}}>{summaryYen(r.grand)}</td>
               </tr>
             ))}
             {rows.length>0&&(
@@ -18162,6 +18194,8 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
                 <td style={td}>{summaryYen(totalRow.goods)}</td><td style={td}>{totalRow.goodsVisits}</td><td style={td}>{summaryYen(avgOf(totalRow.goods,totalRow.goodsVisits))}</td>
                 <td style={td}>100%</td><td style={td}>{totalRow.newVisits}</td><td style={td}>{totalRow.repeatVisits}</td>
                 <td style={td}>{totalRow.judoVisits}</td><td style={td}>{totalRow.shinkyuVisits}</td>
+                <td style={td}>{summaryYen(totalRow.claimJu)}</td><td style={td}>{summaryYen(totalRow.claimAcu)}</td><td style={td}>{summaryYen(totalRow.claim)}</td>
+                <td style={{...td,color:"#047857"}}>{summaryYen(totalRow.grand)}</td>
               </tr>
             )}
           </tbody>
@@ -18200,6 +18234,7 @@ function StaffSummaryPanel({payments,bookings,stores,todayStr}){
         </div>
       </div>}
       <div style={{fontSize:11,color:"#64748b",marginTop:8,lineHeight:1.7}}>
+        保険請求（見込み）＝保険の来院1回につき{((window.SalesReport&&window.SalesReport.CLAIM_PER_VISIT)||{ju:1000}).ju.toLocaleString()}円。柔整は保険の施術の担当、鍼灸は鍼灸保険の施術の担当に付けます（同じ来院は1回。鍼灸の償還払いは院から請求しないので入れません）。総合計＝総合売上＋請求。<br/>
         総合の客数＝担当した来院の数（予約の担当。同じ予約の会計が複数あっても1人。回数券・フリーパスの消化や無料体験など ¥0 の会計も数えます）。<br/>
         技術・商品の客数＝その区分の売上を担当した来院の数（ほかの担当の患者さんの施術を手伝った分も入ります）。客単価＝売上÷客数。<br/>
         商品＝会計の自費項目で「物販：」で始まるもの・物販の名前を含むもの。保険・自費施術・回数券・フリーパスなどは技術に入ります。新規＝その患者さんの初めての会計の日。
@@ -18224,12 +18259,14 @@ async function goalWrite(method,table,body,filters="",prefer="return=representat
   return text?JSON.parse(text):[];
 }
 
-function MandalaGoalRow({g,indent,month,summaryRow,canEdit,cellTitle,onSaveResult,onEdit,onDelete}){
+function MandalaGoalRow({g,indent,month,summaryRow,board,canEdit,cellTitle,onSaveResult,onEdit,onDelete}){
 const SG=window.StaffGoals;
 const input={padding:"7px 10px",border:"1.5px solid #e2e8f0",borderRadius:8,fontSize:13,fontFamily:"inherit"};
 const levelColor={KGI:"#dc2626",KPI:"#2563eb",KDI:"#059669"};
-  const actual=SG.actualOf(g,month,summaryRow);
-  const rate=SG.achievement(g.target,actual,g.direction);
+  const actual=SG.actualOf(g,month,summaryRow,board);
+  const target=SG.targetOf(g,board); // 空で、ボードの指標なら月の目標ボードの数字
+  const fromBoard=(g.target===null||g.target===undefined||g.target==="")&&target!=null;
+  const rate=SG.achievement(target,actual,g.direction);
   const r=(g.results||{})[month]||{};
   const [a,setA]=React.useState(r.actual??"");
   const [m,setM]=React.useState(r.memo||"");
@@ -18245,7 +18282,7 @@ const levelColor={KGI:"#dc2626",KPI:"#2563eb",KDI:"#059669"};
           指標：{(SG.METRICS[g.metric]||SG.METRICS.manual).label}{g.direction==="down"?"（少ないほど良い）":""}
         </div>
       </div>
-      <div style={{fontSize:13}}>目標 <b>{g.target===null||g.target===undefined?"—":`${summaryYen(g.target)}${unit}`}</b></div>
+      <div style={{fontSize:13}}>目標 <b>{target==null?"—":`${summaryYen(target)}${unit}`}</b>{fromBoard&&<div style={{fontSize:10,color:"#7c3aed"}}>（月の目標ボードから）</div>}</div>
       <div style={{fontSize:13}}>
         {g.metric==="manual"
           ? (canEdit?<input value={a} onChange={e=>setA(e.target.value)} inputMode="decimal" placeholder="実績" aria-label="実績" style={{...input,width:100}}/>:<span>実績 {actual===null?"—":summaryYen(actual)+unit}</span>)
@@ -18273,7 +18310,7 @@ const levelColor={KGI:"#dc2626",KPI:"#2563eb",KDI:"#059669"};
 
 
 // 個人マンダラ・目標：3×3のマンダラ（中心＝目標、周り＝重点テーマ）と、KGI→KPI→KDI の目標を月ごとに管理する
-function StaffMandalaPanel({user,isAdmin,payments,bookings,todayStr}){
+function StaffMandalaPanel({user,isAdmin,payments,bookings,todayStr,stores}){
   const SG=window.StaffGoals;
   const staffList=goalStaffList();
   const [staffId,setStaffId]=React.useState(staffList.some(s=>s.id===user.id)?user.id:(staffList[0]||{}).id);
@@ -18310,6 +18347,9 @@ function StaffMandalaPanel({user,isAdmin,payments,bookings,todayStr}){
     const {from,to}=SG.monthRange(month);
     return SG.summarize(payments,{from,to,storeOfBooking:bookingStoreLookup(bookings)}).find(r=>r.staffId===staffId)||null;
   },[payments,bookings,month,staffId]);
+  // 月の目標ボード（このスタッフの行がある院）の、その月の目標と実績。ボードを保存すると全端末に反映される
+  const boardVer=useSharedSettingsVersion();
+  const board=React.useMemo(()=>boardForStaff(staffId,month,payments,bookings,stores),[staffId,month,payments,bookings,stores,boardVer]);
 
   async function saveCell(){
     setSaving(true); setMsg("");
@@ -18323,7 +18363,7 @@ function StaffMandalaPanel({user,isAdmin,payments,bookings,todayStr}){
 
   function openNew(level,extra={}){
     const kgi=goals.find(g=>g.level==="KGI");
-    setForm({id:null,level,title:"",cell:level==="KGI"?0:(extra.cell??1),parent_id:extra.parent_id??(level==="KPI"&&kgi?kgi.id:null),metric:"manual",target:"",unit:"",direction:"up"});
+    setForm({id:null,level,title:"",cell:level==="KGI"?0:(extra.cell??1),parent_id:extra.parent_id??(level==="KPI"&&kgi?kgi.id:null),metric:"manual",target:"",unit:"",direction:"up",metricAuto:true});
   }
   async function saveGoal(){
     if(!form.title.trim()){ setMsg("⚠ 目標の名前を入れてください"); return; }
@@ -18377,6 +18417,21 @@ function StaffMandalaPanel({user,isAdmin,payments,bookings,todayStr}){
         {msg&&<span style={{fontSize:13,fontWeight:700,color:msg.startsWith("⚠")?"#dc2626":"#059669"}}>{msg}</span>}
       </div>
       {loadError&&<div style={{background:"#fef2f2",color:"#b91c1c",padding:12,borderRadius:10,marginBottom:12,fontSize:13}}>{loadError}</div>}
+      {/* 月の目標ボードの、この方のこの月の目標（ボードで保存すると全端末に反映） */}
+      <div style={{background:"#faf5ff",border:"1px solid #e9d5ff",borderRadius:12,padding:"12px 14px",marginBottom:12}}>
+        <div style={{fontWeight:800,fontSize:14,color:"#6b21a8",marginBottom:6}}>🎯 月の目標ボード{board?`（${board.storeName}）`:""}の{Number(month.slice(5))}月の目標{board&&board.theme?<span style={{fontWeight:600,color:"#7c3aed",marginLeft:8}}>テーマ：{board.theme}</span>:null}</div>
+        {!board?<div style={{fontSize:12.5,color:"#64748b"}}>この月の月の目標ボードに、{staff.name||"この方"}の行がまだありません（「月の目標ボード」で入れると、ここにも出ます）。</div>:(
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:8}}>
+            {[["売上（窓口）",board.goal.sales,board.actual.sales,v=>"¥"+Math.round(v).toLocaleString()],["人数",board.goal.visits,board.actual.visits,v=>Math.round(v)+"人"]].map(([l,goal,act,f])=>{ const rate=goal>0?Math.round(act/goal*1000)/10:null; const c=rate==null?"#94a3b8":rate>=100?"#059669":rate>=70?"#d97706":"#dc2626"; return(
+              <div key={l} style={{background:"white",borderRadius:10,padding:"8px 12px",border:"1px solid #ede9fe"}}>
+                <div style={{fontSize:11.5,color:"#64748b",fontWeight:700}}>{l}</div>
+                <div style={{fontSize:14}}>目標 <b>{goal>0?f(goal):"—"}</b>　実績 <b style={{color:"#0e7490"}}>{f(act)}</b></div>
+                {rate!=null&&<><div style={{fontSize:12,fontWeight:800,color:c}}>達成率 {rate}%</div><div style={{height:6,background:"#e2e8f0",borderRadius:3}}><div style={{height:6,width:Math.min(100,rate)+"%",background:c,borderRadius:3}}/></div></>}
+              </div>); })}
+            {board.note&&<div style={{background:"white",borderRadius:10,padding:"8px 12px",border:"1px solid #ede9fe",fontSize:13}}><div style={{fontSize:11.5,color:"#64748b",fontWeight:700}}>ボードのメモ</div>{board.note}</div>}
+          </div>)}
+        <div style={{fontSize:11,color:"#7c3aed",marginTop:6}}>KGI・KPIの指標を「月の目標ボードの売上」「月の目標ボードの人数」にして目標を空にすると、ボードの数字が毎月自動で目標になります。ボードの「☑」でも、この方のKGI・KPI・KDIが見られます。</div>
+      </div>
       {loading?<div style={{padding:24,textAlign:"center",color:"#94a3b8"}}>読み込み中...</div>:(
         <>
           {/* マンダラ 3×3 */}
@@ -18410,14 +18465,14 @@ function StaffMandalaPanel({user,isAdmin,payments,bookings,todayStr}){
               )}
             </div>
             {goals.length===0&&<div style={{padding:20,fontSize:13,color:"#94a3b8",textAlign:"center"}}>まだ目標がありません。{canEdit?"上のボタンから KGI（最終目標）→ KPI（重要指標）→ KDI（行動目標）の順に追加してください。":""}</div>}
-            {kgis.map(g=><MandalaGoalRow key={g.id} g={g} indent={0} month={month} summaryRow={summaryRow} canEdit={canEdit} cellTitle={cellTitle} onSaveResult={saveResult} onEdit={editGoal} onDelete={deleteGoal}/>)}
+            {kgis.map(g=><MandalaGoalRow key={g.id} g={g} indent={0} month={month} summaryRow={summaryRow} board={board} canEdit={canEdit} cellTitle={cellTitle} onSaveResult={saveResult} onEdit={editGoal} onDelete={deleteGoal}/>)}
             {kpis.map(k=>(
               <React.Fragment key={k.id}>
-                <MandalaGoalRow g={k} indent={16} month={month} summaryRow={summaryRow} canEdit={canEdit} cellTitle={cellTitle} onSaveResult={saveResult} onEdit={editGoal} onDelete={deleteGoal}/>
-                {kdis.filter(d=>d.parent_id===k.id).map(d=><MandalaGoalRow key={d.id} g={d} indent={36} month={month} summaryRow={summaryRow} canEdit={canEdit} cellTitle={cellTitle} onSaveResult={saveResult} onEdit={editGoal} onDelete={deleteGoal}/>)}
+                <MandalaGoalRow g={k} indent={16} month={month} summaryRow={summaryRow} board={board} canEdit={canEdit} cellTitle={cellTitle} onSaveResult={saveResult} onEdit={editGoal} onDelete={deleteGoal}/>
+                {kdis.filter(d=>d.parent_id===k.id).map(d=><MandalaGoalRow key={d.id} g={d} indent={36} month={month} summaryRow={summaryRow} board={board} canEdit={canEdit} cellTitle={cellTitle} onSaveResult={saveResult} onEdit={editGoal} onDelete={deleteGoal}/>)}
               </React.Fragment>
             ))}
-            {kdis.filter(d=>!kpis.some(k=>k.id===d.parent_id)).map(d=><MandalaGoalRow key={d.id} g={d} indent={16} month={month} summaryRow={summaryRow} canEdit={canEdit} cellTitle={cellTitle} onSaveResult={saveResult} onEdit={editGoal} onDelete={deleteGoal}/>)}
+            {kdis.filter(d=>!kpis.some(k=>k.id===d.parent_id)).map(d=><MandalaGoalRow key={d.id} g={d} indent={16} month={month} summaryRow={summaryRow} board={board} canEdit={canEdit} cellTitle={cellTitle} onSaveResult={saveResult} onEdit={editGoal} onDelete={deleteGoal}/>)}
           </div>
           <div style={{fontSize:11,color:"#64748b",lineHeight:1.7}}>
             KGI＝最終的に達成したい目標（例：月の総合売上 120万円）。KPI＝KGIにつながる重要な指標（例：新規客数 15人、客単価 5,000円）。KDI＝毎月の行動の目標（例：回数券の提案 30件）。<br/>
@@ -18452,7 +18507,7 @@ function StaffMandalaPanel({user,isAdmin,payments,bookings,todayStr}){
                   {Object.entries(SG.LEVELS).map(([k,l])=><option key={k} value={k}>{l}</option>)}
                 </select>
               </label>
-              <label style={{fontSize:12,fontWeight:700}}>目標の名前<input value={form.title} onChange={e=>setForm({...form,title:e.target.value})} maxLength={200} style={{...input,width:"100%",marginTop:4}} placeholder={form.level==="KGI"?"例：月の総合売上":form.level==="KPI"?"例：新規客数":"例：回数券の提案件数"}/></label>
+              <label style={{fontSize:12,fontWeight:700}}>目標の名前<input value={form.title} onChange={e=>{ const t=e.target.value; const gm=form.metricAuto?SG.guessMetric(t):null; setForm({...form,title:t,...(form.metricAuto?{metric:gm||"manual"}:{})}); }} maxLength={200} style={{...input,width:"100%",marginTop:4}} placeholder={form.level==="KGI"?"例：月の総合売上":form.level==="KPI"?"例：新規客数":"例：回数券の提案件数"}/></label>
               {form.level!=="KGI"&&(
                 <label style={{fontSize:12,fontWeight:700}}>マンダラのマス
                   <select value={form.cell??""} onChange={e=>setForm({...form,cell:e.target.value})} style={{...input,width:"100%",marginTop:4}}>
@@ -18469,12 +18524,13 @@ function StaffMandalaPanel({user,isAdmin,payments,bookings,todayStr}){
                 </label>
               )}
               <label style={{fontSize:12,fontWeight:700}}>指標（実績の取り方）
-                <select value={form.metric} onChange={e=>setForm({...form,metric:e.target.value})} style={{...input,width:"100%",marginTop:4}}>
+                <select value={form.metric} onChange={e=>setForm({...form,metric:e.target.value,metricAuto:false})} style={{...input,width:"100%",marginTop:4}}>
                   {Object.entries(SG.METRICS).map(([k,m])=><option key={k} value={k}>{k==="manual"?"手入力（毎月入力）":`${m.label}（自動）`}</option>)}
                 </select>
+                <div style={{fontSize:11,fontWeight:600,color:"#64748b",marginTop:3}}>{form.metricAuto&&form.metric!=="manual"?"✓ 目標の名前から自動で選びました（変えることもできます）":form.metricAuto?"目標の名前に「売上」「新規」「客単価」「請求」などを入れると、自動で選びます":""}{(SG.METRICS[form.metric]||{}).board?"　目標を空にすると、月の目標ボードのその月の数字を使います":""}</div>
               </label>
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
-                <label style={{fontSize:12,fontWeight:700}}>月の目標<input value={form.target} onChange={e=>setForm({...form,target:e.target.value})} inputMode="decimal" style={{...input,width:"100%",marginTop:4}}/></label>
+                <label style={{fontSize:12,fontWeight:700}}>月の目標<input value={form.target} onChange={e=>setForm({...form,target:e.target.value})} inputMode="decimal" placeholder={(SG.METRICS[form.metric]||{}).board?"空＝ボードの数字":""} style={{...input,width:"100%",marginTop:4}}/></label>
                 <label style={{fontSize:12,fontWeight:700}}>単位<input value={form.metric!=="manual"?SG.METRICS[form.metric].unit:form.unit} disabled={form.metric!=="manual"} onChange={e=>setForm({...form,unit:e.target.value})} maxLength={10} placeholder="件・回・%" style={{...input,width:"100%",marginTop:4}}/></label>
                 <label style={{fontSize:12,fontWeight:700}}>良い方向
                   <select value={form.direction} onChange={e=>setForm({...form,direction:e.target.value})} style={{...input,width:"100%",marginTop:4}}>
@@ -22668,7 +22724,7 @@ function Dashboard({user,onLogout}){
                              {view==="sales_report"&&<SalesReportPanel payments={paymentsNet} bookings={bookings} stores={stores} todayStr={todayStr}/>}
                              {view==="monthly_kpi"&&<MonthlyKpiPanel payments={paymentsNet} bookings={bookings} stores={stores} todayStr={todayStr}/>}
                              {view==="sales_simulator"&&<SalesSimulatorPanel payments={paymentsNet} bookings={bookings} stores={stores} todayStr={todayStr}/>}
-                             {view==="staff_mandala"&&<StaffMandalaPanel user={user} isAdmin={isAdmin} payments={paymentsNet} bookings={bookings} todayStr={todayStr}/>}
+                             {view==="staff_mandala"&&<StaffMandalaPanel user={user} isAdmin={isAdmin} payments={paymentsNet} bookings={bookings} todayStr={todayStr} stores={stores}/>}
                              {view==="pass_holders"&&<PassHoldersPanel payments={payments} bookings={bookings} refunds={refunds} trainingMode={trainingMode} onOpenPatient={openPatientByName}/>}
                              {view==="referral_mgmt"&&<ReferralMgmtPanel bookings={bookings} payments={payments}/>}
                     {view==="no_booking"&&<NoBookingPanel payments={payments} bookings={bookings} stores={stores} todayStr={todayStr} onOpenPatient={openPatientByName}/>}
